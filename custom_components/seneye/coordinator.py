@@ -5,11 +5,11 @@ on the account. Readings only change every 30 minutes on the device
 and the API is rate-limited, so the default poll is 5 minutes.
 
 Debugging: enable debug logging (Settings -> Devices & services ->
-Seneye -> three-dot menu -> Enable debug logging) and every
-poll logs one summary line. The account email and password never
-appear in any log line or in the stored error text; errors are
-scrubbed in api.py before they get here, and scrubbed again here as
-a second line of defence.
+Seneye -> three-dot menu -> Enable debug logging) and every poll
+logs one summary line. The account email and password never appear
+in any log line or in the stored error text; errors are scrubbed in
+api.py before they get here, and scrubbed again here as a second
+line of defence.
 """
 
 from __future__ import annotations
@@ -39,8 +39,41 @@ _LOGGER = logging.getLogger(__name__)
 _MAX_BACKOFF_MINUTES = 60
 
 
+def _device_snapshot(device: SeneyeDevice) -> dict[str, Any]:
+    """Plain-data device snapshot for diagnostics. No credentials."""
+    return {
+        "description": device.description,
+        "model": device.model,
+        "status": device.status_text,
+        "source": device.source,
+        "out_of_water": device.out_of_water,
+        "wrong_slide": device.wrong_slide,
+        "slide_expired": device.slide_expired(),
+        "slide_expires": (
+            device.slide_expires.isoformat()
+            if device.slide_expires is not None
+            else None
+        ),
+        "slide_days_left": device.slide_days_left(),
+        "maintenance_active": device.maintenance_active,
+        "maintenance_ends": (
+            device.maintenance_ends.isoformat()
+            if device.maintenance_ends is not None
+            else None
+        ),
+        "last_experiment": (
+            device.last_experiment.isoformat()
+            if device.last_experiment is not None
+            else None
+        ),
+        "readings": {
+            key: reading.curr for key, reading in device.readings.items()
+        },
+    }
+
+
 class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
-    """Poll all Seneye devices on one account."""
+    """Poll all Seneye devices on one cloud account."""
 
     def __init__(
         self,
@@ -87,7 +120,9 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                     if self.update_interval is not None
                     else None
                 ),
+                "connection_method": self.client.connection_method,
                 "auth_method": self.client.auth_method,
+                "endpoint": self.client.endpoint,
                 "last_update_success": self.last_update_success,
                 "last_attempt_time": (
                     self.last_attempt_time.isoformat()
@@ -105,28 +140,7 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                 "device_count": len(self.data) if self.data else 0,
             },
             "devices": [
-                {
-                    "description": device.description,
-                    "model": device.model,
-                    "status": device.status_text,
-                    "out_of_water": device.out_of_water,
-                    "wrong_slide": device.wrong_slide,
-                    "slide_expired": device.slide_expired(),
-                    "slide_expires": (
-                        device.slide_expires.isoformat()
-                        if device.slide_expires is not None
-                        else None
-                    ),
-                    "last_experiment": (
-                        device.last_experiment.isoformat()
-                        if device.last_experiment is not None
-                        else None
-                    ),
-                    "readings": {
-                        key: reading.curr
-                        for key, reading in device.readings.items()
-                    },
-                }
+                _device_snapshot(device)
                 for device in (self.data or {}).values()
             ],
         }
@@ -180,3 +194,5 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             self._base_interval_minutes,
         )
         return {device.device_id: device for device in devices}
+
+

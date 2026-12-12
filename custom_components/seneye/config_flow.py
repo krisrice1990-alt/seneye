@@ -30,10 +30,10 @@ from homeassistant.helpers.selector import (
 
 from .api import (
     SeneyeAuthError,
-    account_unique_id,
     SeneyeClient,
     SeneyeConnectionError,
     SeneyeInvalidResponseError,
+    account_unique_id,
 )
 from .const import (
     CONF_EMAIL,
@@ -66,9 +66,9 @@ async def _async_validate(
     if not devices:
         return 0, "no_devices"
     _LOGGER.debug(
-        "Seneye validation ok: %d device(s), auth method %s",
+        "Seneye validation ok: %d device(s) via %s",
         len(devices),
-        client.auth_method,
+        client.connection_method,
     )
     return len(devices), None
 

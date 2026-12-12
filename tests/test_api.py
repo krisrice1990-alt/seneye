@@ -1,8 +1,10 @@
-"""Offline tests for Seneye payload parsing, auth fallback, scrubbing.
+"""Offline tests for Seneye payload parsing, endpoint/auth fallback,
+maintenance parsing, and scrubbing.
 
 Fixtures are trimmed from Seneye's documented example payloads at
 https://api.seneye.com/ (checked 2026-12-12): Home/Pond/Reef devices,
-string values, wrong_slide as a bare int.
+string values, wrong_slide as a bare int. The v2 fixture follows the
+Seneye app model (State/Exps/Maintenance) with capitalised keys.
 """
 
 import asyncio
@@ -65,6 +67,31 @@ REEF = {
         "par": {"curr": "0", "advises": []},
         "kelvin": {"curr": "0", "advises": []},
     },
+}
+
+
+V2_DEVICE = {
+    "Id": "555",
+    "Description": "Reef Tank",
+    "Type": 3,
+    "Source": "SWS_example",
+    "State": {
+        "Disconnected": 0,
+        "Out_of_water": 0,
+        "Wrong_slide": 0,
+        "Slide_serial": "abc123",
+        "Slide_expires": 4102444800,
+        "SlideDaysLeft": 21,
+        "Last_experiment": 1765497600,
+    },
+    "Exps": {
+        "Temperature": {"Curr": "25.5", "Avg": "25.1", "Trend": 1,
+                        "Status": 0, "Critical_in": -1},
+        "PH": {"Curr": "8.1"},
+        "NH3": {"Curr": "0.002"},
+        "Lux": {"Curr": "400"},
+    },
+    "Maintenance": {"IsActive": True, "Ends": 1765501200},
 }
 
 
@@ -157,6 +184,42 @@ class ParseTests(unittest.TestCase):
         self.assertFalse(device.slide_expired())
 
 
+    def test_v2_capitalised_payload_and_maintenance(self):
+        device = api.parse_devices([copy.deepcopy(V2_DEVICE)])[0]
+        self.assertEqual(device.description, "Reef Tank")
+        self.assertEqual(device.model, "Seneye Reef")
+        self.assertEqual(device.readings["temperature"].curr, 25.5)
+        self.assertEqual(device.readings["ph"].curr, 8.1)
+        self.assertEqual(device.source, "SWS_example")
+        self.assertTrue(device.maintenance_active)
+        self.assertIsNotNone(device.maintenance_ends)
+        self.assertEqual(device.slide_days_left_reported, 21)
+        # Derived from expiry when both are present.
+        now = datetime(2099, 12, 22, tzinfo=timezone.utc)
+        self.assertEqual(device.slide_days_left(now=now), 10)
+
+    def test_maintenance_variants(self):
+        raw = copy.deepcopy(HOME)
+        raw["maintenance"] = {"active": "1", "ends": "1765501200"}
+        device = api.parse_devices([raw])[0]
+        self.assertTrue(device.maintenance_active)
+        self.assertIsNotNone(device.maintenance_ends)
+        raw["maintenance"] = {"is_active": False}
+        device = api.parse_devices([raw])[0]
+        self.assertFalse(device.maintenance_active)
+        self.assertIsNone(device.maintenance_ends)
+        # No maintenance key at all: unknown, not False.
+        device = api.parse_devices([copy.deepcopy(HOME)])[0]
+        self.assertIsNone(device.maintenance_active)
+
+    def test_slide_days_left_derived_and_absent(self):
+        device = api.parse_devices([copy.deepcopy(HOME)])[0]
+        now = datetime(2099, 12, 2, tzinfo=timezone.utc)
+        self.assertEqual(device.slide_days_left(now=now), 30)
+        bare = api.parse_devices([{"id": "9", "type": "2"}])[0]
+        self.assertIsNone(bare.slide_days_left())
+
+
 class ScrubTests(unittest.TestCase):
     def test_scrub_email_password_and_url_params(self):
         text = (
@@ -172,6 +235,7 @@ class ScrubTests(unittest.TestCase):
         self.assertNotIn("pwd=y", scrubbed)
         self.assertIn("IncludeState=1", scrubbed)
 
+
     def test_account_unique_id_stable_and_not_email(self):
         uid = api.account_unique_id("  A@B.example ")
         self.assertEqual(uid, api.account_unique_id("a@b.example"))
@@ -184,42 +248,86 @@ class ClientTests(unittest.TestCase):
         devices = asyncio.run(client.async_fetch_devices())
         return client, devices
 
-    def test_basic_auth_first_and_remembered(self):
+    def test_v2_basic_first_and_remembered(self):
         session = FakeSession(
-            [(200, [copy.deepcopy(HOME)]), (200, [copy.deepcopy(HOME)])]
+            [(200, [copy.deepcopy(V2_DEVICE)]),
+             (200, [copy.deepcopy(V2_DEVICE)])]
         )
         client, devices = self.fetch(session)
         self.assertEqual(len(devices), 1)
+        self.assertEqual(client.connection_method, "v2-basic")
+        self.assertEqual(client.endpoint, "v2")
         self.assertEqual(client.auth_method, "basic")
         first = session.requests[0]
+        self.assertTrue(first["url"].endswith("/v2/sud"))
+        self.assertEqual(first["params"], {"IncludeState": "1"})
         self.assertIn("Authorization", first["headers"])
-        self.assertIsNone(first["params"])
-        # Second poll: still one request, still basic, no password in URL.
+        # Second poll: still one request, same endpoint, no password
+        # in the URL.
         asyncio.run(client.async_fetch_devices())
         self.assertEqual(len(session.requests), 2)
+        self.assertTrue(session.requests[1]["url"].endswith("/v2/sud"))
         self.assertNotIn("hunter2", session.requests[1]["url"])
 
-    def test_fallback_to_query_auth_only_on_rejection(self):
+    def test_fallback_v2_to_v1_basic_on_404(self):
         session = FakeSession(
-            [(401, None), (200, [copy.deepcopy(HOME)]),
+            [(404, None), (200, [copy.deepcopy(HOME)]),
              (200, [copy.deepcopy(HOME)])]
         )
         client, devices = self.fetch(session)
         self.assertEqual(len(devices), 1)
-        self.assertEqual(client.auth_method, "query")
-        self.assertEqual(session.requests[1]["params"]["user"], "a@b.example")
-        # Remembered: next poll goes straight to query, one request.
+        self.assertEqual(client.connection_method, "v1-basic")
+        self.assertTrue(session.requests[1]["url"].endswith("/v1/devices"))
+        self.assertIn("Authorization", session.requests[1]["headers"])
+        # Remembered: next poll goes straight to v1 basic.
         asyncio.run(client.async_fetch_devices())
         self.assertEqual(len(session.requests), 3)
-        self.assertIsNotNone(session.requests[2]["params"])
+        self.assertTrue(session.requests[2]["url"].endswith("/v1/devices"))
 
-    def test_both_auth_rejected_raises_auth_error(self):
-        session = FakeSession([(401, None), (403, None)])
+    def test_fallback_to_query_auth_only_on_rejection(self):
+        session = FakeSession(
+            [(401, None), (401, None), (200, [copy.deepcopy(HOME)]),
+             (200, [copy.deepcopy(HOME)])]
+        )
+        client, devices = self.fetch(session)
+        self.assertEqual(len(devices), 1)
+        self.assertEqual(client.connection_method, "v1-query")
+        self.assertEqual(session.requests[2]["params"]["user"], "a@b.example")
+        # Remembered: next poll goes straight to query, one request.
+        asyncio.run(client.async_fetch_devices())
+        self.assertEqual(len(session.requests), 4)
+        self.assertIsNotNone(session.requests[3]["params"])
+
+    def test_empty_v2_falls_through_to_v1(self):
+        session = FakeSession(
+            [(200, []), (200, [copy.deepcopy(HOME)])]
+        )
+        client, devices = self.fetch(session)
+        self.assertEqual(len(devices), 1)
+        self.assertEqual(client.connection_method, "v1-basic")
+
+    def test_all_empty_is_no_devices_and_remembered(self):
+        session = FakeSession([(200, []), (200, []), (200, [])])
+        client, devices = self.fetch(session)
+        self.assertEqual(devices, [])
+        self.assertEqual(client.connection_method, "v2-basic")
+
+    def test_unparseable_v2_falls_through_to_v1(self):
+        session = FakeSession(
+            [(200, {"nope": True}), (200, [copy.deepcopy(HOME)])]
+        )
+        client, devices = self.fetch(session)
+        self.assertEqual(len(devices), 1)
+        self.assertEqual(client.connection_method, "v1-basic")
+
+    def test_all_auth_rejected_raises_auth_error(self):
+        session = FakeSession([(401, None), (403, None), (401, None)])
         client = api.SeneyeClient(session, "a@b.example", "hunter2")
         with self.assertRaises(api.SeneyeAuthError):
             asyncio.run(client.async_fetch_devices())
+        self.assertEqual(len(session.requests), 3)
 
-    def test_connection_error_scrubbed(self):
+    def test_connection_error_scrubbed_no_fallback(self):
         session = FakeSession(
             [(0, RuntimeError("boom a@b.example hunter2 pwd=hunter2"))]
         )
@@ -228,9 +336,17 @@ class ClientTests(unittest.TestCase):
             asyncio.run(client.async_fetch_devices())
         self.assertNotIn("hunter2", str(ctx.exception))
         self.assertNotIn("a@b.example", str(ctx.exception))
+        self.assertEqual(len(session.requests), 1)
 
     def test_http_500_is_connection_error_no_fallback(self):
         session = FakeSession([(500, None)])
+        client = api.SeneyeClient(session, "a@b.example", "hunter2")
+        with self.assertRaises(api.SeneyeConnectionError):
+            asyncio.run(client.async_fetch_devices())
+        self.assertEqual(len(session.requests), 1)
+
+    def test_http_429_is_connection_error_no_fallback(self):
+        session = FakeSession([(429, None)])
         client = api.SeneyeClient(session, "a@b.example", "hunter2")
         with self.assertRaises(api.SeneyeConnectionError):
             asyncio.run(client.async_fetch_devices())

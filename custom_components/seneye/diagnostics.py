@@ -30,7 +30,9 @@ except ImportError:  # pragma: no cover - exercised only outside HA
 REDACTED = "**REDACTED**"
 
 
-def _scrub_any(value: Any, email: str | None, password: str | None) -> Any:
+def _scrub_any(
+    value: Any, email: str | None, password: str | None
+) -> Any:
     """Recursively scrub credentials out of plain data."""
     if isinstance(value, str):
         return scrub_secrets(value, email, password)

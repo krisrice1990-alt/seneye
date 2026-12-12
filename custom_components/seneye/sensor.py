@@ -3,7 +3,8 @@
 Includes everything the community YAML package exposed (status
 sensor with attributes; temperature/NH3/pH/light with trend, avg,
 status, critical_in, advises attributes) plus the readings the YAML
-missed: NH4, O2, lux, PAR, Kelvin, slide expiry, last reading.
+missed: NH4, O2, lux, PAR, Kelvin, slide expiry and days left,
+last reading, and the maintenance window when Seneye reports it.
 """
 
 from __future__ import annotations
@@ -126,6 +127,20 @@ async def async_setup_entry(
             for description in READING_DESCRIPTIONS
             if description.key in device.readings
         )
+        # Only when the payload carries the data: slide expiry
+        # (or a reported days-left), maintenance window.
+        if device.slide_days_left() is not None:
+            entities.append(
+                SeneyeSlideDaysLeftSensor(
+                    coordinator, entry, device.device_id
+                )
+            )
+        if device.maintenance_active is not None:
+            entities.append(
+                SeneyeMaintenanceEndsSensor(
+                    coordinator, entry, device.device_id
+                )
+            )
         return entities
 
     async_add_discovered_entities(entry, coordinator, async_add_entities, build)
@@ -200,6 +215,7 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
         return attributes
 
 
+
 class SeneyeStatusSensor(SeneyeEntity, SensorEntity):
     """Connected/Disconnected, matching the community YAML sensor."""
 
@@ -234,6 +250,14 @@ class SeneyeStatusSensor(SeneyeEntity, SensorEntity):
             "last_experiment": (
                 device.last_experiment.isoformat()
                 if device.last_experiment is not None
+                else None
+            ),
+            "slide_days_left": device.slide_days_left(),
+            "source": device.source,
+            "maintenance_active": device.maintenance_active,
+            "maintenance_ends": (
+                device.maintenance_ends.isoformat()
+                if device.maintenance_ends is not None
                 else None
             ),
         }
@@ -285,3 +309,47 @@ class SeneyeLastReadingSensor(_SeneyeDiagnosticSensor):
     def native_value(self) -> datetime | None:
         device = self.device
         return device.last_experiment if device is not None else None
+
+
+class SeneyeSlideDaysLeftSensor(_SeneyeDiagnosticSensor):
+    """Whole days until the slide expires."""
+
+    _attr_name = "Slide days left"
+    _attr_native_unit_of_measurement = "d"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self, coordinator, entry: ConfigEntry, device_id: str
+    ) -> None:
+        super().__init__(coordinator, entry, device_id, "slide_days_left")
+
+    @property
+    def native_value(self) -> int | None:
+        device = self.device
+        return device.slide_days_left() if device is not None else None
+
+
+class SeneyeMaintenanceEndsSensor(_SeneyeDiagnosticSensor):
+    """When the current maintenance window ends."""
+
+    _attr_name = "Maintenance ends"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(
+        self, coordinator, entry: ConfigEntry, device_id: str
+    ) -> None:
+        super().__init__(coordinator, entry, device_id, "maintenance_ends")
+
+    @property
+    def available(self) -> bool:
+        device = self.device
+        return (
+            super().available
+            and device is not None
+            and device.maintenance_active is not None
+        )
+
+    @property
+    def native_value(self) -> datetime | None:
+        device = self.device
+        return device.maintenance_ends if device is not None else None

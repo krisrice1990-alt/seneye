@@ -1,8 +1,9 @@
 """The Seneye integration.
 
-Cloud polling of Seneye aquarium/pond monitors through the
-documented api.seneye.com device list. One request per poll covers
-every tank on the account.
+Cloud polling of Seneye aquarium/pond monitors through Seneye's
+API: the v2 device list the Seneye app uses, falling back to the
+documented v1 list. One request per poll covers every tank on the
+account.
 """
 
 from __future__ import annotations
@@ -41,9 +42,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "poll_interval_minutes", DEFAULT_POLL_INTERVAL_MINUTES
     )
     # No email in this line: debug logs get pasted into bug reports.
-    _LOGGER.debug(
-        "Setting up Seneye, polling every %d min", poll_minutes
-    )
+    _LOGGER.debug("Setting up Seneye, polling every %d min", poll_minutes)
     coordinator = SeneyeCoordinator(hass, entry, client, poll_minutes)
 
     # Raises ConfigEntryNotReady if the cloud is unreachable at

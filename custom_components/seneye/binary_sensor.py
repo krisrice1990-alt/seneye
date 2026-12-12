@@ -1,4 +1,4 @@
-"""Binary sensor platform for Seneye (problem sensors)."""
+"""Binary sensor platform for Seneye (problem + maintenance sensors)."""
 
 from __future__ import annotations
 
@@ -60,6 +60,18 @@ PROBLEM_DESCRIPTIONS: tuple[SeneyeProblemDescription, ...] = (
 )
 
 
+# Maintenance is not a problem, so no PROBLEM device class: on
+# simply means Seneye alerts are currently suppressed. Read-only;
+# this integration never toggles maintenance.
+MAINTENANCE_DESCRIPTION = SeneyeProblemDescription(
+    key="maintenance_active",
+    name="Maintenance active",
+    entity_category=EntityCategory.DIAGNOSTIC,
+    value_fn=lambda device: bool(device.maintenance_active),
+)
+
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -68,10 +80,21 @@ async def async_setup_entry(
     coordinator: SeneyeCoordinator = hass.data[DOMAIN][entry.entry_id]
 
     def build(device: SeneyeDevice) -> list[BinarySensorEntity]:
-        return [
+        entities: list[BinarySensorEntity] = [
             SeneyeProblemSensor(coordinator, entry, device.device_id, description)
             for description in PROBLEM_DESCRIPTIONS
         ]
+        # Only when the payload carries it: maintenance state.
+        if device.maintenance_active is not None:
+            entities.append(
+                SeneyeProblemSensor(
+                    coordinator,
+                    entry,
+                    device.device_id,
+                    MAINTENANCE_DESCRIPTION,
+                )
+            )
+        return entities
 
     async_add_discovered_entities(entry, coordinator, async_add_entities, build)
 

@@ -1,26 +1,44 @@
 """Seneye cloud API client and payload parsing.
 
-Pure module: no Home Assistant imports, so parsing, auth fallback, and
-credential scrubbing are unit-testable offline.
+Pure module: no Home Assistant imports, so parsing, endpoint/auth
+fallback, and credential scrubbing are unit-testable offline.
 
-API shape (documented at https://api.seneye.com/, example payloads
-checked 2026-12-12): ``GET /v1/devices`` returns a list of devices,
-each with ``id``, ``description``, ``type`` (1 Home / 2 Pond /
-3 Reef), a ``status`` dict, and an ``exps`` dict of readings. Values
-are mostly strings. In the wild the same endpoint has also answered
-with a single dict (community YAML users had to change
-``value_json[0]`` to ``value_json``), so the parser accepts a list, a
-single device dict, or a dict wrapping the list.
+Endpoints, in the order tried:
 
-Auth is legacy. The thread/Node-RED route puts ``user``/``pwd`` in the
-query string; the community YAML package sends HTTP basic auth and
-reportedly works. This client tries basic auth first (credentials in
-a header, never in a URL that might be logged) and falls back to
-query parameters only if basic auth is rejected. Whichever worked is
-remembered, so steady-state polling is one request per poll either
-way. The password and the account email are never logged, and
-``scrub_secrets`` strips them (plus any ``pwd=``/``user=`` URL
-parameters) from error text before it reaches logs or diagnostics.
+1. ``GET https://api.seneye.com/v2/sud?IncludeState=1`` with HTTP
+   basic auth. This is what the Seneye V2 Android app (2.1.2,
+   ``com.seneye.live``) uses, found by inspecting the APK: basic
+   auth header, ``/v2/sud`` device list, device model with
+   ``State``/``Exps``/``Maintenance``.
+2. ``GET https://api.seneye.com/v1/devices`` with basic auth — the
+   documented device list (https://api.seneye.com/), which the
+   community YAML package uses.
+3. ``GET /v1/devices`` with ``user``/``pwd`` query parameters — the
+   older documented login from the forum thread / Node-RED flow.
+
+Whichever combination first returns devices is remembered, so
+steady-state polling is one request per poll. Fallback happens on
+an auth rejection (401/403), a missing endpoint (404/405), an
+unparseable answer, or an empty device list (a newer endpoint
+answering empty must not hide devices the older one can see).
+Network errors and HTTP 429/5xx do not fall back: hammering a
+rate-limited API three ways during an outage helps nobody.
+
+Payload shape: a list of devices, each with ``id``, ``description``,
+``type`` (1 Home / 2 Pond / 3 Reef), a ``status`` dict, and an
+``exps`` dict of readings; values are mostly strings. The same
+endpoint has also answered with a single dict in the wild, and the
+app's model uses capitalised names (``State``, ``Exps``,
+``Temperature``, ``Curr`` ...), so key lookup is case-insensitive
+and the parser accepts a list, a single device dict, or a dict
+wrapping the list. ``maintenance`` (``is_active``/``active``,
+``ends``), ``source``, and slide-days-left are parsed defensively
+when present; the v2 payload shape is assumed to be the same
+device objects until a live account proves otherwise.
+
+The password and the account email are never logged, and ``scrub_secrets`` strips them (plus any
+``pwd=``/``user=`` URL parameters and basic-auth headers) from
+error text before it reaches logs or diagnostics.
 """
 
 from __future__ import annotations
@@ -35,7 +53,7 @@ from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
 
-API_BASE = "https://api.seneye.com/v1"
+API_BASE = "https://api.seneye.com"
 
 DEVICE_MODELS = {"1": "Seneye Home", "2": "Seneye Pond", "3": "Seneye Reef"}
 
@@ -57,9 +75,12 @@ READING_KEYS = (
 # is expired or wrong those readings stop being recorded.
 SLIDE_READINGS = ("ph", "nh3")
 
+# (endpoint, auth) combinations in fallback order.
+ATTEMPTS = (("v2", "basic"), ("v1", "basic"), ("v1", "query"))
+
 
 class SeneyeError(Exception):
-    """Base class for Seneye API errors."""
+    """Base class for Seneye errors."""
 
 
 class SeneyeConnectionError(SeneyeError):
@@ -79,19 +100,23 @@ def account_unique_id(email: str) -> str:
     return hashlib.sha256(email.strip().lower().encode()).hexdigest()
 
 
+
 def scrub_secrets(
-    text: str, email: str | None = None, password: str | None = None
+    text: str,
+    email: str | None = None,
+    password: str | None = None,
 ) -> str:
     """Remove credentials from text destined for logs/diagnostics.
 
-    Strips the exact email/password when known, plus any ``user=``,
-    ``pwd=``, or ``password=`` URL parameters and basic-auth headers,
-    so a URL or error message can be shared as-is.
+    Strips the exact email/password when known, plus any
+    ``user=``, ``pwd=``, or ``password=`` URL parameters and
+    basic-auth headers, so a URL or error message can be shared
+    as-is.
     """
     scrubbed = text
-    for secret in (password, email):
-        if secret:
-            scrubbed = scrubbed.replace(secret, "**REDACTED**")
+    for value in (password, email):
+        if value:
+            scrubbed = scrubbed.replace(value, "**REDACTED**")
     scrubbed = re.sub(
         r"([?&](?:user|pwd|password)=)[^&\s\"']+",
         r"\1**REDACTED**",
@@ -105,6 +130,17 @@ def scrub_secrets(
         flags=re.IGNORECASE,
     )
     return scrubbed
+
+
+def _get(raw: Any, *names: str) -> Any:
+    """Case-insensitive dict lookup; first matching name wins."""
+    if not isinstance(raw, dict):
+        return None
+    lowered = {str(key).lower(): value for key, value in raw.items()}
+    for name in names:
+        if name.lower() in lowered:
+            return lowered[name.lower()]
+    return None
 
 
 def _to_float(value: Any) -> float | None:
@@ -129,11 +165,31 @@ def _to_bool(value: Any) -> bool:
     return False
 
 
-def _to_datetime(value: Any) -> datetime | None:
-    epoch = _to_float(value)
-    if epoch is None or epoch <= 0:
+def _to_bool_or_none(value: Any) -> bool | None:
+    if value is None:
         return None
-    return datetime.fromtimestamp(epoch, tz=timezone.utc)
+    return _to_bool(value)
+
+
+def _to_datetime(value: Any) -> datetime | None:
+    """Epoch seconds (or an ISO string) to an aware datetime."""
+    epoch = _to_float(value)
+    if epoch is not None:
+        if epoch <= 0:
+            return None
+        # Milliseconds since epoch, just in case a variant sends them.
+        if epoch > 10_000_000_000:
+            epoch /= 1000
+        return datetime.fromtimestamp(epoch, tz=timezone.utc)
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed
+    return None
 
 
 @dataclass
@@ -152,7 +208,7 @@ class Reading:
 
 @dataclass
 class SeneyeDevice:
-    """One Seneye monitor (one tank) from the device list."""
+    """One Seneye monitor (one tank) from the cloud device list."""
 
     device_id: str
     description: str
@@ -164,6 +220,12 @@ class SeneyeDevice:
     slide_expires: datetime | None = None
     last_experiment: datetime | None = None
     readings: dict[str, Reading] = field(default_factory=dict)
+    # Cloud v2 / app model extras, present only when the payload
+    # carries them.
+    source: str | None = None
+    maintenance_active: bool | None = None
+    maintenance_ends: datetime | None = None
+    slide_days_left_reported: int | None = None
 
     @property
     def model(self) -> str:
@@ -183,46 +245,83 @@ class SeneyeDevice:
         """True when pH/NH3 cannot be trusted (expired or wrong slide)."""
         return self.wrong_slide or self.slide_expired(now)
 
+    def slide_days_left(self, now: datetime | None = None) -> int | None:
+        """Whole days until the slide expires, if that is knowable.
+
+        Derived from the expiry timestamp when there is one, else
+        the device-reported figure when the payload carried one.
+        """
+        if self.slide_expires is not None:
+            delta = self.slide_expires - (now or datetime.now(timezone.utc))
+            return max(0, delta.days)
+        return self.slide_days_left_reported
+
+
 
 def _parse_reading(key: str, raw: Any) -> Reading | None:
+    if isinstance(raw, (int, float, str)):
+        # Bare value variant: treat as the current reading.
+        return Reading(key=key, curr=_to_float(raw))
     if not isinstance(raw, dict):
         return None
-    advises = raw.get("advises")
+    advises = _get(raw, "advises", "advices")
     return Reading(
         key=key,
-        curr=_to_float(raw.get("curr")),
-        avg=_to_float(raw.get("avg")),
-        trend=_to_int(raw.get("trend")),
-        critical_in=_to_int(raw.get("critical_in")),
-        status=_to_int(raw.get("status")),
-        max_value=_to_float(raw.get("max_value")),
+        curr=_to_float(_get(raw, "curr", "current", "value")),
+        avg=_to_float(_get(raw, "avg", "average")),
+        trend=_to_int(_get(raw, "trend")),
+        critical_in=_to_int(_get(raw, "critical_in")),
+        status=_to_int(_get(raw, "status")),
+        max_value=_to_float(_get(raw, "max_value")),
         advises=tuple(advises) if isinstance(advises, list) else (),
     )
 
 
+
+
 def _parse_device(raw: Any) -> SeneyeDevice | None:
-    if not isinstance(raw, dict) or raw.get("id") is None:
+    if not isinstance(raw, dict) or _get(raw, "id") is None:
         return None
-    status = raw.get("status") if isinstance(raw.get("status"), dict) else {}
+    status = _get(raw, "status", "state")
+    status = status if isinstance(status, dict) else {}
     readings: dict[str, Reading] = {}
-    exps = raw.get("exps") if isinstance(raw.get("exps"), dict) else {}
+    exps = _get(raw, "exps", "experiments")
+    exps = exps if isinstance(exps, dict) else {}
     for key in READING_KEYS:
-        if key in exps:
-            reading = _parse_reading(key, exps[key])
+        raw_reading = _get(exps, key)
+        if raw_reading is not None:
+            reading = _parse_reading(key, raw_reading)
             if reading is not None:
                 readings[key] = reading
-    slide_serial = status.get("slide_serial")
+    slide_serial = _get(status, "slide_serial")
+    maintenance = _get(raw, "maintenance")
+    maintenance = maintenance if isinstance(maintenance, dict) else {}
+    source = _get(raw, "source")
     return SeneyeDevice(
-        device_id=str(raw["id"]),
-        description=str(raw.get("description") or "Seneye"),
-        type_code=str(raw.get("type") or ""),
-        disconnected=_to_bool(status.get("disconnected")),
-        out_of_water=_to_bool(status.get("out_of_water")),
-        wrong_slide=_to_bool(status.get("wrong_slide")),
+        device_id=str(_get(raw, "id")),
+        description=str(_get(raw, "description", "name") or "Seneye"),
+        type_code=str(_get(raw, "type") or ""),
+        disconnected=_to_bool(_get(status, "disconnected")),
+        out_of_water=_to_bool(_get(status, "out_of_water")),
+        wrong_slide=_to_bool(_get(status, "wrong_slide")),
         slide_serial=str(slide_serial) if slide_serial else None,
-        slide_expires=_to_datetime(status.get("slide_expires")),
-        last_experiment=_to_datetime(status.get("last_experiment")),
+        slide_expires=_to_datetime(_get(status, "slide_expires")),
+        last_experiment=_to_datetime(
+            _get(status, "last_experiment", "last_reading")
+        ),
         readings=readings,
+        source=str(source) if source else None,
+        maintenance_active=_to_bool_or_none(
+            _get(maintenance, "is_active", "active", "isactive")
+        ),
+        maintenance_ends=_to_datetime(
+            _get(maintenance, "ends", "end", "expires", "until")
+        ),
+        slide_days_left_reported=_to_int(
+            _get(status, "slide_days_left", "slidedaysleft")
+            if _get(status, "slide_days_left", "slidedaysleft") is not None
+            else _get(raw, "slide_days_left", "slidedaysleft")
+        ),
     )
 
 
@@ -230,16 +329,17 @@ def parse_devices(payload: Any) -> list[SeneyeDevice]:
     """Parse a device-list payload in any shape seen in the wild.
 
     Accepts the documented list, a single device dict, or a dict
-    wrapping the list under a ``devices``/``data`` key. Raises
-    SeneyeInvalidResponseError when nothing device-shaped is found.
-    An empty list is a valid answer (account with no devices) and is
-    returned as-is; the config flow turns it into its own error.
+    wrapping the list under a ``devices``/``data``/``sud`` key.
+    Raises SeneyeInvalidResponseError when nothing device-shaped is
+    found. An empty list is a valid answer (account with no
+    devices) and is returned as-is; the config flow turns it into
+    its own error.
     """
     candidates: list[Any]
     if isinstance(payload, list):
         candidates = payload
     elif isinstance(payload, dict):
-        wrapped = payload.get("devices", payload.get("data"))
+        wrapped = _get(payload, "devices", "data", "sud", "suds")
         if isinstance(wrapped, list):
             candidates = wrapped
         elif isinstance(wrapped, dict):
@@ -267,7 +367,8 @@ class SeneyeClient:
     """Minimal async client for the Seneye cloud API.
 
     ``session`` is an aiohttp session (Home Assistant's shared one in
-    production, a fake in tests). One GET per fetch, for all devices.
+    production, a fake in tests). One GET per fetch in steady state,
+    for all devices.
     """
 
     def __init__(
@@ -281,24 +382,51 @@ class SeneyeClient:
         self._email = email
         self._password = password
         self._timeout = timeout
-        # "basic" or "query" once one has worked; None until then.
-        self.auth_method: str | None = None
+        # ("v2"/"v1", "basic"/"query") once one has worked.
+        self.attempt: tuple[str, str] | None = None
+
+    @property
+    def endpoint(self) -> str | None:
+        """Which API version answered last (``v2``/``v1``)."""
+        return self.attempt[0] if self.attempt else None
+
+    @property
+    def auth_method(self) -> str | None:
+        """Which login method answered last (``basic``/``query``)."""
+        return self.attempt[1] if self.attempt else None
+
+    @property
+    def connection_method(self) -> str | None:
+        """Endpoint + auth as one label, for diagnostics."""
+        if self.attempt is None:
+            return None
+        return f"{self.attempt[0]}-{self.attempt[1]}"
 
     def _scrub(self, text: str) -> str:
         return scrub_secrets(text, self._email, self._password)
 
-    async def _async_get(self, method: str) -> tuple[int, Any]:
-        """One GET with the given auth method. Returns (status, json)."""
-        url = f"{API_BASE}/devices"
+    async def _async_get(
+        self, endpoint: str, method: str
+    ) -> tuple[int, Any]:
+        """One GET with the given endpoint/auth. Returns (status, json)."""
+        if endpoint == "v2":
+            url = f"{API_BASE}/v2/sud"
+            params: dict[str, str] | None = {"IncludeState": "1"}
+        else:
+            url = f"{API_BASE}/v1/devices"
+            params = None
         headers = {"Accept": "application/json"}
-        params: dict[str, str] | None = None
         if method == "basic":
             token = base64.b64encode(
                 f"{self._email}:{self._password}".encode()
             ).decode()
             headers["Authorization"] = f"Basic {token}"
         else:
-            params = {"user": self._email, "pwd": self._password}
+            params = {
+                **(params or {}),
+                "user": self._email,
+                "pwd": self._password,
+            }
         try:
             async with self._session.get(
                 url, headers=headers, params=params, timeout=self._timeout
@@ -315,36 +443,60 @@ class SeneyeClient:
             ) from err
 
     async def async_fetch_devices(self) -> list[SeneyeDevice]:
-        """Fetch every device on the account in one request.
+        """Fetch every device on the account.
 
-        Tries basic auth first, falls back to query-parameter auth
-        only on an auth rejection, and remembers the winner.
+        Tries v2 + basic auth first (what the Seneye app uses),
+        then v1 + basic, then v1 + query login, and remembers the
+        winner so steady state is one request per poll.
         """
-        methods = (
-            (self.auth_method,) if self.auth_method else ("basic", "query")
-        )
+        attempts = (self.attempt,) if self.attempt else ATTEMPTS
         last_status: int | None = None
-        for method in methods:
-            status, payload = await self._async_get(method)
+        saw_auth_rejection = False
+        first_empty_attempt: tuple[str, str] | None = None
+        last_invalid: SeneyeInvalidResponseError | None = None
+        for endpoint, method in attempts:
+            status, payload = await self._async_get(endpoint, method)
             last_status = status
+            label = f"{endpoint}-{method}"
             if status in (401, 403):
+                saw_auth_rejection = True
                 _LOGGER.debug(
-                    "Seneye %s auth rejected (HTTP %s)%s",
-                    method,
-                    status,
-                    "; trying query auth" if method == "basic" else "",
+                    "Seneye %s rejected (HTTP %s)", label, status
+                )
+                continue
+            if status in (404, 405):
+                _LOGGER.debug(
+                    "Seneye %s not available (HTTP %s)", label, status
                 )
                 continue
             if status != 200:
+                # 429 / 5xx / anything else: stop, do not fall back
+                # and triple the load on a struggling API.
                 raise SeneyeConnectionError(
                     f"Seneye cloud answered HTTP {status}"
                 )
-            devices = parse_devices(payload)
-            if self.auth_method != method:
-                self.auth_method = method
-                _LOGGER.debug("Seneye auth method in use: %s", method)
+            try:
+                devices = parse_devices(payload)
+            except SeneyeInvalidResponseError as err:
+                last_invalid = err
+                _LOGGER.debug(
+                    "Seneye %s answered unparseable data", label
+                )
+                continue
+            if not devices:
+                # Empty may just mean this endpoint cannot see the
+                # account's devices; check the next one before
+                # believing it.
+                if first_empty_attempt is None:
+                    first_empty_attempt = (endpoint, method)
+                continue
+            if self.attempt != (endpoint, method):
+                self.attempt = (endpoint, method)
+                _LOGGER.debug("Seneye connection method: %s", label)
             _LOGGER.debug(
-                "Seneye poll ok: %d device(s), readings per device: %s",
+                "Seneye poll ok via %s: %d device(s), "
+                "readings per device: %s",
+                label,
                 len(devices),
                 ", ".join(
                     f"{device.description}={len(device.readings)}"
@@ -353,6 +505,16 @@ class SeneyeClient:
                 or "none",
             )
             return devices
-        raise SeneyeAuthError(
-            f"Seneye rejected the account login (HTTP {last_status})"
+        if first_empty_attempt is not None:
+            # Every endpoint that answered said "no devices".
+            self.attempt = first_empty_attempt
+            return []
+        if saw_auth_rejection:
+            raise SeneyeAuthError(
+                f"Seneye rejected the account login (HTTP {last_status})"
+            )
+        if last_invalid is not None:
+            raise last_invalid
+        raise SeneyeConnectionError(
+            f"Seneye cloud answered HTTP {last_status}"
         )

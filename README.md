@@ -2,8 +2,8 @@
 
 Home Assistant integration for Seneye aquarium and pond monitors
 (Home, Pond, Reef). It reads your readings from the Seneye cloud
-through Seneye's documented API — one request covers every tank on
-the account. No YAML, no Node-RED, no copying templates.
+through Seneye's API — one request covers every tank on the
+account. No YAML, no Node-RED, no copying templates.
 
 > Not affiliated with Seneye. This is a community integration.
 > Seneye readings are for monitoring and trends, not lab measurement.
@@ -22,7 +22,8 @@ One device per tank, with the readings your model reports:
 | Light | % |
 | Lux / PAR / Kelvin | Reef (or light upgrade) models |
 | Status | Connected / Disconnected, with slide and status attributes |
-| Slide expires / Slide serial / Last reading | Diagnostic |
+| Slide expires / Slide days left / Slide serial / Last reading | Diagnostic |
+| Maintenance active / Maintenance ends | Diagnostic, when Seneye reports a maintenance window |
 | Disconnected / Out of water / Wrong slide / Slide expired | Problem sensors — on means attention needed |
 
 Reading sensors carry `trend`, `avg`, `status`, `critical_in`, and
@@ -34,7 +35,7 @@ Good to know:
 
 - **Readings update every 30 minutes** on the device. Polling faster
   does not make fresher data. Default poll is 5 minutes (adjustable
-  1–30 in the integration options); one request covers all tanks.
+  3–30 in the integration options); one request covers all tanks.
 - **pH and NH3 need an active slide.** Slides last about 30 days.
   When a slide expires or the wrong slide is fitted, pH and NH3 go
   *unavailable* instead of showing numbers you should not trust, and
@@ -128,17 +129,19 @@ logger:
   every 30 minutes, and only while it is uploading (Web Server
   online, or Seneye app running).
 - **pH/NH3 unavailable** — slide expired or wrong slide. Check the
-  Slide expires sensor and the problem sensors.
+  Slide expires / Slide days left sensors and the problem sensors.
 - **Everything unavailable** — Seneye cloud or your internet is down.
   The integration backs off and recovers on its own.
 
 ## How it connects
 
-`GET https://api.seneye.com/v1/devices` — Seneye's documented device
-list, which includes current readings for every device. Login uses
-HTTP basic auth, falling back to Seneye's older query-parameter login
-only if basic auth is rejected. Credentials are stored in the config
-entry only and never logged.
+`GET https://api.seneye.com/v2/sud?IncludeState=1` with HTTP basic
+auth — the same device list the Seneye app uses — falling back to
+Seneye's documented `GET /v1/devices` (basic auth, then the older
+query-parameter login) if v2 does not answer with your devices.
+Whichever works is remembered, so steady state is one request per
+poll. Credentials are stored in the config entry only and never
+logged.
 
-Local options (USB, LDE webhook) are not in this version; this is
-cloud polling for monitors that already upload.
+This integration is read-only: it never toggles maintenance mode,
+activates slides, or changes any Seneye setting.
