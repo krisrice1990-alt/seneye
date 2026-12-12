@@ -1,9 +1,9 @@
 # Seneye
 
 Home Assistant integration for Seneye aquarium and pond monitors
-(Home, Pond, Reef). It reads your readings from the Seneye cloud
-through Seneye's API — one request covers every tank on the
-account. No YAML, no Node-RED, no copying templates.
+(Home, Pond, Reef). **Cloud only** — it reads your readings from
+the Seneye cloud through Seneye's API, one request covers every
+tank on the account. No YAML, no Node-RED, no copying templates.
 
 > Not affiliated with Seneye. This is a community integration.
 > Seneye readings are for monitoring and trends, not lab measurement.
