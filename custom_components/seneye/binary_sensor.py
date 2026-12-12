@@ -1,0 +1,99 @@
+"""Binary sensor platform for Seneye (problem sensors)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable
+
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+    BinarySensorEntityDescription,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import EntityCategory
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+from .api import SeneyeDevice
+from .const import DOMAIN
+from .coordinator import SeneyeCoordinator
+from .entity import SeneyeEntity, async_add_discovered_entities
+
+
+@dataclass(frozen=True, kw_only=True)
+class SeneyeProblemDescription(BinarySensorEntityDescription):
+    """Description for one problem binary sensor."""
+
+    value_fn: Callable[[SeneyeDevice], bool]
+
+
+PROBLEM_DESCRIPTIONS: tuple[SeneyeProblemDescription, ...] = (
+    SeneyeProblemDescription(
+        key="disconnected",
+        name="Disconnected",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.disconnected,
+    ),
+    SeneyeProblemDescription(
+        key="out_of_water",
+        name="Out of water",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.out_of_water,
+    ),
+    SeneyeProblemDescription(
+        key="wrong_slide",
+        name="Wrong slide",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.wrong_slide,
+    ),
+    SeneyeProblemDescription(
+        key="slide_expired",
+        name="Slide expired",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.slide_expired(),
+    ),
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    coordinator: SeneyeCoordinator = hass.data[DOMAIN][entry.entry_id]
+
+    def build(device: SeneyeDevice) -> list[BinarySensorEntity]:
+        return [
+            SeneyeProblemSensor(coordinator, entry, device.device_id, description)
+            for description in PROBLEM_DESCRIPTIONS
+        ]
+
+    async_add_discovered_entities(entry, coordinator, async_add_entities, build)
+
+
+class SeneyeProblemSensor(SeneyeEntity, BinarySensorEntity):
+    """One problem flag; on means something needs attention."""
+
+    entity_description: SeneyeProblemDescription
+
+    def __init__(
+        self,
+        coordinator: SeneyeCoordinator,
+        entry: ConfigEntry,
+        device_id: str,
+        description: SeneyeProblemDescription,
+    ) -> None:
+        super().__init__(coordinator, entry, device_id, description.key)
+        self.entity_description = description
+
+    @property
+    def is_on(self) -> bool | None:
+        device = self.device
+        if device is None:
+            return None
+        return self.entity_description.value_fn(device)

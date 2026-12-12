@@ -1,0 +1,14 @@
+{
+    "codeowners": [
+        "@krisrice1990-alt"
+    ],
+    "config_flow": true,
+    "documentation": "https://github.com/krisrice1990-alt/seneye",
+    "domain": "seneye",
+    "integration_type": "hub",
+    "iot_class": "cloud_polling",
+    "issue_tracker": "https://github.com/krisrice1990-alt/seneye/issues",
+    "name": "Seneye",
+    "requirements": [],
+    "version": "0.1.0"
+}

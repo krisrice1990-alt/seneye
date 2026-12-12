@@ -1,0 +1,112 @@
+"""Diagnostics download for Seneye.
+
+Settings -> Devices & services -> Seneye -> three-dot menu
+-> Download diagnostics. The account email and password are always
+redacted, including where they might appear inside an error message
+or a URL. The payload builder is a pure function so redaction is
+unit-testable without Home Assistant.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+try:  # Normal package imports inside Home Assistant.
+    from .api import scrub_secrets
+    from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
+except ImportError:  # pragma: no cover - standalone unit tests load by path
+    from api import scrub_secrets  # type: ignore[no-redef]
+    from const import CONF_EMAIL, CONF_PASSWORD, DOMAIN  # type: ignore[no-redef]
+
+try:  # Home Assistant is present in production, absent in unit tests.
+    from homeassistant.config_entries import ConfigEntry
+    from homeassistant.core import HomeAssistant
+    from homeassistant.loader import async_get_integration
+except ImportError:  # pragma: no cover - exercised only outside HA
+    ConfigEntry = Any  # type: ignore[assignment,misc]
+    HomeAssistant = Any  # type: ignore[assignment,misc]
+    async_get_integration = None  # type: ignore[assignment]
+
+REDACTED = "**REDACTED**"
+
+
+def _scrub_any(value: Any, email: str | None, password: str | None) -> Any:
+    """Recursively scrub credentials out of plain data."""
+    if isinstance(value, str):
+        return scrub_secrets(value, email, password)
+    if isinstance(value, dict):
+        return {
+            key: _scrub_any(item, email, password)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [_scrub_any(item, email, password) for item in value]
+    return value
+
+
+def build_diagnostics_payload(
+    *,
+    integration_version: str,
+    home_assistant_version: str | None,
+    config_data: dict[str, Any],
+    config_options: dict[str, Any],
+    snapshot: dict[str, Any],
+) -> dict[str, Any]:
+    """Build the diagnostics payload from plain data, credentials out."""
+    email = config_data.get(CONF_EMAIL)
+    email = email if isinstance(email, str) else None
+    password = config_data.get(CONF_PASSWORD)
+    password = password if isinstance(password, str) else None
+
+    redacted_data = {
+        key: (
+            REDACTED
+            if key in (CONF_EMAIL, CONF_PASSWORD)
+            else _scrub_any(value, email, password)
+        )
+        for key, value in config_data.items()
+    }
+
+    return {
+        "integration": {
+            "domain": DOMAIN,
+            "version": integration_version,
+            "home_assistant_version": home_assistant_version,
+            "credentials": (
+                "account email and password are stored in the config "
+                "entry and redacted here; they are never logged"
+            ),
+        },
+        "config_entry": {
+            "data": redacted_data,
+            "options": _scrub_any(dict(config_options), email, password),
+        },
+        "connection": _scrub_any(
+            dict(snapshot.get("connection", {})), email, password
+        ),
+        "devices": _scrub_any(snapshot.get("devices"), email, password),
+    }
+
+
+async def async_get_config_entry_diagnostics(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> dict[str, Any]:
+    """Return diagnostics for one Seneye config entry."""
+    coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    snapshot = coordinator.debug_snapshot() if coordinator is not None else {}
+
+    version = "unknown"
+    if async_get_integration is not None:
+        try:
+            integration = await async_get_integration(hass, DOMAIN)
+            version = str(integration.version or "unknown")
+        except Exception:  # diagnostics must never fail over a version
+            version = "unknown"
+
+    return build_diagnostics_payload(
+        integration_version=version,
+        home_assistant_version=getattr(hass.config, "version", None),
+        config_data=dict(entry.data),
+        config_options=dict(entry.options),
+        snapshot=snapshot,
+    )

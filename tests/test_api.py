@@ -1,0 +1,241 @@
+"""Offline tests for Seneye payload parsing, auth fallback, scrubbing.
+
+Fixtures are trimmed from Seneye's documented example payloads at
+https://api.seneye.com/ (checked 2026-12-12): Home/Pond/Reef devices,
+string values, wrong_slide as a bare int.
+"""
+
+import asyncio
+import copy
+import unittest
+from datetime import datetime, timezone
+
+from _load import load
+
+api = load("api")
+
+HOME = {
+    "id": "3442",
+    "description": "Home Device",
+    "type": "1",
+    "time_diff": "60",
+    "status": {
+        "disconnected": "0",
+        "slide_serial": "z35wj896rh1",
+        "slide_expires": "4102444800",  # 2100-01-01
+        "out_of_water": "0",
+        "wrong_slide": 0,
+        "last_experiment": "1765497600",
+    },
+    "exps": {
+        "temperature": {
+            "trend": "-1", "critical_in": "-1", "avg": "20.700",
+            "status": "1", "curr": "25.000", "advises": [],
+        },
+        "ph": {
+            "trend": "-1", "critical_in": "-1", "avg": "8.07",
+            "status": "0", "curr": "8.12", "advises": [],
+        },
+        "nh3": {
+            "trend": "0", "critical_in": "-1", "avg": "0.008",
+            "status": "0", "curr": "0.001", "advises": [],
+        },
+        "light": {
+            "max_value": "1065.7", "status": "0",
+            "curr": "12.1986", "advises": [],
+        },
+    },
+}
+
+REEF = {
+    "id": "11974",
+    "description": "Reef Device",
+    "type": "3",
+    "status": {
+        "disconnected": "1",
+        "out_of_water": "0",
+        "wrong_slide": 1,
+        "last_experiment": "1383066000",
+    },
+    "exps": {
+        "temperature": {"curr": "25.000", "avg": "25.100", "status": "0"},
+        "nh4": {"curr": "14.49", "avg": "15.00", "status": "0"},
+        "o2": {"curr": "8.2", "avg": "8.2", "status": "0"},
+        "lux": {"status": None, "curr": "130", "advises": []},
+        "par": {"curr": "0", "advises": []},
+        "kelvin": {"curr": "0", "advises": []},
+    },
+}
+
+
+class FakeResponse:
+    def __init__(self, status, payload):
+        self.status = status
+        self._payload = payload
+
+    async def json(self, content_type=None):
+        return self._payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+
+class FakeSession:
+    """Records requests; answers from a queue of (status, payload)."""
+
+    def __init__(self, answers):
+        self.answers = list(answers)
+        self.requests = []
+
+    def get(self, url, headers=None, params=None, timeout=None):
+        self.requests.append(
+            {"url": url, "headers": headers or {}, "params": params}
+        )
+        status, payload = self.answers.pop(0)
+        if isinstance(payload, Exception):
+            raise payload
+        return FakeResponse(status, payload)
+
+
+class ParseTests(unittest.TestCase):
+    def test_documented_list_payload(self):
+        devices = api.parse_devices([copy.deepcopy(HOME), copy.deepcopy(REEF)])
+        self.assertEqual(len(devices), 2)
+        home, reef = devices
+        self.assertEqual(home.model, "Seneye Home")
+        self.assertEqual(home.status_text, "Connected")
+        self.assertEqual(home.readings["temperature"].curr, 25.0)
+        self.assertEqual(home.readings["temperature"].avg, 20.7)
+        self.assertEqual(home.readings["ph"].curr, 8.12)
+        self.assertEqual(home.readings["light"].max_value, 1065.7)
+        self.assertFalse(home.slide_problem())
+        self.assertEqual(reef.model, "Seneye Reef")
+        self.assertTrue(reef.disconnected)
+        self.assertTrue(reef.wrong_slide)
+        self.assertTrue(reef.slide_problem())
+        self.assertEqual(reef.readings["lux"].curr, 130.0)
+        self.assertIsNone(reef.readings["lux"].status)
+        self.assertEqual(reef.readings["nh4"].curr, 14.49)
+        self.assertNotIn("ph", reef.readings)
+
+    def test_single_dict_shape(self):
+        # Community YAML users saw value_json as dict, not list.
+        devices = api.parse_devices(copy.deepcopy(HOME))
+        self.assertEqual(len(devices), 1)
+        self.assertEqual(devices[0].device_id, "3442")
+
+    def test_wrapped_dict_shape(self):
+        devices = api.parse_devices({"devices": [copy.deepcopy(HOME)]})
+        self.assertEqual(len(devices), 1)
+
+    def test_empty_list_is_valid_no_devices(self):
+        self.assertEqual(api.parse_devices([]), [])
+
+    def test_garbage_raises_invalid_response(self):
+        with self.assertRaises(api.SeneyeInvalidResponseError):
+            api.parse_devices("not json")
+        with self.assertRaises(api.SeneyeInvalidResponseError):
+            api.parse_devices([{"no_id": True}])
+
+    def test_slide_expired(self):
+        raw = copy.deepcopy(HOME)
+        raw["status"]["slide_expires"] = "1000000000"  # 2001
+        device = api.parse_devices([raw])[0]
+        self.assertTrue(device.slide_expired())
+        self.assertTrue(device.slide_problem())
+        future = datetime(1999, 1, 1, tzinfo=timezone.utc)
+        self.assertFalse(device.slide_expired(now=future))
+
+    def test_missing_status_and_readings(self):
+        device = api.parse_devices([{"id": "9", "type": "2"}])[0]
+        self.assertEqual(device.model, "Seneye Pond")
+        self.assertEqual(device.readings, {})
+        self.assertIsNone(device.slide_expires)
+        self.assertFalse(device.slide_expired())
+
+
+class ScrubTests(unittest.TestCase):
+    def test_scrub_email_password_and_url_params(self):
+        text = (
+            "GET https://api.seneye.com/v1/devices?user=a@b.example"
+            "&pwd=hunter2 failed for a@b.example with hunter2"
+        )
+        scrubbed = api.scrub_secrets(text, "a@b.example", "hunter2")
+        self.assertNotIn("a@b.example", scrubbed)
+        self.assertNotIn("hunter2", scrubbed)
+
+    def test_scrub_url_params_without_known_secrets(self):
+        scrubbed = api.scrub_secrets("url?user=x&pwd=y&IncludeState=1")
+        self.assertNotIn("pwd=y", scrubbed)
+        self.assertIn("IncludeState=1", scrubbed)
+
+    def test_account_unique_id_stable_and_not_email(self):
+        uid = api.account_unique_id("  A@B.example ")
+        self.assertEqual(uid, api.account_unique_id("a@b.example"))
+        self.assertNotIn("a@b", uid)
+
+
+class ClientTests(unittest.TestCase):
+    def fetch(self, session):
+        client = api.SeneyeClient(session, "a@b.example", "hunter2")
+        devices = asyncio.run(client.async_fetch_devices())
+        return client, devices
+
+    def test_basic_auth_first_and_remembered(self):
+        session = FakeSession(
+            [(200, [copy.deepcopy(HOME)]), (200, [copy.deepcopy(HOME)])]
+        )
+        client, devices = self.fetch(session)
+        self.assertEqual(len(devices), 1)
+        self.assertEqual(client.auth_method, "basic")
+        first = session.requests[0]
+        self.assertIn("Authorization", first["headers"])
+        self.assertIsNone(first["params"])
+        # Second poll: still one request, still basic, no password in URL.
+        asyncio.run(client.async_fetch_devices())
+        self.assertEqual(len(session.requests), 2)
+        self.assertNotIn("hunter2", session.requests[1]["url"])
+
+    def test_fallback_to_query_auth_only_on_rejection(self):
+        session = FakeSession(
+            [(401, None), (200, [copy.deepcopy(HOME)]),
+             (200, [copy.deepcopy(HOME)])]
+        )
+        client, devices = self.fetch(session)
+        self.assertEqual(len(devices), 1)
+        self.assertEqual(client.auth_method, "query")
+        self.assertEqual(session.requests[1]["params"]["user"], "a@b.example")
+        # Remembered: next poll goes straight to query, one request.
+        asyncio.run(client.async_fetch_devices())
+        self.assertEqual(len(session.requests), 3)
+        self.assertIsNotNone(session.requests[2]["params"])
+
+    def test_both_auth_rejected_raises_auth_error(self):
+        session = FakeSession([(401, None), (403, None)])
+        client = api.SeneyeClient(session, "a@b.example", "hunter2")
+        with self.assertRaises(api.SeneyeAuthError):
+            asyncio.run(client.async_fetch_devices())
+
+    def test_connection_error_scrubbed(self):
+        session = FakeSession(
+            [(0, RuntimeError("boom a@b.example hunter2 pwd=hunter2"))]
+        )
+        client = api.SeneyeClient(session, "a@b.example", "hunter2")
+        with self.assertRaises(api.SeneyeConnectionError) as ctx:
+            asyncio.run(client.async_fetch_devices())
+        self.assertNotIn("hunter2", str(ctx.exception))
+        self.assertNotIn("a@b.example", str(ctx.exception))
+
+    def test_http_500_is_connection_error_no_fallback(self):
+        session = FakeSession([(500, None)])
+        client = api.SeneyeClient(session, "a@b.example", "hunter2")
+        with self.assertRaises(api.SeneyeConnectionError):
+            asyncio.run(client.async_fetch_devices())
+        self.assertEqual(len(session.requests), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
