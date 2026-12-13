@@ -60,7 +60,6 @@ Good to know:
 
 1. In Home Assistant, open **Settings → Marketplace**, then the
    three-dot menu → **Custom repositories**.
-   (On Home Assistant older than 2026.11 this is HACS.)
 2. Add this repository's URL, category **Integration**.
 3. Install **Seneye**, then restart Home Assistant.
 
