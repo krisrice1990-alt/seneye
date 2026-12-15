@@ -1,10 +1,17 @@
 {
   "domain": "seneye",
   "name": "Seneye",
+  "categories": [
+    "pets",
+    "water"
+  ],
   "codeowners": [
     "@krisrice1990-alt"
   ],
   "config_flow": true,
+  "connectivity": [
+    "cloud"
+  ],
   "documentation": "https://github.com/krisrice1990-alt/seneye",
   "integration_type": "hub",
   "iot_class": "cloud_polling",

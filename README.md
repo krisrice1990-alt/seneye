@@ -1,5 +1,9 @@
 # Seneye
 
+<!-- ha-marketplace:exclude-start -->
+[![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=krisrice1990-alt&repository=seneye&category=integration)
+<!-- ha-marketplace:exclude-end -->
+
 Home Assistant integration for Seneye aquarium and pond monitors
 (Home, Pond, Reef). It reads your readings from the Seneye cloud
 through Seneye's API — one request covers every tank on the
@@ -55,6 +59,7 @@ Good to know:
   see readings on seneye.me, you are ready.
 - An active slide for pH and NH3 readings.
 
+<!-- ha-marketplace:exclude-start -->
 ## Installation
 
 ### Marketplace (custom repository)
@@ -77,6 +82,7 @@ Good to know:
 3. Do not nest it (`custom_components/seneye/seneye/...`) and do not
    copy loose files into `custom_components/`.
 4. Restart Home Assistant, then add the integration as above.
+<!-- ha-marketplace:exclude-end -->
 
 ## Setup
 
