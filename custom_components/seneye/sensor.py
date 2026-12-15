@@ -26,7 +26,6 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import SLIDE_READINGS, SeneyeDevice
-from .const import DOMAIN
 from .coordinator import SeneyeCoordinator
 from .entity import SeneyeEntity, async_add_discovered_entities
 
@@ -113,7 +112,7 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    coordinator: SeneyeCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator: SeneyeCoordinator = entry.runtime_data
 
     def build(device: SeneyeDevice) -> list[SensorEntity]:
         entities: list[SensorEntity] = [
@@ -180,7 +179,7 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
         # A disconnected monitor's last values are stale, and pH/NH3
         # stop being recorded when the slide expires or is wrong.
         # Show unavailable rather than a number nobody should trust.
-        if device.disconnected:
+        if device.disconnected or device.out_of_water or device.is_stale():
             return False
         if (
             self.entity_description.key in SLIDE_READINGS
@@ -239,6 +238,12 @@ class SeneyeStatusSensor(SeneyeEntity, SensorEntity):
             return {}
         return {
             "disconnected": device.disconnected,
+            "stale": device.is_stale(),
+            "reading_age_minutes": (
+                round(device.reading_age().total_seconds() / 60)
+                if device.reading_age() is not None
+                else None
+            ),
             "slide_serial": device.slide_serial,
             "slide_expires": (
                 device.slide_expires.isoformat()

@@ -16,7 +16,6 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import SeneyeDevice
-from .const import DOMAIN
 from .coordinator import SeneyeCoordinator
 from .entity import SeneyeEntity, async_add_discovered_entities
 
@@ -51,6 +50,13 @@ PROBLEM_DESCRIPTIONS: tuple[SeneyeProblemDescription, ...] = (
         value_fn=lambda device: device.wrong_slide,
     ),
     SeneyeProblemDescription(
+        key="stale_readings",
+        name="Stale readings",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda device: device.is_stale(),
+    ),
+    SeneyeProblemDescription(
         key="slide_expired",
         name="Slide expired",
         device_class=BinarySensorDeviceClass.PROBLEM,
@@ -77,7 +83,7 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    coordinator: SeneyeCoordinator = hass.data[DOMAIN][entry.entry_id]
+    coordinator: SeneyeCoordinator = entry.runtime_data
 
     def build(device: SeneyeDevice) -> list[BinarySensorEntity]:
         entities: list[BinarySensorEntity] = [

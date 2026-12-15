@@ -17,12 +17,22 @@ Endpoints, in the order tried:
    older documented login from the forum thread / Node-RED flow.
 
 Whichever combination first returns devices is remembered, so
-steady-state polling is one request per poll. Fallback happens on
-an auth rejection (401/403), a missing endpoint (404/405), an
-unparseable answer, or an empty device list (a newer endpoint
-answering empty must not hide devices the older one can see).
-Network errors and HTTP 429/5xx do not fall back: hammering a
+steady-state polling is one request per poll. If the remembered
+combination later fails, the remaining combinations are retried
+once in the same fetch. Fallback happens on an auth rejection
+(401/403), a missing endpoint (404/405), an unparseable answer, or
+an empty device list (a newer endpoint answering empty must not
+hide devices the older one can see). If every answering endpoint
+says the account has no devices, that is a failure, not a
+successful empty poll. Network errors, redirects, oversized
+bodies, and HTTP 429/5xx do not fall back: hammering a
 rate-limited API three ways during an outage helps nobody.
+
+The query-parameter login is kept only as the last fallback because
+some accounts may not accept basic auth on either endpoint. It is
+still HTTPS, but credentials in a URL are more likely to be logged
+by servers/proxies than an Authorization header, so it is never
+tried before both basic-auth combinations fail.
 
 Payload shape: a list of devices, each with ``id``, ``description``,
 ``type`` (1 Home / 2 Pond / 3 Reef), a ``status`` dict, and an
@@ -45,11 +55,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import logging
+import math
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import quote, quote_plus
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -78,6 +91,34 @@ SLIDE_READINGS = ("ph", "nh3")
 # (endpoint, auth) combinations in fallback order.
 ATTEMPTS = (("v2", "basic"), ("v1", "basic"), ("v1", "query"))
 
+# A device list for a handful of tanks is a few KiB. Cap the body
+# before JSON parsing so a broken/hostile endpoint cannot make HA
+# buffer an unbounded response.
+MAX_RESPONSE_BYTES = 1_000_000
+MAX_DEVICES = 100
+
+# Readings are recorded every 30 minutes. After two hours without a
+# new experiment, the last values are stale even if the cloud still
+# reports the monitor as connected.
+STALE_AFTER = timedelta(hours=2)
+
+# Broad physical plausibility ranges. These are deliberately wider
+# than normal aquarium/pond values: they reject corrupt payloads
+# (infinity, unit mix-ups, absurd magnitudes) without claiming to
+# know every model's exact sensor range.
+READING_RANGES: dict[str, tuple[float, float]] = {
+    "temperature": (-20.0, 80.0),
+    "ph": (0.0, 14.0),
+    "nh3": (0.0, 100.0),
+    "nh4": (0.0, 1000.0),
+    "o2": (0.0, 30.0),
+    "light": (0.0, 100.0),
+    "lux": (0.0, 250_000.0),
+    "par": (0.0, 10_000.0),
+    # 0 is reported in darkness; lit values are thousands of kelvin.
+    "kelvin": (0.0, 30_000.0),
+}
+
 
 class SeneyeError(Exception):
     """Base class for Seneye errors."""
@@ -95,10 +136,65 @@ class SeneyeInvalidResponseError(SeneyeError):
     """Something answered, but it was not Seneye device data."""
 
 
-def account_unique_id(email: str) -> str:
-    """Stable, non-reversible ID for an account email."""
-    return hashlib.sha256(email.strip().lower().encode()).hexdigest()
+class SeneyeNoDevicesError(SeneyeInvalidResponseError):
+    """Every answering endpoint reported an account with no devices."""
 
+
+def normalize_email(email: str) -> str:
+    """Canonical account email for duplicate checks."""
+    return email.strip().lower()
+
+
+def account_unique_id(email: str) -> str:
+    """Legacy stable ID for an account email.
+
+    This is a hash, not encryption: anyone who guesses the email can
+    hash it and match. New entries use a random identity instead so
+    changing email does not orphan entities; this remains for
+    duplicate detection against entries created by older versions.
+    """
+    return hashlib.sha256(normalize_email(email).encode()).hexdigest()
+
+
+def account_label(email: str) -> str:
+    """Short, partly masked account label for entry titles."""
+    normalized = normalize_email(email)
+    local, separator, domain = normalized.partition("@")
+    if not separator or not local or not domain:
+        return "Seneye"
+    return f"Seneye ({local[0]}***@{domain})"
+
+
+
+def _secret_variants(email: str | None, password: str | None) -> list[str]:
+    """Exact, case, URL-encoded, and Basic-token forms of credentials."""
+    variants: set[str] = set()
+    for value in (password, email):
+        if not value or not value.strip():
+            continue
+        forms = {value, value.strip(), value.lower(), value.upper()}
+        for form in list(forms):
+            forms.add(quote(form, safe=""))
+            forms.add(quote_plus(form, safe=""))
+            # Double-encoded forms appear when a URL is itself put in
+            # another URL/query value in an error message.
+            forms.add(quote(quote(form, safe=""), safe=""))
+        variants.update(form for form in forms if form)
+    if email and password:
+        for email_form in {
+            email,
+            email.strip(),
+            email.lower(),
+            email.upper(),
+            email.strip().lower(),
+            email.strip().upper(),
+        }:
+            token = base64.b64encode(
+                f"{email_form}:{password}".encode()
+            ).decode()
+            variants.add(token)
+            variants.add(token.rstrip("="))
+    return sorted(variants, key=len, reverse=True)
 
 
 def scrub_secrets(
@@ -108,24 +204,56 @@ def scrub_secrets(
 ) -> str:
     """Remove credentials from text destined for logs/diagnostics.
 
-    Strips the exact email/password when known, plus any
-    ``user=``, ``pwd=``, or ``password=`` URL parameters and
-    basic-auth headers, so a URL or error message can be shared
-    as-is.
+    Strips known email/password in exact, case-changed, URL-encoded,
+    and bare Basic-token forms, plus generic ``user=``/``pwd=``/
+    ``password=``/``email=`` URL parameters, URL userinfo, and
+    basic-auth headers, so a URL or error message can be shared.
     """
     scrubbed = text
-    for value in (password, email):
-        if value:
-            scrubbed = scrubbed.replace(value, "**REDACTED**")
+    for secret in (password, email):
+        if secret and secret.strip():
+            # Match partial percent-encoding too (hunter%32), not
+            # only whole-value quote() forms.
+            parts = []
+            for char in secret.strip():
+                alternatives = [re.escape(char)]
+                encoded = "".join(
+                    f"%{byte:02X}" for byte in char.encode("utf-8")
+                )
+                alternatives.append(encoded)
+                alternatives.append(encoded.replace("%", "%25"))
+                alternatives.append(encoded.replace("%", "%2525"))
+                if char == " ":
+                    alternatives.append(r"\+")
+                parts.append("(?:" + "|".join(alternatives) + ")")
+            scrubbed = re.sub(
+                "".join(parts), "**REDACTED**", scrubbed, flags=re.IGNORECASE
+            )
+    for variant in _secret_variants(email, password):
+        scrubbed = re.sub(
+            re.escape(variant), "**REDACTED**", scrubbed, flags=re.IGNORECASE
+        )
     scrubbed = re.sub(
-        r"([?&](?:user|pwd|password)=)[^&\s\"']+",
+        r"([?&](?:user|pwd|password|email)=)[^&\s\"']+",
         r"\1**REDACTED**",
         scrubbed,
         flags=re.IGNORECASE,
     )
     scrubbed = re.sub(
-        r"(Authorization:\s*Basic\s+)[A-Za-z0-9+/=]+",
+        r"(Authorization:\s*Basic\s+)[A-Za-z0-9+/=_-]+",
         r"\1**REDACTED**",
+        scrubbed,
+        flags=re.IGNORECASE,
+    )
+    scrubbed = re.sub(
+        r"(\bBasic\s+)[A-Za-z0-9+/]{8,}={0,2}\b",
+        r"\1**REDACTED**",
+        scrubbed,
+        flags=re.IGNORECASE,
+    )
+    scrubbed = re.sub(
+        r"(https?://)[^/\s\"'@]+(?::[^/\s\"'@]*)?@",
+        r"\1**REDACTED**@",
         scrubbed,
         flags=re.IGNORECASE,
     )
@@ -144,21 +272,39 @@ def _get(raw: Any, *names: str) -> Any:
 
 
 def _to_float(value: Any) -> float | None:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
+    if isinstance(value, bool) or value is None:
         return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number) or abs(number) > 1_000_000_000_000:
+        return None
+    return number
 
 
 def _to_int(value: Any) -> int | None:
     number = _to_float(value)
-    return int(number) if number is not None else None
+    if number is None or abs(number) > 1_000_000_000:
+        return None
+    return int(number)
+
+
+def _bounded_int(
+    value: Any, minimum: int, maximum: int
+) -> int | None:
+    number = _to_int(value)
+    if number is None or not minimum <= number <= maximum:
+        return None
+    return number
 
 
 def _to_bool(value: Any) -> bool:
     if isinstance(value, bool):
         return value
-    if isinstance(value, (int, float)):
+    if isinstance(value, (int, float)) and math.isfinite(value):
         return value != 0
     if isinstance(value, str):
         return value.strip().lower() in ("1", "true", "yes")
@@ -171,8 +317,14 @@ def _to_bool_or_none(value: Any) -> bool | None:
     return _to_bool(value)
 
 
+_MIN_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc).timestamp()
+_MAX_EPOCH = datetime(2100, 12, 31, tzinfo=timezone.utc).timestamp()
+
+
 def _to_datetime(value: Any) -> datetime | None:
-    """Epoch seconds (or an ISO string) to an aware datetime."""
+    """Epoch seconds/ms (or an ISO string) to an aware datetime."""
+    if isinstance(value, bool):
+        return None
     epoch = _to_float(value)
     if epoch is not None:
         if epoch <= 0:
@@ -180,7 +332,12 @@ def _to_datetime(value: Any) -> datetime | None:
         # Milliseconds since epoch, just in case a variant sends them.
         if epoch > 10_000_000_000:
             epoch /= 1000
-        return datetime.fromtimestamp(epoch, tz=timezone.utc)
+        if not _MIN_EPOCH <= epoch <= _MAX_EPOCH:
+            return None
+        try:
+            return datetime.fromtimestamp(epoch, tz=timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
     if isinstance(value, str) and value.strip():
         try:
             parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
@@ -188,8 +345,20 @@ def _to_datetime(value: Any) -> datetime | None:
             return None
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
+        parsed = parsed.astimezone(timezone.utc)
+        if not _MIN_EPOCH <= parsed.timestamp() <= _MAX_EPOCH:
+            return None
         return parsed
     return None
+
+
+def _clean_text(value: Any, *, max_length: int = 128) -> str | None:
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return None
+    text = str(value).strip()
+    if not text or any(ord(char) < 32 for char in text):
+        return None
+    return text[:max_length]
 
 
 @dataclass
@@ -237,9 +406,14 @@ class SeneyeDevice:
         return "Disconnected" if self.disconnected else "Connected"
 
     def slide_expired(self, now: datetime | None = None) -> bool:
-        if self.slide_expires is None:
-            return False
-        return self.slide_expires <= (now or datetime.now(timezone.utc))
+        if self.slide_expires is not None:
+            return self.slide_expires <= (now or datetime.now(timezone.utc))
+        # With no expiry timestamp, a reported zero means no slide
+        # life remains; do not keep trusting pH/NH3.
+        return (
+            self.slide_days_left_reported is not None
+            and self.slide_days_left_reported <= 0
+        )
 
     def slide_problem(self, now: datetime | None = None) -> bool:
         """True when pH/NH3 cannot be trusted (expired or wrong slide)."""
@@ -250,78 +424,145 @@ class SeneyeDevice:
 
         Derived from the expiry timestamp when there is one, else
         the device-reported figure when the payload carried one.
+        Partial days round up, so 23 hours left is 1, not 0.
         """
         if self.slide_expires is not None:
-            delta = self.slide_expires - (now or datetime.now(timezone.utc))
-            return max(0, delta.days)
+            seconds = (
+                self.slide_expires - (now or datetime.now(timezone.utc))
+            ).total_seconds()
+            if seconds <= 0:
+                return 0
+            return int((seconds + 86_399) // 86_400)
         return self.slide_days_left_reported
 
+    def reading_age(self, now: datetime | None = None) -> timedelta | None:
+        if self.last_experiment is None:
+            return None
+        return (now or datetime.now(timezone.utc)) - self.last_experiment
+
+    def is_stale(self, now: datetime | None = None) -> bool:
+        age = self.reading_age(now)
+        if age is None:
+            return False
+        # A timestamp far in the future is corrupt/skewed, not fresh.
+        return age > STALE_AFTER or age < -timedelta(minutes=15)
+
+
+def _reading_value(key: str, value: Any) -> float | None:
+    number = _to_float(value)
+    if number is None:
+        return None
+    minimum, maximum = READING_RANGES[key]
+    return number if minimum <= number <= maximum else None
+
+
+def _clean_advises(raw: Any) -> tuple[Any, ...]:
+    """Bound advises to a few short scalar attributes."""
+    if not isinstance(raw, list):
+        return ()
+    cleaned: list[Any] = []
+    for item in raw[:10]:
+        if isinstance(item, str):
+            text = item.strip()[:200]
+            if text:
+                cleaned.append(text)
+        elif isinstance(item, bool) or item is None:
+            cleaned.append(item)
+        elif isinstance(item, (int, float)):
+            number = _to_float(item)
+            if number is not None:
+                cleaned.append(number)
+        # Nested dicts/lists are dropped: entity attributes must stay
+        # small, plain, and serialisable.
+    return tuple(cleaned)
 
 
 def _parse_reading(key: str, raw: Any) -> Reading | None:
+    if isinstance(raw, bool):
+        return None
     if isinstance(raw, (int, float, str)):
         # Bare value variant: treat as the current reading.
-        return Reading(key=key, curr=_to_float(raw))
+        return Reading(key=key, curr=_reading_value(key, raw))
     if not isinstance(raw, dict):
         return None
-    advises = _get(raw, "advises", "advices")
+    max_value = _to_float(_get(raw, "max_value"))
+    if max_value is not None and not 0 <= max_value <= 1_000_000:
+        max_value = None
     return Reading(
         key=key,
-        curr=_to_float(_get(raw, "curr", "current", "value")),
-        avg=_to_float(_get(raw, "avg", "average")),
-        trend=_to_int(_get(raw, "trend")),
-        critical_in=_to_int(_get(raw, "critical_in")),
-        status=_to_int(_get(raw, "status")),
-        max_value=_to_float(_get(raw, "max_value")),
-        advises=tuple(advises) if isinstance(advises, list) else (),
+        curr=_reading_value(key, _get(raw, "curr", "current", "value")),
+        avg=_reading_value(key, _get(raw, "avg", "average")),
+        trend=_bounded_int(_get(raw, "trend"), -1000, 1000),
+        critical_in=_bounded_int(
+            _get(raw, "critical_in"), -100_000, 100_000
+        ),
+        status=_bounded_int(_get(raw, "status"), -1000, 1000),
+        max_value=max_value,
+        advises=_clean_advises(_get(raw, "advises", "advices")),
     )
 
 
-
-
-def _parse_device(raw: Any) -> SeneyeDevice | None:
-    if not isinstance(raw, dict) or _get(raw, "id") is None:
-        return None
+def _parse_device(raw: Any) -> SeneyeDevice:
+    if not isinstance(raw, dict):
+        raise SeneyeInvalidResponseError(
+            "Seneye device entry was not an object"
+        )
+    device_id = _clean_text(_get(raw, "id"))
+    if device_id is None:
+        raise SeneyeInvalidResponseError(
+            "Seneye device entry had no usable id"
+        )
     status = _get(raw, "status", "state")
-    status = status if isinstance(status, dict) else {}
-    readings: dict[str, Reading] = {}
+    if status is None:
+        status = {}
+    if not isinstance(status, dict):
+        raise SeneyeInvalidResponseError(
+            "Seneye device status was not an object"
+        )
     exps = _get(raw, "exps", "experiments")
-    exps = exps if isinstance(exps, dict) else {}
+    if exps is None:
+        exps = {}
+    if not isinstance(exps, dict):
+        raise SeneyeInvalidResponseError(
+            "Seneye device readings were not an object"
+        )
+    readings: dict[str, Reading] = {}
     for key in READING_KEYS:
         raw_reading = _get(exps, key)
         if raw_reading is not None:
             reading = _parse_reading(key, raw_reading)
             if reading is not None:
                 readings[key] = reading
-    slide_serial = _get(status, "slide_serial")
     maintenance = _get(raw, "maintenance")
-    maintenance = maintenance if isinstance(maintenance, dict) else {}
-    source = _get(raw, "source")
+    if maintenance is None:
+        maintenance = {}
+    if not isinstance(maintenance, dict):
+        maintenance = {}
+    slide_days_raw = _get(status, "slide_days_left", "slidedaysleft")
+    if slide_days_raw is None:
+        slide_days_raw = _get(raw, "slide_days_left", "slidedaysleft")
     return SeneyeDevice(
-        device_id=str(_get(raw, "id")),
-        description=str(_get(raw, "description", "name") or "Seneye"),
-        type_code=str(_get(raw, "type") or ""),
+        device_id=device_id,
+        description=_clean_text(_get(raw, "description", "name"))
+        or "Seneye",
+        type_code=_clean_text(_get(raw, "type"), max_length=16) or "",
         disconnected=_to_bool(_get(status, "disconnected")),
         out_of_water=_to_bool(_get(status, "out_of_water")),
         wrong_slide=_to_bool(_get(status, "wrong_slide")),
-        slide_serial=str(slide_serial) if slide_serial else None,
+        slide_serial=_clean_text(_get(status, "slide_serial")),
         slide_expires=_to_datetime(_get(status, "slide_expires")),
         last_experiment=_to_datetime(
             _get(status, "last_experiment", "last_reading")
         ),
         readings=readings,
-        source=str(source) if source else None,
+        source=_clean_text(_get(raw, "source")),
         maintenance_active=_to_bool_or_none(
             _get(maintenance, "is_active", "active", "isactive")
         ),
         maintenance_ends=_to_datetime(
             _get(maintenance, "ends", "end", "expires", "until")
         ),
-        slide_days_left_reported=_to_int(
-            _get(status, "slide_days_left", "slidedaysleft")
-            if _get(status, "slide_days_left", "slidedaysleft") is not None
-            else _get(raw, "slide_days_left", "slidedaysleft")
-        ),
+        slide_days_left_reported=_bounded_int(slide_days_raw, 0, 3650),
     )
 
 
@@ -330,10 +571,10 @@ def parse_devices(payload: Any) -> list[SeneyeDevice]:
 
     Accepts the documented list, a single device dict, or a dict
     wrapping the list under a ``devices``/``data``/``sud`` key.
-    Raises SeneyeInvalidResponseError when nothing device-shaped is
-    found. An empty list is a valid answer (account with no
-    devices) and is returned as-is; the config flow turns it into
-    its own error.
+    Raises SeneyeInvalidResponseError for malformed or duplicate
+    devices rather than silently dropping/overwriting a tank. An
+    empty list parses as empty; the client decides that persistent
+    emptiness is a failed fetch.
     """
     candidates: list[Any]
     if isinstance(payload, list):
@@ -344,6 +585,10 @@ def parse_devices(payload: Any) -> list[SeneyeDevice]:
             candidates = wrapped
         elif isinstance(wrapped, dict):
             candidates = [wrapped]
+        elif wrapped is not None:
+            raise SeneyeInvalidResponseError(
+                "Seneye response device list had an unexpected shape"
+            )
         else:
             candidates = [payload]
     else:
@@ -351,17 +596,19 @@ def parse_devices(payload: Any) -> list[SeneyeDevice]:
             f"Unexpected Seneye response type: {type(payload).__name__}"
         )
 
-    devices = [
-        device
-        for device in (_parse_device(raw) for raw in candidates)
-        if device is not None
-    ]
-    if candidates and not devices:
+    if len(candidates) > MAX_DEVICES:
         raise SeneyeInvalidResponseError(
-            "Seneye response contained no recognisable devices"
+            "Seneye response contained too many devices"
         )
+    devices = [_parse_device(raw) for raw in candidates]
+    seen: set[str] = set()
+    for device in devices:
+        if device.device_id in seen:
+            raise SeneyeInvalidResponseError(
+                "Seneye response contained a duplicate device id"
+            )
+        seen.add(device.device_id)
     return devices
-
 
 class SeneyeClient:
     """Minimal async client for the Seneye cloud API.
@@ -405,6 +652,41 @@ class SeneyeClient:
     def _scrub(self, text: str) -> str:
         return scrub_secrets(text, self._email, self._password)
 
+    async def _async_read_json(self, response: Any) -> Any:
+        """Read a capped JSON body; return None if it is not JSON."""
+        headers = getattr(response, "headers", {}) or {}
+        try:
+            content_length = int(headers.get("Content-Length", ""))
+        except (TypeError, ValueError):
+            content_length = None
+        if content_length is not None and content_length > MAX_RESPONSE_BYTES:
+            raise SeneyeInvalidResponseError(
+                "Seneye response was larger than the safety limit"
+            )
+        body = bytearray()
+        content = getattr(response, "content", None)
+        iter_chunked = getattr(content, "iter_chunked", None)
+        if callable(iter_chunked):
+            async for chunk in iter_chunked(64 * 1024):
+                body.extend(chunk)
+                if len(body) > MAX_RESPONSE_BYTES:
+                    raise SeneyeInvalidResponseError(
+                        "Seneye response was larger than the safety limit"
+                    )
+        elif callable(getattr(response, "read", None)):
+            raw = await response.read()
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise SeneyeInvalidResponseError(
+                    "Seneye response was larger than the safety limit"
+                )
+            body.extend(raw)
+        else:  # Very small fakes/legacy sessions.
+            return await response.json(content_type=None)
+        try:
+            return json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return None
+
     async def _async_get(
         self, endpoint: str, method: str
     ) -> tuple[int, Any]:
@@ -429,33 +711,57 @@ class SeneyeClient:
             }
         try:
             async with self._session.get(
-                url, headers=headers, params=params, timeout=self._timeout
+                url,
+                headers=headers,
+                params=params,
+                timeout=self._timeout,
+                allow_redirects=False,
             ) as response:
                 status = response.status
+                if status != 200:
+                    return status, None
                 try:
-                    payload = await response.json(content_type=None)
+                    payload = await self._async_read_json(response)
+                except SeneyeInvalidResponseError:
+                    raise
                 except Exception:
                     payload = None
                 return status, payload
+        except SeneyeInvalidResponseError:
+            raise
         except Exception as err:  # aiohttp errors, timeouts, DNS, ...
+            # from None: the raw cause can contain the query-auth
+            # URL, and traceback logging must not print credentials.
             raise SeneyeConnectionError(
                 self._scrub(f"Could not reach the Seneye cloud: {err}")
-            ) from err
+            ) from None
 
     async def async_fetch_devices(self) -> list[SeneyeDevice]:
         """Fetch every device on the account.
 
-        Tries v2 + basic auth first (what the Seneye app uses),
-        then v1 + basic, then v1 + query login, and remembers the
-        winner so steady state is one request per poll.
+        The remembered endpoint/auth is tried first, then every
+        other combination once if it now rejects, disappears,
+        answers invalid data, or reports no devices. Persistent
+        emptiness raises SeneyeNoDevicesError so polling backs off
+        and entities go unavailable instead of reporting success.
         """
-        attempts = (self.attempt,) if self.attempt else ATTEMPTS
+        if self.attempt in ATTEMPTS:
+            attempts = (self.attempt,) + tuple(
+                attempt for attempt in ATTEMPTS if attempt != self.attempt
+            )
+        else:
+            attempts = ATTEMPTS
         last_status: int | None = None
         saw_auth_rejection = False
-        first_empty_attempt: tuple[str, str] | None = None
+        saw_empty = False
         last_invalid: SeneyeInvalidResponseError | None = None
         for endpoint, method in attempts:
-            status, payload = await self._async_get(endpoint, method)
+            try:
+                status, payload = await self._async_get(endpoint, method)
+            except SeneyeInvalidResponseError as err:
+                # Oversized body: do not try other credential forms
+                # against an endpoint behaving this badly.
+                raise err
             last_status = status
             label = f"{endpoint}-{method}"
             if status in (401, 403):
@@ -470,8 +776,9 @@ class SeneyeClient:
                 )
                 continue
             if status != 200:
-                # 429 / 5xx / anything else: stop, do not fall back
-                # and triple the load on a struggling API.
+                # Redirects/429/5xx/anything else: stop. Redirects
+                # are disabled so credentials are never forwarded;
+                # do not triple load on a struggling API.
                 raise SeneyeConnectionError(
                     f"Seneye cloud answered HTTP {status}"
                 )
@@ -484,11 +791,8 @@ class SeneyeClient:
                 )
                 continue
             if not devices:
-                # Empty may just mean this endpoint cannot see the
-                # account's devices; check the next one before
-                # believing it.
-                if first_empty_attempt is None:
-                    first_empty_attempt = (endpoint, method)
+                saw_empty = True
+                _LOGGER.debug("Seneye %s reported no devices", label)
                 continue
             if self.attempt != (endpoint, method):
                 self.attempt = (endpoint, method)
@@ -498,17 +802,14 @@ class SeneyeClient:
                 "readings per device: %s",
                 label,
                 len(devices),
-                ", ".join(
-                    f"{device.description}={len(device.readings)}"
-                    for device in devices
-                )
+                ", ".join(str(len(device.readings)) for device in devices)
                 or "none",
             )
             return devices
-        if first_empty_attempt is not None:
-            # Every endpoint that answered said "no devices".
-            self.attempt = first_empty_attempt
-            return []
+        if saw_empty:
+            raise SeneyeNoDevicesError(
+                "Seneye account reported no devices"
+            )
         if saw_auth_rejection:
             raise SeneyeAuthError(
                 f"Seneye rejected the account login (HTTP {last_status})"

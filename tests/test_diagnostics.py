@@ -13,7 +13,7 @@ diagnostics = load("diagnostics")
 class DiagnosticsTests(unittest.TestCase):
     def test_credentials_never_in_payload(self):
         payload = diagnostics.build_diagnostics_payload(
-            integration_version="0.2.0",
+            integration_version="0.2.1",
             home_assistant_version="2026.12.0",
             config_data={"email": "a@b.example", "password": "hunter2"},
             config_options={"poll_interval_minutes": 5},
@@ -43,7 +43,7 @@ class DiagnosticsTests(unittest.TestCase):
 
     def test_empty_snapshot_still_builds(self):
         payload = diagnostics.build_diagnostics_payload(
-            integration_version="0.2.0",
+            integration_version="0.2.1",
             home_assistant_version=None,
             config_data={"email": "a@b.example", "password": "hunter2"},
             config_options={},
@@ -51,6 +51,28 @@ class DiagnosticsTests(unittest.TestCase):
         )
         self.assertEqual(payload["connection"], {})
         self.assertIsNone(payload["devices"])
+
+
+    def test_scrubs_keys_encoded_variants_and_sensitive_fields(self):
+        payload = diagnostics.build_diagnostics_payload(
+            integration_version="0.2.1",
+            home_assistant_version=None,
+            config_data={"email": "a@b.example", "password": "hunter2"},
+            config_options={"a@b.example": "x", "token": "abc"},
+            snapshot={
+                "connection": {
+                    "last_error": "A%40B.EXAMPLE hunter%32",
+                    "authorization": "Basic abc",
+                },
+                "devices": [{"hunter2": "a@b.example"}],
+            },
+        )
+        text = json.dumps(payload)
+        self.assertNotIn("a@b.example", text.lower())
+        self.assertNotIn("a%40b", text.lower())
+        self.assertNotIn("hunter", text.lower())
+        self.assertEqual(payload["config_entry"]["options"]["token"], "**REDACTED**")
+        self.assertEqual(payload["connection"]["authorization"], "**REDACTED**")
 
 
 if __name__ == "__main__":

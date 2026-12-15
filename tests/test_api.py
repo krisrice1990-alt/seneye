@@ -8,7 +8,9 @@ Seneye app model (State/Exps/Maintenance) with capitalised keys.
 """
 
 import asyncio
+import base64
 import copy
+import json
 import unittest
 from datetime import datetime, timezone
 
@@ -95,10 +97,27 @@ V2_DEVICE = {
 }
 
 
+class FakeContent:
+    def __init__(self, body):
+        self._body = body
+
+    async def iter_chunked(self, size):
+        for index in range(0, len(self._body), size):
+            yield self._body[index:index + size]
+
+
 class FakeResponse:
     def __init__(self, status, payload):
         self.status = status
         self._payload = payload
+        if isinstance(payload, (bytes, bytearray)):
+            body = bytes(payload)
+        elif payload is None:
+            body = b""
+        else:
+            body = json.dumps(payload).encode()
+        self.content = FakeContent(body)
+        self.headers = {"Content-Length": str(len(body))}
 
     async def json(self, content_type=None):
         return self._payload
@@ -117,9 +136,17 @@ class FakeSession:
         self.answers = list(answers)
         self.requests = []
 
-    def get(self, url, headers=None, params=None, timeout=None):
+    def get(
+        self, url, headers=None, params=None, timeout=None,
+        allow_redirects=True,
+    ):
         self.requests.append(
-            {"url": url, "headers": headers or {}, "params": params}
+            {
+                "url": url,
+                "headers": headers or {},
+                "params": params,
+                "allow_redirects": allow_redirects,
+            }
         )
         status, payload = self.answers.pop(0)
         if isinstance(payload, Exception):
@@ -306,11 +333,12 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(len(devices), 1)
         self.assertEqual(client.connection_method, "v1-basic")
 
-    def test_all_empty_is_no_devices_and_remembered(self):
+    def test_all_empty_is_no_devices_failure(self):
         session = FakeSession([(200, []), (200, []), (200, [])])
-        client, devices = self.fetch(session)
-        self.assertEqual(devices, [])
-        self.assertEqual(client.connection_method, "v2-basic")
+        client = api.SeneyeClient(session, "a@b.example", "hunter2")
+        with self.assertRaises(api.SeneyeNoDevicesError):
+            asyncio.run(client.async_fetch_devices())
+        self.assertEqual(len(session.requests), 3)
 
     def test_unparseable_v2_falls_through_to_v1(self):
         session = FakeSession(
@@ -349,6 +377,163 @@ class ClientTests(unittest.TestCase):
         session = FakeSession([(429, None)])
         client = api.SeneyeClient(session, "a@b.example", "hunter2")
         with self.assertRaises(api.SeneyeConnectionError):
+            asyncio.run(client.async_fetch_devices())
+        self.assertEqual(len(session.requests), 1)
+
+
+class HardeningTests(unittest.TestCase):
+    def test_implausible_and_nonfinite_readings_become_none(self):
+        raw = copy.deepcopy(HOME)
+        raw["exps"]["temperature"]["curr"] = "inf"
+        raw["exps"]["ph"]["curr"] = "99"
+        raw["exps"]["nh3"]["curr"] = True
+        raw["exps"]["light"]["curr"] = "1000"
+        device = api.parse_devices([raw])[0]
+        self.assertIsNone(device.readings["temperature"].curr)
+        self.assertIsNone(device.readings["ph"].curr)
+        self.assertIsNone(device.readings["nh3"].curr)
+        self.assertIsNone(device.readings["light"].curr)
+
+    def test_extreme_int_and_datetime_do_not_crash(self):
+        raw = copy.deepcopy(HOME)
+        raw["exps"]["temperature"]["trend"] = "inf"
+        raw["status"]["slide_expires"] = "999999999999999999"
+        raw["status"]["last_experiment"] = "-999999999999"
+        device = api.parse_devices([raw])[0]
+        self.assertIsNone(device.readings["temperature"].trend)
+        self.assertIsNone(device.slide_expires)
+        self.assertIsNone(device.last_experiment)
+
+    def test_duplicate_and_malformed_devices_rejected(self):
+        with self.assertRaises(api.SeneyeInvalidResponseError):
+            api.parse_devices([copy.deepcopy(HOME), copy.deepcopy(HOME)])
+        with self.assertRaises(api.SeneyeInvalidResponseError):
+            api.parse_devices([copy.deepcopy(HOME), {"no_id": True}])
+        with self.assertRaises(api.SeneyeInvalidResponseError):
+            api.parse_devices([{"id": True}])
+        with self.assertRaises(api.SeneyeInvalidResponseError):
+            api.parse_devices([{"id": ""}])
+
+    def test_advises_bounded_to_scalars(self):
+        raw = copy.deepcopy(HOME)
+        raw["exps"]["temperature"]["advises"] = [
+            {"nested": "x"}, ["y"], "z" * 500, 1, True, None,
+        ] + ["extra"] * 20
+        advises = api.parse_devices([raw])[0].readings["temperature"].advises
+        self.assertLessEqual(len(advises), 10)
+        self.assertTrue(all(not isinstance(item, (dict, list)) for item in advises))
+        self.assertLessEqual(max(len(str(item)) for item in advises), 200)
+
+    def test_slide_reported_zero_and_partial_day(self):
+        raw = copy.deepcopy(HOME)
+        raw["status"].pop("slide_expires")
+        raw["status"]["slide_days_left"] = 0
+        device = api.parse_devices([raw])[0]
+        self.assertTrue(device.slide_expired())
+        self.assertTrue(device.slide_problem())
+        raw = copy.deepcopy(HOME)
+        device = api.parse_devices([raw])[0]
+        now = datetime(2099, 12, 31, 1, tzinfo=timezone.utc)
+        self.assertEqual(device.slide_days_left(now=now), 1)
+
+    def test_stale_reading_detection(self):
+        device = api.parse_devices([copy.deepcopy(HOME)])[0]
+        fresh = datetime(2025, 12, 12, 1, tzinfo=timezone.utc)
+        stale = datetime(2025, 12, 12, 5, tzinfo=timezone.utc)
+        # Fixture last_experiment is 2025-12-12 00:00 UTC.
+        self.assertFalse(device.is_stale(now=fresh))
+        self.assertTrue(device.is_stale(now=stale))
+
+    def test_scrub_encoded_case_and_bare_basic_token(self):
+        token = base64.b64encode(b"a@b.example:hunter2").decode()
+        text = (
+            "A%40B.EXAMPLE hunter%32 HUNTER2 "
+            f"Basic {token} {token} "
+            "https://a%40b.example:hunter2@api.seneye.com/v1/devices"
+        )
+        scrubbed = api.scrub_secrets(text, "a@b.example", "hunter2")
+        self.assertNotIn("hunter", scrubbed.lower())
+        self.assertNotIn(token, scrubbed)
+        self.assertNotIn("a%40b", scrubbed.lower())
+
+
+    def test_too_many_devices_rejected(self):
+        payload = [{"id": str(index)} for index in range(api.MAX_DEVICES + 1)]
+        with self.assertRaises(api.SeneyeInvalidResponseError):
+            api.parse_devices(payload)
+
+    def test_future_last_experiment_is_stale(self):
+        device = api.SeneyeDevice(
+            device_id="1", description="Tank", type_code="1",
+            last_experiment=datetime(2100, 1, 1, tzinfo=timezone.utc),
+        )
+        self.assertTrue(
+            device.is_stale(now=datetime(2026, 1, 1, tzinfo=timezone.utc))
+        )
+
+    def test_scrub_upper_email_token_and_unicode_password(self):
+        token = base64.b64encode("A@B.EXAMPLE:pässword".encode()).decode()
+        scrubbed = api.scrub_secrets(
+            f"{token} p%C3%A4ss%77ord", "a@b.example", "pässword"
+        )
+        self.assertNotIn(token, scrubbed)
+        self.assertNotIn("ss%77ord", scrubbed)
+        self.assertNotIn("p%C3%A4", scrubbed)
+
+    def test_mixed_empty_auth_precedence_is_no_devices(self):
+        session = FakeSession([(401, None), (200, []), (401, None)])
+        client = api.SeneyeClient(session, "a@b.example", "hunter2")
+        with self.assertRaises(api.SeneyeNoDevicesError):
+            asyncio.run(client.async_fetch_devices())
+
+
+class RecoveryTests(unittest.TestCase):
+    def remembered_client(self, answers):
+        session = FakeSession(answers)
+        client = api.SeneyeClient(session, "a@b.example", "hunter2")
+        client.attempt = ("v2", "basic")
+        return session, client
+
+    def test_remembered_auth_failure_recovers_via_fallback(self):
+        session, client = self.remembered_client(
+            [(401, None), (200, [copy.deepcopy(HOME)])]
+        )
+        devices = asyncio.run(client.async_fetch_devices())
+        self.assertEqual(len(devices), 1)
+        self.assertEqual(client.connection_method, "v1-basic")
+        self.assertTrue(all(not r["allow_redirects"] for r in session.requests))
+
+    def test_remembered_empty_recovers_via_fallback(self):
+        _session, client = self.remembered_client(
+            [(200, []), (200, [copy.deepcopy(HOME)])]
+        )
+        self.assertEqual(len(asyncio.run(client.async_fetch_devices())), 1)
+        self.assertEqual(client.connection_method, "v1-basic")
+
+    def test_remembered_invalid_recovers_via_fallback(self):
+        _session, client = self.remembered_client(
+            [(200, {"nope": True}), (200, [copy.deepcopy(HOME)])]
+        )
+        self.assertEqual(len(asyncio.run(client.async_fetch_devices())), 1)
+
+    def test_remembered_all_empty_raises_no_devices(self):
+        _session, client = self.remembered_client(
+            [(200, []), (200, []), (200, [])]
+        )
+        with self.assertRaises(api.SeneyeNoDevicesError):
+            asyncio.run(client.async_fetch_devices())
+
+    def test_redirect_not_followed_or_fallback(self):
+        session, client = self.remembered_client([(302, None)])
+        with self.assertRaises(api.SeneyeConnectionError):
+            asyncio.run(client.async_fetch_devices())
+        self.assertEqual(len(session.requests), 1)
+        self.assertFalse(session.requests[0]["allow_redirects"])
+
+    def test_oversized_body_rejected_without_fallback(self):
+        body = b"x" * (api.MAX_RESPONSE_BYTES + 1)
+        session, client = self.remembered_client([(200, body)])
+        with self.assertRaises(api.SeneyeInvalidResponseError):
             asyncio.run(client.async_fetch_devices())
         self.assertEqual(len(session.requests), 1)
 

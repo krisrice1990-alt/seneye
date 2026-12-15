@@ -30,17 +30,36 @@ except ImportError:  # pragma: no cover - exercised only outside HA
 REDACTED = "**REDACTED**"
 
 
+_SENSITIVE_KEYS = {
+    "authorization",
+    "email",
+    "password",
+    "pwd",
+    "token",
+    "user",
+    "username",
+}
+
+
 def _scrub_any(
     value: Any, email: str | None, password: str | None
 ) -> Any:
-    """Recursively scrub credentials out of plain data."""
+    """Recursively scrub credentials out of plain data, keys too."""
     if isinstance(value, str):
         return scrub_secrets(value, email, password)
     if isinstance(value, dict):
-        return {
-            key: _scrub_any(item, email, password)
-            for key, item in value.items()
-        }
+        scrubbed: dict[Any, Any] = {}
+        for key, item in value.items():
+            clean_key = (
+                scrub_secrets(key, email, password)
+                if isinstance(key, str)
+                else key
+            )
+            if isinstance(key, str) and key.lower() in _SENSITIVE_KEYS:
+                scrubbed[clean_key] = REDACTED
+            else:
+                scrubbed[clean_key] = _scrub_any(item, email, password)
+        return scrubbed
     if isinstance(value, (list, tuple)):
         return [_scrub_any(item, email, password) for item in value]
     return value
@@ -94,7 +113,7 @@ async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for one Seneye config entry."""
-    coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+    coordinator = getattr(entry, "runtime_data", None)
     snapshot = coordinator.debug_snapshot() if coordinator is not None else {}
 
     version = "unknown"

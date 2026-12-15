@@ -41,19 +41,15 @@ _MAX_BACKOFF_MINUTES = 60
 
 def _device_snapshot(device: SeneyeDevice) -> dict[str, Any]:
     """Plain-data device snapshot for diagnostics. No credentials."""
+    # Diagnostics are meant to be shared: no tank name, source, or
+    # slide serial here.
     return {
-        "description": device.description,
         "model": device.model,
         "status": device.status_text,
-        "source": device.source,
+        "stale": device.is_stale(),
         "out_of_water": device.out_of_water,
         "wrong_slide": device.wrong_slide,
         "slide_expired": device.slide_expired(),
-        "slide_expires": (
-            device.slide_expires.isoformat()
-            if device.slide_expires is not None
-            else None
-        ),
         "slide_days_left": device.slide_days_left(),
         "maintenance_active": device.maintenance_active,
         "maintenance_ends": (
@@ -87,7 +83,8 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             _LOGGER,
             # Entry title only: coordinator name lands in HA's own
             # error log lines, and the account email must not.
-            name=f"{DOMAIN} {entry.title}",
+            name=DOMAIN,
+            config_entry=entry,
             update_interval=timedelta(minutes=poll_interval_minutes),
         )
         self.entry = entry
@@ -154,7 +151,7 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             # re-enter it instead of failing silently forever.
             self.last_error_type = type(err).__name__
             self.last_error = self._scrub(str(err))
-            raise ConfigEntryAuthFailed(self.last_error) from err
+            raise ConfigEntryAuthFailed(self.last_error) from None
         except SeneyeError as err:
             self._consecutive_failures += 1
             backoff = min(
@@ -176,7 +173,7 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             # Entities go unavailable; never report a fake value.
             raise UpdateFailed(
                 f"Seneye cloud unreachable: {self.last_error}"
-            ) from err
+            ) from None
 
         if self._consecutive_failures:
             _LOGGER.info(

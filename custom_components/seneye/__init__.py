@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.exceptions import ConfigEntryError
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -19,9 +20,8 @@ from .api import SeneyeClient
 from .const import (
     CONF_EMAIL,
     CONF_PASSWORD,
-    DEFAULT_POLL_INTERVAL_MINUTES,
-    DOMAIN,
     REQUEST_TIMEOUT,
+    validate_poll_interval,
 )
 from .coordinator import SeneyeCoordinator
 
@@ -32,14 +32,22 @@ PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR]
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Seneye from a config entry."""
+    email = entry.data.get(CONF_EMAIL)
+    password = entry.data.get(CONF_PASSWORD)
+    if not isinstance(email, str) or not email.strip() or not isinstance(
+        password, str
+    ) or not password:
+        raise ConfigEntryError(
+            "Seneye account details are missing; reconfigure the integration"
+        )
     client = SeneyeClient(
         async_get_clientsession(hass),
-        entry.data[CONF_EMAIL],
-        entry.data[CONF_PASSWORD],
+        email.strip(),
+        password,
         timeout=REQUEST_TIMEOUT,
     )
-    poll_minutes = entry.options.get(
-        "poll_interval_minutes", DEFAULT_POLL_INTERVAL_MINUTES
+    poll_minutes = validate_poll_interval(
+        entry.options.get("poll_interval_minutes")
     )
     # No email in this line: debug logs get pasted into bug reports.
     _LOGGER.debug("Setting up Seneye, polling every %d min", poll_minutes)
@@ -50,7 +58,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # rejected (HA asks the user to re-enter it).
     await coordinator.async_config_entry_first_refresh()
 
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
+    entry.runtime_data = coordinator
+
+    def _clear_runtime_data() -> None:
+        # Also runs when setup fails after this point, so a later
+        # reauth/reconfigure does not mistake a removed update
+        # listener for a live one.
+        entry.runtime_data = None
+
+    entry.async_on_unload(_clear_runtime_data)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
@@ -66,5 +82,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     _LOGGER.debug("Unloading Seneye")
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id, None)
+        entry.runtime_data = None
     return unload_ok

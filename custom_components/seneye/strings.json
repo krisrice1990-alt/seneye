@@ -2,7 +2,8 @@
   "config": {
     "abort": {
       "already_configured": "This Seneye account is already configured.",
-      "reauth_successful": "Re-authentication successful."
+      "reauth_successful": "Re-authentication successful.",
+      "reconfigure_successful": "Reconfiguration successful."
     },
     "error": {
       "cannot_connect": "Could not reach the Seneye cloud. Check your internet connection and try again.",
@@ -25,6 +26,14 @@
         },
         "description": "Enter your Seneye account login (the same as seneye.me). Your monitor must already be uploading through a Seneye Web Server or the Seneye app.",
         "title": "Add Seneye account"
+      },
+      "reconfigure": {
+        "data": {
+          "email": "Email",
+          "password": "Password"
+        },
+        "description": "Change the Seneye account email or password. Leave password blank to keep the current password. Your devices and entities stay the same.",
+        "title": "Reconfigure Seneye account"
       }
     }
   },

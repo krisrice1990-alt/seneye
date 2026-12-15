@@ -24,7 +24,7 @@ One device per tank, with the readings your model reports:
 | Status | Connected / Disconnected, with slide and status attributes |
 | Slide expires / Slide days left / Slide serial / Last reading | Diagnostic |
 | Maintenance active / Maintenance ends | Diagnostic, when Seneye reports a maintenance window |
-| Disconnected / Out of water / Wrong slide / Slide expired | Problem sensors — on means attention needed |
+| Disconnected / Out of water / Wrong slide / Slide expired / Stale readings | Problem sensors — on means attention needed |
 
 Reading sensors carry `trend`, `avg`, `status`, `critical_in`, and
 `advises` attributes where Seneye provides them — everything the
@@ -40,14 +40,15 @@ Good to know:
   When a slide expires or the wrong slide is fitted, pH and NH3 go
   *unavailable* instead of showing numbers you should not trust, and
   the Slide expired / Wrong slide problem sensor turns on.
-- If a monitor disconnects, its readings go unavailable and the
-  Disconnected problem sensor turns on. Nothing ever shows a fake
-  value.
+- If a monitor disconnects, is out of water, or its last reading is
+  more than two hours old, readings go unavailable and the matching
+  problem sensor turns on. Nothing ever shows a fake value.
 - A tank added to your Seneye account appears automatically on the
   next poll.
 
 ## Requirements
 
+- Home Assistant **2024.11.0 or newer**.
 - A Seneye account (seneye.me) with at least one monitor.
 - The monitor must already be uploading: through a Seneye Web Server
   (wired or WiFi) or the Seneye app on a computer. If you can
@@ -60,13 +61,22 @@ Good to know:
 
 1. In Home Assistant, open **Settings → Marketplace**, then the
    three-dot menu → **Custom repositories**.
-2. Add this repository's URL, category **Integration**.
+2. Add `https://github.com/krisrice1990-alt/seneye`, category
+   **Integration**.
 3. Install **Seneye**, then restart Home Assistant.
+4. Go to **Settings → Devices & services → Add integration →
+   Seneye**.
 
 ### Manual
 
-Copy `custom_components/seneye/` into your Home Assistant
-`config/custom_components/` folder and restart Home Assistant.
+1. In your Home Assistant config folder, create `custom_components`
+   if it does not exist yet — that is normal on a fresh install.
+2. Copy the whole `seneye` folder from this repository's
+   `custom_components/` into it, so this exact file exists:
+   `config/custom_components/seneye/manifest.json`.
+3. Do not nest it (`custom_components/seneye/seneye/...`) and do not
+   copy loose files into `custom_components/`.
+4. Restart Home Assistant, then add the integration as above.
 
 ## Setup
 
@@ -76,7 +86,11 @@ Copy `custom_components/seneye/` into your Home Assistant
 3. Done. Every tank on the account appears as its own device.
 
 If you change your Seneye password, Home Assistant will ask you to
-re-enter it — no need to delete and re-add the integration.
+re-enter it — no need to delete and re-add the integration. To
+change the account email, use **Reconfigure** on the integration;
+your devices and entities stay the same. New and reconfigured
+account entries are labelled with a partly masked email so multiple
+accounts can be told apart.
 
 ## Coming from the YAML package?
 
@@ -104,8 +118,8 @@ means two pollers against a rate-limited API.
 6. Attach both files to a GitHub issue
 
 Your password is never written to the log, and the diagnostics file
-has your email and password removed. Check the log before posting
-anyway, as with any log.
+has your email and password removed, along with tank names and slide
+serials. Check the log before posting anyway, as with any log.
 
 <details>
 <summary>Manual logger setup (only if the integration will not start)</summary>
@@ -129,8 +143,9 @@ logger:
   online, or Seneye app running).
 - **pH/NH3 unavailable** — slide expired or wrong slide. Check the
   Slide expires / Slide days left sensors and the problem sensors.
-- **Everything unavailable** — Seneye cloud or your internet is down.
-  The integration backs off and recovers on its own.
+- **Everything unavailable** — Seneye cloud or your internet is down,
+  or the account now reports no devices. The integration backs off
+  and recovers on its own.
 
 ## How it connects
 
@@ -139,8 +154,12 @@ auth — the same device list the Seneye app uses — falling back to
 Seneye's documented `GET /v1/devices` (basic auth, then the older
 query-parameter login) if v2 does not answer with your devices.
 Whichever works is remembered, so steady state is one request per
-poll. Credentials are stored in the config entry only and never
-logged.
+poll. If the remembered method later fails or reports no devices,
+the other methods are retried once before the poll is treated as
+failed. The query-parameter login is only the last fallback: it is
+HTTPS, but credentials in a URL are more likely to be logged by
+servers/proxies than an Authorization header. Credentials are stored
+in the config entry only and never logged.
 
 This integration is read-only: it never toggles maintenance mode,
 activates slides, or changes any Seneye setting.
