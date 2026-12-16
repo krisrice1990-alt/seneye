@@ -169,3 +169,5 @@ in the config entry only and never logged.
 
 This integration is read-only: it never toggles maintenance mode,
 activates slides, or changes any Seneye setting.
+
+[Support via PayPal](https://paypal.me/ricearoni420)
