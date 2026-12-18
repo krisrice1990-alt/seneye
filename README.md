@@ -1,3 +1,5 @@
+<img src="custom_components/seneye/brand/logo.png" alt="Seneye" width="520">
+
 # Seneye
 
 <!-- ha-marketplace:exclude-start -->
