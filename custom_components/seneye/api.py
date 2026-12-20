@@ -3,13 +3,30 @@
 Pure module: no Home Assistant imports, so parsing, endpoint/auth
 fallback, and credential scrubbing are unit-testable offline.
 
-Endpoints, in the order tried:
+Write endpoints (the two controls the Seneye app has):
+
+- ``POST /v2/sud/{device_id}/slide`` with JSON ``{"serial": code}``
+  activates a new slide. The app answers 400 (code not
+  recognised), 405 (device does not exist), 406 (code already
+  registered), or 429 (service not available).
+- ``POST /v2/sud/{device_id}/maintenance`` with no body toggles
+  maintenance mode (alerts suppressed for 3 hours or until turned
+  off). There is no set-to-value call in the app: the server flips
+  the current state and answers ``{"a": active, "e": ends}``, so
+  callers must only post when a change is actually wanted.
+
+Both write calls use the app's exact headers, found by inspecting
+the APK (``APICaller.initClient``): ``Authorization: appsen
+<base64(email:password)>`` and ``Accept: application/seneye``.
+That is not HTTP basic auth, whatever the read endpoints accept.
+
+Read endpoints, in the order tried:
 
 1. ``GET https://api.seneye.com/v2/sud?IncludeState=1`` with HTTP
-   basic auth. This is what the Seneye V2 Android app (2.1.2,
-   ``com.seneye.live``) uses, found by inspecting the APK: basic
-   auth header, ``/v2/sud`` device list, device model with
-   ``State``/``Exps``/``Maintenance``.
+   basic auth. The Seneye V2 Android app (2.1.2,
+   ``com.seneye.live``) uses this device list and model
+   (``State``/``Exps``/``Maintenance``), found by inspecting the
+   APK; the app itself sends the ``appsen`` scheme above.
 2. ``GET https://api.seneye.com/v1/devices`` with basic auth — the
    documented device list (https://api.seneye.com/), which the
    community YAML package uses.
@@ -140,6 +157,30 @@ class SeneyeNoDevicesError(SeneyeInvalidResponseError):
     """Every answering endpoint reported an account with no devices."""
 
 
+class SeneyeWriteError(SeneyeError):
+    """A slide/maintenance write was rejected by Seneye."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass
+class SlideActivation:
+    """Result of activating a slide, as the app reports it."""
+
+    slide_serial: str | None = None
+    slide_expires: datetime | None = None
+
+
+@dataclass
+class MaintenanceState:
+    """Result of toggling maintenance, as the app reports it."""
+
+    active: bool
+    ends: datetime | None = None
+
+
 def normalize_email(email: str) -> str:
     """Canonical account email for duplicate checks."""
     return email.strip().lower()
@@ -240,7 +281,13 @@ def scrub_secrets(
         flags=re.IGNORECASE,
     )
     scrubbed = re.sub(
-        r"(Authorization:\s*Basic\s+)[A-Za-z0-9+/=_-]+",
+        r"(Authorization:\s*(?:Basic|appsen)\s+)[A-Za-z0-9+/=_-]+",
+        r"\1**REDACTED**",
+        scrubbed,
+        flags=re.IGNORECASE,
+    )
+    scrubbed = re.sub(
+        r"(\bappsen\s+)[A-Za-z0-9+/]{8,}={0,2}\b",
         r"\1**REDACTED**",
         scrubbed,
         flags=re.IGNORECASE,
@@ -818,4 +865,142 @@ class SeneyeClient:
             raise last_invalid
         raise SeneyeConnectionError(
             f"Seneye cloud answered HTTP {last_status}"
+        )
+
+    async def _async_post_v2(
+        self, path: str, body: dict[str, Any] | None
+    ) -> tuple[int, Any]:
+        """One write POST exactly as the Seneye app sends it.
+
+        ``Authorization: appsen <base64(email:password)>`` and
+        ``Accept: application/seneye`` (APK ``initClient``). The
+        slide code in ``body`` is never logged or echoed in errors.
+        Returns (status, parsed json or None).
+        """
+        token = base64.b64encode(
+            f"{self._email}:{self._password}".encode()
+        ).decode()
+        headers = {
+            "Accept": "application/seneye",
+            "Authorization": f"appsen {token}",
+        }
+        kwargs: dict[str, Any] = {}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+            kwargs["data"] = json.dumps(body).encode()
+        try:
+            async with self._session.post(
+                f"{API_BASE}{path}",
+                headers=headers,
+                timeout=self._timeout,
+                allow_redirects=False,
+                **kwargs,
+            ) as response:
+                status = response.status
+                try:
+                    payload = await self._async_read_json(response)
+                except SeneyeInvalidResponseError:
+                    payload = None
+                except Exception:
+                    payload = None
+                return status, payload
+        except Exception as err:
+            raise SeneyeConnectionError(
+                self._scrub(f"Could not reach the Seneye cloud: {err}")
+            ) from None
+
+    @staticmethod
+    def _clean_device_id(device_id: object) -> str:
+        cleaned = _clean_text(device_id, max_length=64)
+        if cleaned is None:
+            raise SeneyeWriteError("Seneye device id is missing")
+        return quote(cleaned, safe="")
+
+    async def async_activate_slide(
+        self, device_id: str, code: str
+    ) -> SlideActivation:
+        """Activate a new slide on one device (app: POST slide).
+
+        ``code`` is the code from the slide packet, typed by the
+        user. It is sent once, never stored or logged here.
+        """
+        cleaned_code = code.strip() if isinstance(code, str) else ""
+        if (
+            not cleaned_code
+            or len(cleaned_code) > 128
+            or any(ord(char) < 32 for char in cleaned_code)
+        ):
+            raise SeneyeWriteError("Enter the code from the slide packet")
+        path = f"/v2/sud/{self._clean_device_id(device_id)}/slide"
+        status, payload = await self._async_post_v2(
+            path, {"serial": cleaned_code}
+        )
+        if status in (200, 201, 204):
+            result = SlideActivation()
+            if isinstance(payload, dict):
+                result.slide_serial = _clean_text(
+                    _get(payload, "code", "serial", "slide_serial")
+                )
+                result.slide_expires = _to_datetime(
+                    _get(payload, "expires", "slide_expires", "expiry")
+                )
+            _LOGGER.debug("Seneye slide activation accepted")
+            return result
+        messages = {
+            400: "Slide activation code not recognised",
+            401: "Seneye rejected the account login",
+            403: "Seneye rejected the account login",
+            405: "This Seneye device does not exist",
+            406: (
+                "Slide code already registered; email "
+                "support@seneye.com before using another slide"
+            ),
+            429: "Seneye slide service is not available now; try again later",
+        }
+        raise SeneyeWriteError(
+            messages.get(
+                status,
+                f"Seneye slide activation failed (HTTP {status})",
+            ),
+            status=status,
+        )
+
+    async def async_toggle_maintenance(
+        self, device_id: str
+    ) -> MaintenanceState:
+        """Toggle maintenance mode on one device (app: POST, no body).
+
+        The server flips the current state; there is no
+        set-to-value call. Callers check the known state first and
+        only post when a change is wanted.
+        """
+        path = f"/v2/sud/{self._clean_device_id(device_id)}/maintenance"
+        status, payload = await self._async_post_v2(path, None)
+        if status in (200, 201, 204):
+            active: bool | None = None
+            ends: datetime | None = None
+            if isinstance(payload, dict):
+                active = _to_bool_or_none(
+                    _get(payload, "a", "active", "is_active", "isactive")
+                )
+                ends = _to_datetime(
+                    _get(payload, "e", "ends", "end", "expires", "until")
+                )
+            if active is None:
+                raise SeneyeWriteError(
+                    "Seneye answered the maintenance change without "
+                    "the new state; check the next poll",
+                    status=status,
+                )
+            _LOGGER.debug(
+                "Seneye maintenance now %s", "on" if active else "off"
+            )
+            return MaintenanceState(active=active, ends=ends)
+        if status in (401, 403):
+            raise SeneyeWriteError(
+                "Seneye rejected the account login", status=status
+            )
+        raise SeneyeWriteError(
+            f"Seneye maintenance change failed (HTTP {status})",
+            status=status,
         )

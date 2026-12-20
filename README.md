@@ -31,6 +31,8 @@ One device per tank, with the readings your model reports:
 | Status | Connected / Disconnected, with slide and status attributes |
 | Slide expires / Slide days left / Slide serial / Last reading | Diagnostic |
 | Maintenance active / Maintenance ends | Diagnostic, when Seneye reports a maintenance window |
+| Maintenance | Switch — turn maintenance mode on/off (alerts suppressed for 3 hours or until turned off), when Seneye reports maintenance state |
+| Activate slide | Text — type the code from a new slide packet to activate it on that tank |
 | Disconnected / Out of water / Wrong slide / Slide expired / Stale readings | Problem sensors — on means attention needed |
 
 Reading sensors carry `trend`, `avg`, `status`, `critical_in`, and
@@ -52,6 +54,14 @@ Good to know:
   problem sensor turns on. Nothing ever shows a fake value.
 - A tank added to your Seneye account appears automatically on the
   next poll.
+- **New slide:** put the slide in the monitor, then type the code
+  from the slide packet into that tank's **Activate slide** text
+  entity and set it. Allow a few minutes for the device to
+  synchronise, same as the Seneye app. The code is sent to Seneye
+  once and is not stored.
+- **Maintenance:** the **Maintenance** switch works like the app
+  and seneye.me — on suppresses Seneye email/SMS alerts for
+  3 hours or until you turn it off.
 
 ## Requirements
 
@@ -170,8 +180,10 @@ HTTPS, but credentials in a URL are more likely to be logged by
 servers/proxies than an Authorization header. Credentials are stored
 in the config entry only and never logged.
 
-This integration is read-only: it never toggles maintenance mode,
-activates slides, or changes any Seneye setting.
+The two controls use the same calls as the Seneye app:
+`POST /v2/sud/{device}/slide` with the slide code, and
+`POST /v2/sud/{device}/maintenance` to toggle maintenance mode.
+Nothing else on your Seneye account is changed.
 
 ## Support
 

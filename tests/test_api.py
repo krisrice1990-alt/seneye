@@ -153,6 +153,24 @@ class FakeSession:
             raise payload
         return FakeResponse(status, payload)
 
+    def post(
+        self, url, headers=None, data=None, timeout=None,
+        allow_redirects=True,
+    ):
+        self.requests.append(
+            {
+                "method": "POST",
+                "url": url,
+                "headers": headers or {},
+                "data": data,
+                "allow_redirects": allow_redirects,
+            }
+        )
+        status, payload = self.answers.pop(0)
+        if isinstance(payload, Exception):
+            raise payload
+        return FakeResponse(status, payload)
+
 
 class ParseTests(unittest.TestCase):
     def test_documented_list_payload(self):
@@ -536,6 +554,84 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaises(api.SeneyeInvalidResponseError):
             asyncio.run(client.async_fetch_devices())
         self.assertEqual(len(session.requests), 1)
+
+
+class WriteTests(unittest.TestCase):
+    """Slide activation + maintenance toggle, as the app sends them."""
+
+    def client(self, answers):
+        session = FakeSession(answers)
+        return session, api.SeneyeClient(session, "a@b.example", "hunter2")
+
+    def test_activate_slide_posts_serial_with_app_headers(self):
+        session, client = self.client(
+            [(200, {"expires": 4102444800, "code": "newserial"})]
+        )
+        result = asyncio.run(client.async_activate_slide("555", "  CODE123 "))
+        request = session.requests[0]
+        self.assertEqual(
+            request["url"], "https://api.seneye.com/v2/sud/555/slide"
+        )
+        self.assertEqual(json.loads(request["data"]), {"serial": "CODE123"})
+        token = base64.b64encode(b"a@b.example:hunter2").decode()
+        self.assertEqual(
+            request["headers"]["Authorization"], f"appsen {token}"
+        )
+        self.assertEqual(
+            request["headers"]["Accept"], "application/seneye"
+        )
+        self.assertFalse(request["allow_redirects"])
+        self.assertEqual(result.slide_serial, "newserial")
+        self.assertEqual(result.slide_expires.year, 2100)
+
+    def test_activate_slide_error_messages_and_no_code_echo(self):
+        for status, fragment in (
+            (400, "not recognised"),
+            (405, "does not exist"),
+            (406, "already registered"),
+            (429, "not available"),
+        ):
+            _session, client = self.client([(status, {"x": "SECRETCODE"})])
+            with self.assertRaises(api.SeneyeWriteError) as caught:
+                asyncio.run(client.async_activate_slide("555", "SECRETCODE"))
+            self.assertIn(fragment, str(caught.exception))
+            self.assertNotIn("SECRETCODE", str(caught.exception))
+            self.assertEqual(caught.exception.status, status)
+
+    def test_activate_slide_rejects_empty_code_without_request(self):
+        session, client = self.client([])
+        with self.assertRaises(api.SeneyeWriteError):
+            asyncio.run(client.async_activate_slide("555", "   "))
+        self.assertEqual(session.requests, [])
+
+    def test_toggle_maintenance_posts_no_body_and_parses_a_e(self):
+        session, client = self.client([(200, {"a": True, "e": 1765501200})])
+        result = asyncio.run(client.async_toggle_maintenance("555"))
+        request = session.requests[0]
+        self.assertEqual(
+            request["url"],
+            "https://api.seneye.com/v2/sud/555/maintenance",
+        )
+        self.assertIsNone(request["data"])
+        self.assertTrue(result.active)
+        self.assertIsNotNone(result.ends)
+
+    def test_toggle_maintenance_missing_state_is_error(self):
+        _session, client = self.client([(200, {})])
+        with self.assertRaises(api.SeneyeWriteError):
+            asyncio.run(client.async_toggle_maintenance("555"))
+
+    def test_write_auth_rejection(self):
+        _session, client = self.client([(401, None)])
+        with self.assertRaises(api.SeneyeWriteError):
+            asyncio.run(client.async_toggle_maintenance("555"))
+
+    def test_appsen_token_scrubbed(self):
+        token = base64.b64encode(b"a@b.example:hunter2").decode()
+        scrubbed = api.scrub_secrets(
+            f"Authorization: appsen {token}", "a@b.example", "hunter2"
+        )
+        self.assertNotIn(token, scrubbed)
 
 
 if __name__ == "__main__":

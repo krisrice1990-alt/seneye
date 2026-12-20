@@ -67,8 +67,8 @@ PROBLEM_DESCRIPTIONS: tuple[SeneyeProblemDescription, ...] = (
 
 
 # Maintenance is not a problem, so no PROBLEM device class: on
-# simply means Seneye alerts are currently suppressed. Read-only;
-# this integration never toggles maintenance.
+# simply means Seneye alerts are currently suppressed. The switch
+# platform is the control; this stays as the diagnostic view.
 MAINTENANCE_DESCRIPTION = SeneyeProblemDescription(
     key="maintenance_active",
     name="Maintenance active",

@@ -103,6 +103,8 @@ def _install_stubs():
     class Platform(enum.Enum):
         SENSOR = "sensor"
         BINARY_SENSOR = "binary_sensor"
+        SWITCH = "switch"
+        TEXT = "text"
 
     class UnitOfTemperature(enum.Enum):
         CELSIUS = "°C"
@@ -125,10 +127,14 @@ def _install_stubs():
     class ConfigEntryError(Exception):
         pass
 
+    class HomeAssistantError(Exception):
+        pass
+
     _module(
         "homeassistant.exceptions",
         ConfigEntryAuthFailed=ConfigEntryAuthFailed,
         ConfigEntryError=ConfigEntryError,
+        HomeAssistantError=HomeAssistantError,
     )
 
     helpers = _module("homeassistant.helpers")
@@ -185,6 +191,9 @@ def _install_stubs():
         def async_add_listener(self, listener):
             return lambda: None
 
+        def async_update_listeners(self):
+            self.notified = getattr(self, "notified", 0) + 1
+
     class CoordinatorEntity:
         def __class_getitem__(cls, item):
             return cls
@@ -213,6 +222,7 @@ def _install_stubs():
 
     class EntityCategory(enum.Enum):
         DIAGNOSTIC = "diagnostic"
+        CONFIG = "config"
 
     _module("homeassistant.helpers.entity", EntityCategory=EntityCategory)
     _module(
@@ -266,6 +276,21 @@ def _install_stubs():
         BinarySensorEntityDescription=BinarySensorEntityDescription,
     )
 
+    _module(
+        "homeassistant.components.switch",
+        SwitchEntity=object,
+    )
+
+    class TextMode(enum.Enum):
+        TEXT = "text"
+        PASSWORD = "password"  # noqa: S105 - stub enum value
+
+    _module(
+        "homeassistant.components.text",
+        TextEntity=object,
+        TextMode=TextMode,
+    )
+
     spec = importlib.util.spec_from_file_location(
         "seneye_pkg",
         COMPONENT / "__init__.py",
@@ -283,6 +308,8 @@ config_flow = importlib.import_module("seneye_pkg.config_flow")
 const = importlib.import_module("seneye_pkg.const")
 coordinator_mod = importlib.import_module("seneye_pkg.coordinator")
 sensor_mod = importlib.import_module("seneye_pkg.sensor")
+switch_mod = importlib.import_module("seneye_pkg.switch")
+text_mod = importlib.import_module("seneye_pkg.text")
 ConfigEntryState = sys.modules["homeassistant.config_entries"].ConfigEntryState
 UpdateFailed = sys.modules[
     "homeassistant.helpers.update_coordinator"
@@ -621,6 +648,78 @@ class WiringTests(unittest.TestCase):
         flow.hass = FakeHass([entry])
         self.assertIsNone(flow._duplicate_entry("old@example.com"))
         self.assertIs(flow._duplicate_entry("new@example.com"), entry)
+
+
+class WriteWiringTests(unittest.TestCase):
+    """Maintenance switch + slide activation wiring."""
+
+    def make(self, maintenance_active=False):
+        calls = []
+
+        class FakeClient:
+            async def async_toggle_maintenance(self, device_id):
+                calls.append(("toggle", device_id))
+                return api.MaintenanceState(active=True, ends=None)
+
+            async def async_activate_slide(self, device_id, code):
+                calls.append(("slide", device_id, code))
+                return api.SlideActivation(
+                    slide_serial="newserial", slide_expires=None
+                )
+
+        entry = FakeEntry()
+        coordinator = coordinator_mod.SeneyeCoordinator(
+            FakeHass([entry]), entry, FakeClient(), 5
+        )
+        device = api.SeneyeDevice(
+            device_id="555",
+            description="Reef Tank",
+            type_code="3",
+            wrong_slide=True,
+            maintenance_active=maintenance_active,
+        )
+        coordinator.data = {"555": device}
+        return coordinator, entry, device, calls
+
+    def test_maintenance_no_post_when_already_desired(self):
+        coordinator, _entry, _device, calls = self.make(True)
+        result = asyncio.run(coordinator.async_set_maintenance("555", True))
+        self.assertTrue(result.active)
+        self.assertEqual(calls, [])
+
+    def test_maintenance_toggle_updates_device(self):
+        coordinator, _entry, device, calls = self.make(False)
+        result = asyncio.run(coordinator.async_set_maintenance("555", True))
+        self.assertTrue(result.active)
+        self.assertTrue(device.maintenance_active)
+        self.assertEqual(calls, [("toggle", "555")])
+
+    def test_maintenance_unknown_state_refuses_toggle(self):
+        coordinator, _entry, _device, calls = self.make(None)
+        with self.assertRaises(api.SeneyeWriteError):
+            asyncio.run(coordinator.async_set_maintenance("555", True))
+        self.assertEqual(calls, [])
+
+    def test_slide_activation_updates_device(self):
+        coordinator, _entry, device, calls = self.make(False)
+        asyncio.run(coordinator.async_activate_slide("555", "CODE123"))
+        self.assertEqual(device.slide_serial, "newserial")
+        self.assertFalse(device.wrong_slide)
+        self.assertEqual(calls, [("slide", "555", "CODE123")])
+
+    def test_switch_and_text_entities(self):
+        coordinator, entry, _device, calls = self.make(False)
+        switch = switch_mod.SeneyeMaintenanceSwitch(coordinator, entry, "555")
+        switch.async_write_ha_state = lambda: None
+        self.assertFalse(switch.is_on)
+        asyncio.run(switch.async_turn_on())
+        self.assertTrue(switch.is_on)
+
+        text = text_mod.SeneyeSlideCodeText(coordinator, entry, "555")
+        text.async_write_ha_state = lambda: None
+        self.assertIsNone(text.native_value)
+        asyncio.run(text.async_set_value("CODE123"))
+        self.assertIn(("slide", "555", "CODE123"), calls)
 
 
 if __name__ == "__main__":

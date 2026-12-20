@@ -14,6 +14,7 @@ line of defence.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -24,10 +25,13 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import (
+    MaintenanceState,
     SeneyeAuthError,
     SeneyeClient,
     SeneyeDevice,
     SeneyeError,
+    SeneyeWriteError,
+    SlideActivation,
     scrub_secrets,
 )
 from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
@@ -95,6 +99,9 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         self.last_success_time: datetime | None = None
         self.last_error: str | None = None
         self.last_error_type: str | None = None
+        # One write at a time: maintenance is a server-side toggle,
+        # so two overlapping posts would flip it twice.
+        self._write_lock = asyncio.Lock()
 
     @property
     def consecutive_failures(self) -> int:
@@ -193,3 +200,67 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         return {device.device_id: device for device in devices}
 
 
+
+
+    def _notify_listeners(self) -> None:
+        """Tell entities local device state changed after a write."""
+        notify = getattr(self, "async_update_listeners", None)
+        if callable(notify):
+            notify()
+
+    async def async_set_maintenance(
+        self, device_id: str, desired: bool
+    ) -> MaintenanceState:
+        """Turn maintenance on/off, posting only on a real change.
+
+        Seneye has no set-to-value call: the app posts to a toggle
+        endpoint and the server flips the state (alerts off for
+        3 hours, or until turned off). If the known state already
+        matches, nothing is sent.
+        """
+        async with self._write_lock:
+            device = (self.data or {}).get(device_id)
+            if device is None:
+                raise SeneyeWriteError("Seneye device not found")
+            if device.maintenance_active is None:
+                raise SeneyeWriteError(
+                    "Seneye has not reported maintenance state for "
+                    "this device yet"
+                )
+            if device.maintenance_active == desired:
+                return MaintenanceState(
+                    active=desired, ends=device.maintenance_ends
+                )
+            result = await self.client.async_toggle_maintenance(device_id)
+            device.maintenance_active = result.active
+            device.maintenance_ends = result.ends
+            self._notify_listeners()
+            if result.active != desired:
+                # State moved under us (app/dashboard). Report the
+                # truth instead of posting again and flipping back.
+                raise SeneyeWriteError(
+                    "Seneye maintenance is now "
+                    + ("on" if result.active else "off")
+                    + "; it changed outside Home Assistant"
+                )
+            return result
+
+    async def async_activate_slide(
+        self, device_id: str, code: str
+    ) -> SlideActivation:
+        """Activate a slide, then mirror the app's local update."""
+        async with self._write_lock:
+            device = (self.data or {}).get(device_id)
+            if device is None:
+                raise SeneyeWriteError("Seneye device not found")
+            result = await self.client.async_activate_slide(
+                device_id, code
+            )
+            if result.slide_serial:
+                device.slide_serial = result.slide_serial
+            if result.slide_expires is not None:
+                device.slide_expires = result.slide_expires
+                device.slide_days_left_reported = None
+            device.wrong_slide = False
+            self._notify_listeners()
+            return result
