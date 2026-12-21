@@ -87,18 +87,10 @@ API_BASE = "https://api.seneye.com"
 
 DEVICE_MODELS = {"1": "Seneye Home", "2": "Seneye Pond", "3": "Seneye Reef"}
 
-# Named device types beyond the app's Home/Pond/Reef, matched
-# case-insensitively when the payload carries a name instead of a
-# number. Any other type still becomes a device: the model keeps
-# the reported type so nothing Seneye puts on an account is hidden.
-DEVICE_MODEL_NAMES = {
-    "home": "Seneye Home",
-    "pond": "Seneye Pond",
-    "reef": "Seneye Reef",
-    "node": "Seneye Node",
-    "spectra": "Seneye Spectra",
-}
-
+# Home/Pond/Reef are the only device types the Seneye app knows.
+# Any other type still becomes a device, with the reported type
+# kept in the model name. No model name is invented for a type
+# Seneye has not named.
 # Reading keys the API may return under "exps". Only readings present
 # in a device's payload get entities. Any other reading key a device
 # reports is kept too and gets a plain sensor, so a device type
@@ -464,9 +456,6 @@ class SeneyeDevice:
     def model(self) -> str:
         if self.type_code in DEVICE_MODELS:
             return DEVICE_MODELS[self.type_code]
-        named = DEVICE_MODEL_NAMES.get(self.type_code.strip().lower())
-        if named:
-            return named
         if self.type_code:
             return f"Seneye (type {self.type_code})"
         return "Seneye"

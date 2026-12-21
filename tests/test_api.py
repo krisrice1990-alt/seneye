@@ -583,8 +583,7 @@ class OtherDeviceTests(unittest.TestCase):
 
     def test_named_types(self):
         for type_code, model in (
-            ("node", "Seneye Node"),
-            ("Spectra", "Seneye Spectra"),
+            ("node", "Seneye (type node)"),
             ("1", "Seneye Home"),
             ("", "Seneye"),
         ):

@@ -15,6 +15,23 @@ account. No YAML, no Node-RED, no copying templates.
 > Not affiliated with Seneye. This is a community integration.
 > Seneye readings are for monitoring and trends, not lab measurement.
 
+## Status: unproven, needs testing
+
+This integration is **not yet proven on a real Seneye account or
+real Seneye hardware**. It was built from Seneye's documented API
+and the Seneye app, and it passes offline tests, but no Seneye
+owner has confirmed it working live yet. That includes the
+Maintenance switch and Activate slide controls.
+
+If you own a Seneye, testing is needed and **logs are welcome**:
+install it, check the readings against seneye.me, and report what
+you find in a
+[GitHub issue](https://github.com/krisrice1990-alt/seneye/issues).
+Debug logs and the diagnostics download (steps below) help most.
+Your password is never written to the log and diagnostics have
+your email, password, tank names, and slide serials removed.
+Check any log before posting it anyway.
+
 ## What you get
 
 One device per tank, with the readings your model reports:
@@ -127,7 +144,7 @@ Everything the YAML exposed is here, with the same Status wording
 Delete the YAML REST sensors once this is working. Running both
 means two pollers against a rate-limited API.
 
-## Something wrong? Get debug logs in 1 minute
+## Something wrong, or testing it? Get debug logs in 1 minute
 
 1. **Settings → Devices & services → Seneye**
 2. Three-dot menu → **Enable debug logging**
@@ -188,4 +205,6 @@ Nothing else on your Seneye account is changed.
 
 ## Support
 
+- Issues and test reports (logs welcome):
+  https://github.com/krisrice1990-alt/seneye/issues
 - Donate: [PayPal](https://paypal.me/ricearoni420)
