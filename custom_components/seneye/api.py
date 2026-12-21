@@ -87,8 +87,22 @@ API_BASE = "https://api.seneye.com"
 
 DEVICE_MODELS = {"1": "Seneye Home", "2": "Seneye Pond", "3": "Seneye Reef"}
 
+# Named device types beyond the app's Home/Pond/Reef, matched
+# case-insensitively when the payload carries a name instead of a
+# number. Any other type still becomes a device: the model keeps
+# the reported type so nothing Seneye puts on an account is hidden.
+DEVICE_MODEL_NAMES = {
+    "home": "Seneye Home",
+    "pond": "Seneye Pond",
+    "reef": "Seneye Reef",
+    "node": "Seneye Node",
+    "spectra": "Seneye Spectra",
+}
+
 # Reading keys the API may return under "exps". Only readings present
-# in a device's payload get entities.
+# in a device's payload get entities. Any other reading key a device
+# reports is kept too and gets a plain sensor, so a device type
+# with readings this integration has never seen still shows them.
 READING_KEYS = (
     "temperature",
     "ph",
@@ -442,10 +456,20 @@ class SeneyeDevice:
     maintenance_active: bool | None = None
     maintenance_ends: datetime | None = None
     slide_days_left_reported: int | None = None
+    # Any other plain status fields the payload carried, cleaned
+    # and bounded. Shown as status attributes, never in diagnostics.
+    extra_status: dict[str, Any] = field(default_factory=dict)
 
     @property
     def model(self) -> str:
-        return DEVICE_MODELS.get(self.type_code, "Seneye")
+        if self.type_code in DEVICE_MODELS:
+            return DEVICE_MODELS[self.type_code]
+        named = DEVICE_MODEL_NAMES.get(self.type_code.strip().lower())
+        if named:
+            return named
+        if self.type_code:
+            return f"Seneye (type {self.type_code})"
+        return "Seneye"
 
     @property
     def status_text(self) -> str:
@@ -499,7 +523,12 @@ def _reading_value(key: str, value: Any) -> float | None:
     number = _to_float(value)
     if number is None:
         return None
-    minimum, maximum = READING_RANGES[key]
+    bounds = READING_RANGES.get(key)
+    if bounds is None:
+        # A reading this integration has no range for: keep the
+        # finite number Seneye reported instead of dropping it.
+        return number
+    minimum, maximum = bounds
     return number if minimum <= number <= maximum else None
 
 
@@ -580,6 +609,20 @@ def _parse_device(raw: Any) -> SeneyeDevice:
             reading = _parse_reading(key, raw_reading)
             if reading is not None:
                 readings[key] = reading
+    # Every other reading the device reports, whatever it is called.
+    for raw_key in sorted(exps, key=lambda name: str(name).lower()):
+        key = str(raw_key).strip().lower()
+        if (
+            key in readings
+            or not key
+            or len(key) > 64
+            or not all(char.isalnum() or char in "_-" for char in key)
+            or len(readings) >= 50
+        ):
+            continue
+        reading = _parse_reading(key, exps[raw_key])
+        if reading is not None and reading.curr is not None:
+            readings[key] = reading
     maintenance = _get(raw, "maintenance")
     if maintenance is None:
         maintenance = {}
@@ -588,6 +631,36 @@ def _parse_device(raw: Any) -> SeneyeDevice:
     slide_days_raw = _get(status, "slide_days_left", "slidedaysleft")
     if slide_days_raw is None:
         slide_days_raw = _get(raw, "slide_days_left", "slidedaysleft")
+    known_status = {
+        "disconnected", "out_of_water", "wrong_slide", "slide_serial",
+        "slide_expires", "last_experiment", "last_reading",
+        "slide_days_left", "slidedaysleft",
+    }
+    extra_status: dict[str, Any] = {}
+    for raw_key, value in status.items():
+        key = str(raw_key).strip().lower()
+        if (
+            key in known_status
+            or not key
+            or len(key) > 64
+            or not all(char.isalnum() or char in "_-" for char in key)
+            or len(extra_status) >= 20
+        ):
+            continue
+        if isinstance(value, bool) or value is None:
+            extra_status[key] = value
+        elif isinstance(value, (int, float)):
+            number = _to_float(value)
+            if number is not None:
+                extra_status[key] = number
+        elif isinstance(value, str):
+            number = _to_float(value)
+            if number is not None:
+                extra_status[key] = number
+                continue
+            text = _clean_text(value)
+            if text is not None:
+                extra_status[key] = text
     return SeneyeDevice(
         device_id=device_id,
         description=_clean_text(_get(raw, "description", "name"))
@@ -610,6 +683,7 @@ def _parse_device(raw: Any) -> SeneyeDevice:
             _get(maintenance, "ends", "end", "expires", "until")
         ),
         slide_days_left_reported=_bounded_int(slide_days_raw, 0, 3650),
+        extra_status=extra_status,
     )
 
 

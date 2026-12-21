@@ -107,6 +107,17 @@ READING_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
 )
 
 
+def _generic_description(key: str) -> SeneyeReadingDescription:
+    """Plain sensor for a reading with no known unit or class."""
+    name = key.replace("_", " ").replace("-", " ").strip().title()
+    return SeneyeReadingDescription(
+        key=key,
+        name=name or key,
+        state_class=SensorStateClass.MEASUREMENT,
+        precision=2,
+    )
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -125,6 +136,17 @@ async def async_setup_entry(
             SeneyeReadingSensor(coordinator, entry, device.device_id, description)
             for description in READING_DESCRIPTIONS
             if description.key in device.readings
+        )
+        known_keys = {description.key for description in READING_DESCRIPTIONS}
+        entities.extend(
+            SeneyeReadingSensor(
+                coordinator,
+                entry,
+                device.device_id,
+                _generic_description(key),
+            )
+            for key in sorted(device.readings)
+            if key not in known_keys
         )
         # Only when the payload carries the data: slide expiry
         # (or a reported days-left), maintenance window.
@@ -236,7 +258,8 @@ class SeneyeStatusSensor(SeneyeEntity, SensorEntity):
         device = self.device
         if device is None:
             return {}
-        return {
+        attributes: dict[str, Any] = {
+            "device_type": device.type_code or None,
             "disconnected": device.disconnected,
             "stale": device.is_stale(),
             "reading_age_minutes": (
@@ -266,6 +289,9 @@ class SeneyeStatusSensor(SeneyeEntity, SensorEntity):
                 else None
             ),
         }
+        for key, value in device.extra_status.items():
+            attributes.setdefault(key, value)
+        return attributes
 
 
 class _SeneyeDiagnosticSensor(SeneyeEntity, SensorEntity):

@@ -556,6 +556,44 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(len(session.requests), 1)
 
 
+class OtherDeviceTests(unittest.TestCase):
+    """Any other Seneye device on the account still shows up."""
+
+    def test_unknown_type_and_readings_kept(self):
+        device = api.parse_devices([{
+            "id": "999",
+            "description": "Commercial Tank",
+            "type": "9",
+            "status": {"disconnected": "0", "leak": "0", "firmware": "v6"},
+            "exps": {
+                "temperature": {"curr": "24.5"},
+                "salinity": {"curr": "35.1", "avg": "35.0"},
+                "co2": {"curr": "12"},
+                "bad key!": {"curr": "1"},
+                "nested": {"curr": {"x": 1}},
+            },
+        }])[0]
+        self.assertEqual(device.model, "Seneye (type 9)")
+        self.assertEqual(device.readings["salinity"].curr, 35.1)
+        self.assertEqual(device.readings["co2"].curr, 12.0)
+        self.assertNotIn("bad key!", device.readings)
+        self.assertNotIn("nested", device.readings)
+        self.assertEqual(device.extra_status["leak"], 0.0)
+        self.assertEqual(device.extra_status["firmware"], "v6")
+
+    def test_named_types(self):
+        for type_code, model in (
+            ("node", "Seneye Node"),
+            ("Spectra", "Seneye Spectra"),
+            ("1", "Seneye Home"),
+            ("", "Seneye"),
+        ):
+            device = api.parse_devices(
+                [{"id": "1", "type": type_code, "status": {}, "exps": {}}]
+            )[0]
+            self.assertEqual(device.model, model)
+
+
 class WriteTests(unittest.TestCase):
     """Slide activation + maintenance toggle, as the app sends them."""
 

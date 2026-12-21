@@ -53,7 +53,8 @@ Good to know:
   more than two hours old, readings go unavailable and the matching
   problem sensor turns on. Nothing ever shows a fake value.
 - A tank added to your Seneye account appears automatically on the
-  next poll.
+  next poll. Any other Seneye device on the account appears too,
+  with whatever readings it reports.
 - **New slide:** put the slide in the monitor, then type the code
   from the slide packet into that tank's **Activate slide** text
   entity and set it. Allow a few minutes for the device to
