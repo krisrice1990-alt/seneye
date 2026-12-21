@@ -32,6 +32,37 @@ Your password is never written to the log and diagnostics have
 your email, password, tank names, and slide serials removed.
 Check any log before posting it anyway.
 
+## What it does not support
+
+- **Not proven yet.** No Seneye owner has confirmed this working
+  on a real account or real hardware. Owner testing is needed.
+- **No direct USB or local connection to the monitor.** The monitor
+  must already be uploading to Seneye through a Seneye Web Server
+  or the Seneye app. This integration reads Seneye's cloud API.
+- **The Web Server itself is not a separate device** in Home
+  Assistant, and its settings cannot be changed here.
+- **No account sign-up or sign-off.** Use seneye.me for your
+  account.
+- **No QR-code scanning for slides.** Type the code from the slide
+  packet into the Activate slide text entity instead.
+- **No alert or email/SMS settings.** The Maintenance switch is
+  the only alert control. Everything else stays on seneye.me.
+- **Unknown device types are unproven.** Any other Seneye device
+  on the account appears with the readings it reports, exactly as
+  reported. Its model name shows the plain reported type, and a
+  reading this integration does not know gets a plain sensor with
+  no unit. Nothing is invented for a device or reading Seneye
+  has not named.
+
+**Logs are welcome, and needed.** If your device or a reading is
+missing or wrong, or anything does not work, please open a
+[GitHub issue](https://github.com/krisrice1990-alt/seneye/issues)
+and attach the debug log and diagnostics download (steps under
+"Something wrong, or testing it?" below). Say which Seneye model
+you have and what seneye.me shows compared to Home Assistant.
+That is how missing devices and readings get found and fixed.
+Never post your password or a slide code.
+
 ## What you get
 
 One device per tank, with the readings your model reports:
