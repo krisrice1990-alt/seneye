@@ -1,0 +1,364 @@
+"""Safety blueprint structure tests (no HA runtime needed)."""
+
+import pathlib
+import re
+import unittest
+
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+BLUEPRINT = (
+    ROOT / "blueprints" / "automation" / "krisrice1990-alt"
+    / "seneye_safety.yaml"
+)
+
+
+class _Loader(yaml.SafeLoader):
+    pass
+
+
+_Loader.add_constructor(
+    "!input", lambda loader, node: {"!input": loader.construct_scalar(node)}
+)
+
+
+def _inputs(blueprint):
+    """Flatten sectioned inputs to {key: spec}."""
+    flat = {}
+    for key, spec in blueprint["input"].items():
+        if "input" in spec:  # section
+            flat.update(spec["input"])
+        else:
+            flat[key] = spec
+    return flat
+
+
+def _input_refs(node):
+    refs = set()
+    if isinstance(node, dict):
+        if set(node) == {"!input"}:
+            refs.add(node["!input"])
+        for value in node.values():
+            refs |= _input_refs(value)
+    elif isinstance(node, list):
+        for value in node:
+            refs |= _input_refs(value)
+    return refs
+
+
+class BlueprintTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.text = BLUEPRINT.read_text()
+        cls.doc = yaml.load(cls.text, Loader=_Loader)
+        cls.inputs = _inputs(cls.doc["blueprint"])
+
+    def test_blueprint_header(self):
+        bp = self.doc["blueprint"]
+        self.assertEqual(bp["domain"], "automation")
+        self.assertTrue(bp["name"])
+        self.assertIn("min_version", bp["homeassistant"])
+
+    def test_every_input_defined_and_used(self):
+        refs = _input_refs(
+            {k: v for k, v in self.doc.items() if k != "blueprint"}
+        )
+        self.assertEqual(refs, set(self.inputs))
+
+    def test_required_and_optional_inputs(self):
+        for key in (
+            "temperature_sensor", "ph_sensor", "nh3_sensor",
+            "o2_sensor", "temperature_safe_min",
+            "temperature_safe_max", "ph_safe_min", "ph_safe_max",
+            "nh3_safe_max", "o2_safe_min", "problem_sensors",
+            "slide_days_left",
+        ):
+            self.assertNotIn("default", self.inputs[key], key)
+        for key in ("heater_switch", "maintenance_sensor"):
+            self.assertEqual(self.inputs[key]["default"], [], key)
+        self.assertEqual(self.inputs["cooldown_minutes"]["default"], 30)
+        self.assertEqual(self.inputs["slide_warn_days"]["default"], 7)
+
+    def test_entity_thresholds_not_plain_numbers(self):
+        for key in (
+            "temperature_safe_min", "temperature_safe_max",
+            "ph_safe_min", "ph_safe_max", "nh3_safe_max",
+            "o2_safe_min",
+        ):
+            selector = self.inputs[key]["selector"]["entity"]
+            filters = selector["filter"]
+            self.assertTrue(
+                any(f.get("domain") == "number" for f in filters), key
+            )
+
+    def test_only_fan_may_turn_on(self):
+        # Heater/CO2/dosing are turn-off only. The fan/chiller
+        # turn-on is the sole turn_on, guarded by its toggle via
+        # fan_turn_on_needed.
+        self.assertIn("homeassistant.turn_off", self.text)
+        self.assertEqual(self.text.count("homeassistant.turn_on"), 1)
+        actions = str(self.doc["actions"])
+        on_at = actions.index("homeassistant.turn_on")
+        self.assertIn("fan_chiller_switch", actions[on_at:on_at + 120])
+        variables = self.doc["variables"]
+        self.assertIn(
+            "enable_fan_chiller", variables["fan_turn_on_needed"]
+        )
+
+    def test_safety_actions_default_off(self):
+        for key in (
+            "enable_co2_cutoff", "enable_dosing_pause",
+            "enable_fan_chiller", "enable_critical_alert",
+            "enable_voice_announce",
+        ):
+            self.assertIs(self.inputs[key]["default"], False, key)
+            self.assertIn("boolean", self.inputs[key]["selector"], key)
+        for key in (
+            "co2_switch", "dosing_switch", "fan_chiller_switch",
+            "camera_entity", "voice_action",
+        ):
+            self.assertEqual(self.inputs[key]["default"], [], key)
+
+    def test_co2_dosing_fail_safe_guards(self):
+        variables = self.doc["variables"]
+        co2 = variables["co2_cutoff_needed"]
+        self.assertIn("enable_co2_cutoff", co2)
+        self.assertIn("ph_value is not none", co2)
+        self.assertIn("ph_value < ph_safe_min_value", co2)
+        dosing = variables["dosing_pause_needed"]
+        self.assertIn("enable_dosing_pause", dosing)
+        self.assertIn("nh3_value is not none", dosing)
+        self.assertIn("nh3_value > nh3_safe_max_value", dosing)
+
+    def test_fan_hysteresis_fail_safe(self):
+        variables = self.doc["variables"]
+        on = variables["fan_turn_on_needed"]
+        off = variables["fan_turn_off_needed"]
+        for tpl in (on, off):
+            self.assertIn("temperature_value is not none", tpl)
+            # Stop below start required, else no change.
+            self.assertIn(
+                "fan_stop_temperature | float"
+                " < fan_start_temperature | float", tpl
+            )
+        self.assertIn(">= fan_start_temperature", on)
+        self.assertIn("<= fan_stop_temperature", off)
+
+    def test_critical_camera_voice_wiring(self):
+        actions = str(self.doc["actions"])
+        self.assertIn("critical_notify_action", actions)
+        self.assertIn("enable_critical_alert", actions)
+        self.assertIn("camera.snapshot", actions)
+        self.assertIn("continue_on_error", actions)
+        self.assertIn("snapshot_path", actions)
+        self.assertIn("voice_action", actions)
+        self.assertIn("enable_voice_announce", actions)
+        # Critical default is the same persistent notification.
+        default = self.inputs["critical_notify_action"]["default"]
+        self.assertEqual(
+            default[0]["action"], "persistent_notification.create"
+        )
+
+    def test_unavailable_is_fail_safe(self):
+        # float(none) guards: unavailable/unknown -> none -> skipped.
+        self.assertIn("float(none)", self.text)
+        self.assertIn("temperature_value is not none", self.text)
+        self.assertIn("value is not none", self.text)
+
+    def test_cooldown_and_no_spam_mode(self):
+        self.assertEqual(self.doc["mode"], "queued")
+        self.assertEqual(self.doc["max"], 2)
+        self.assertIn("wait_template", self.text)
+        self.assertIn("cooldown_minutes", self.text)
+        # The only plain delay is the anti-flap pacing step,
+        # which runs after the cutoff action already fired.
+        self.assertEqual(self.text.count("delay:"), 1)
+        self.assertIn("new_urgent_trip and not urgent_notify_needed",
+                      self.text)
+
+    def test_maintenance_never_blocks_heater(self):
+        variables = self.doc["variables"]
+        self.assertIn("maintenance_on", variables["alert_needed"])
+        self.assertNotIn("maintenance", variables["heater_cutoff_needed"])
+
+    def test_notify_default_uses_title_message(self):
+        default = self.inputs["notify_action"]["default"]
+        self.assertEqual(
+            default[0]["action"], "persistent_notification.create"
+        )
+        self.assertIn("{{ title }}", str(default))
+        self.assertIn("{{ message }}", str(default))
+
+    def test_readme_import_button_and_version(self):
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn("my.home-assistant.io/redirect/blueprint_import", readme)
+        self.assertIn("seneye_safety.yaml", readme)
+        const = (ROOT / "custom_components/seneye/const.py").read_text()
+        manifest = (ROOT / "custom_components/seneye/manifest.json").read_text()
+        version = re.search(r'VERSION = "([^"]+)"', const).group(1)
+        self.assertIn(f'"version": "{version}"', manifest)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+WARNINGS = (
+    ROOT / "blueprints" / "automation" / "krisrice1990-alt"
+    / "seneye_warnings.yaml"
+)
+
+
+class SafetyCutoffNeverWaitsTest(unittest.TestCase):
+    """Regression: cooldown must never postpone the heater cutoff."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = BLUEPRINT.read_text()
+        cls.doc = yaml.load(cls.text, Loader=_Loader)
+        cls.repeat = cls.doc["actions"][1]["repeat"]
+        cls.sequence = cls.repeat["sequence"]
+
+    def test_delay_only_anti_flap_after_cutoff(self):
+        # One delay, after every turn_off step, gated on a
+        # suppressed urgent repeat (flapping switch). It can
+        # never sit before a first cutoff.
+        delay_at = next(
+            i for i, step in enumerate(self.sequence)
+            if "'delay'" in str(step)
+        )
+        cutoff_at = next(
+            i for i, step in enumerate(self.sequence)
+            if "homeassistant.turn_off" in str(step)
+        )
+        self.assertLess(cutoff_at, delay_at)
+        self.assertIn(
+            "new_urgent_trip and not urgent_notify_needed",
+            str(self.sequence[delay_at]),
+        )
+
+    def test_cooldown_is_wait_template_on_live_cutoff(self):
+        wait_step = self.sequence[-1]
+        wait = wait_step["then"][0]
+        template = wait["wait_template"]
+        # Live states, not stale run variables.
+        self.assertIn("states(temperature_sensor)", template)
+        self.assertIn("heater_cutoff", template)
+        self.assertIn("heater_on_live", template)
+        # Already-alerted stuck switch must not wake the wait:
+        # that was the urgent-notify flood.
+        self.assertIn("not heater_alerted", template)
+        self.assertIn("not co2_alerted", template)
+        self.assertIn("not dosing_alerted", template)
+        # Fail safe: unavailable -> none -> template false.
+        self.assertIn("float(none)", template)
+        self.assertIn("temp is not none", template)
+        # Maintenance never blocks the wake-up.
+        self.assertNotIn("maintenance", template)
+        self.assertEqual(
+            wait["timeout"], {"minutes": {"!input": "cooldown_minutes"}}
+        )
+        self.assertTrue(wait["continue_on_timeout"])
+
+    def test_cutoff_runs_before_wait_each_pass(self):
+        kinds = [list(step.keys())[0] for step in self.sequence]
+        cutoff_at = next(
+            i for i, step in enumerate(self.sequence)
+            if "homeassistant.turn_off" in str(step)
+        )
+        wait_at = next(
+            i for i, step in enumerate(self.sequence)
+            if "wait_template" in str(step)
+        )
+        self.assertLess(cutoff_at, wait_at)
+        self.assertEqual(kinds[0], "variables")  # refresh first
+
+    def test_loop_exits_when_clear_and_refreshes_values(self):
+        until = self.repeat["until"][0]["value_template"]
+        self.assertIn("heater_cutoff_needed", until)
+        self.assertIn("alert_needed", until)
+        refreshed = self.sequence[0]["variables"]
+        self.assertIn("problems_text", refreshed)
+        self.assertIn("temperature_value", refreshed)
+
+    def test_bounded_wait_for_switches_off(self):
+        # After turn_off, a bounded 30 s wait for the safe
+        # state, before notify: lagging switch gets time,
+        # stuck switch cannot spin the loop.
+        waits = [
+            step for step in self.sequence
+            if "wait_template" in str(step)
+        ]
+        bounded = waits[0]["then"][0]
+        self.assertEqual(bounded["timeout"], {"seconds": 30})
+        self.assertTrue(bounded["continue_on_timeout"])
+        kinds = [str(step) for step in self.sequence]
+        bounded_at = next(
+            i for i, s in enumerate(kinds) if "'seconds': 30" in s
+        )
+        notify_at = next(
+            i for i, s in enumerate(kinds)
+            if "notify_action" in s
+        )
+        self.assertLess(bounded_at, notify_at)
+
+    def test_episode_flags_and_pacing_timestamps(self):
+        init = self.doc["actions"][0]["variables"]
+        for key in ("heater_alerted", "co2_alerted",
+                    "dosing_alerted", "fan_attempted"):
+            self.assertIs(init[key], False, key)
+        text = str(self.sequence)
+        # Flags set from stuck reality after the bounded wait.
+        self.assertIn("heater_stuck", text)
+        self.assertIn("STILL ON", self.text)
+        # Repeat alerts paced by timestamp, urgent anti-flap.
+        self.assertIn("last_alert_at", text)
+        self.assertIn("last_urgent_at", text)
+        self.assertIn(">= 120", text)
+        self.assertIn("cooldown_minutes | float * 60", text)
+
+    def test_queued_mode_kept_for_no_spam(self):
+        self.assertEqual(self.doc["mode"], "queued")
+        self.assertEqual(self.doc["max"], 2)
+
+
+class WarningsBlueprintTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.text = WARNINGS.read_text()
+        cls.doc = yaml.load(cls.text, Loader=_Loader)
+        cls.inputs = _inputs(cls.doc["blueprint"])
+
+    def test_every_input_defined_and_used(self):
+        refs = _input_refs(
+            {k: v for k, v in self.doc.items() if k != "blueprint"}
+        )
+        self.assertEqual(refs, set(self.inputs))
+
+    def test_all_warnings_default_off(self):
+        for key in (
+            "enable_fast_change", "enable_offline",
+            "enable_light_too_long", "enable_par_too_high",
+            "enable_slide_forecast", "enable_daily_report",
+            "enable_water_change",
+        ):
+            self.assertIs(self.inputs[key]["default"], False, key)
+            self.assertIn("boolean", self.inputs[key]["selector"], key)
+
+    def test_no_switch_control_and_fail_safe(self):
+        self.assertNotIn("turn_on", self.text)
+        self.assertNotIn("turn_off", self.text)
+        self.assertIn("float(none)", self.text)
+
+    def test_slide_forecast_tiers(self):
+        triggers = {
+            t.get("id"): t for t in self.doc["triggers"] if t.get("id")
+        }
+        self.assertEqual(triggers["slide_14"]["below"], 14)
+        self.assertEqual(triggers["slide_7"]["below"], 7)
+        self.assertEqual(triggers["slide_3"]["below"], 3)
+
+    def test_readme_lists_warnings_blueprint(self):
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn("seneye_warnings.yaml", readme)
+        self.assertIn("off by default", readme.lower())

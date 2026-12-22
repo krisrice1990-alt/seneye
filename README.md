@@ -347,6 +347,117 @@ showing, download diagnostics (below) — it has a spectrum
 section with the last error. Changed your Seneye password?
 Update it in the integration too, or both paths stop.
 
+## Safety alerts and heater cutoff (blueprint)
+
+The dashboard warning only helps if you are looking at it. This
+automation blueprint watches one tank and notifies you:
+
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fmain%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+
+Or import it by hand: **Settings → Automations & scenes →
+Blueprints → Import blueprint**, paste
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/main/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+
+Pick the tank's temperature, pH, NH3 and O2 sensors, the safe-zone
+numbers from its device page (**Temperature safe min** and so on —
+the same numbers that draw the graph lines, so alerts and graphs
+always agree; needs **Graph ranges** on), the problem sensors
+(stale readings, disconnected, out of water), and the slide
+days-left sensor. One automation per tank.
+
+What it does:
+
+- **Out of range** — temperature, pH, NH3 or O2 outside its safe
+  range sends an alert naming the reading, its value and the safe
+  limit. Problem sensors turning on and a slide running low
+  (7 days by default) alert too.
+- **Heater cutoff** — pick a heater switch and a cutoff
+  temperature, and passing the cutoff turns the heater off and
+  sends an urgent alert. It **never turns the heater back on**:
+  you check the tank and turn it on yourself. Leave the switch
+  empty for alerts only.
+- **Extra safety actions (all off by default)** — turn on only
+  the ones you want:
+  - **CO2 cutoff** — pH below the safe min turns the CO2
+    solenoid off. Never back on automatically.
+  - **Dosing pause** — NH3 above the safe max turns the dosing
+    switch off. Never back on automatically.
+  - **Fan / chiller** — on at the start temperature, off at the
+    stop temperature (hysteresis; stop must be below start).
+    This is the **only** switch the blueprint may turn on, and
+    only while its toggle is on. Unavailable temperature means
+    no change.
+  - **Critical alert action** — heater / CO2 / dosing trips use
+    a separate notify action (for example a phone critical
+    notification that breaks through Do Not Disturb). Set it
+    yourself; by default it is the same persistent notification
+    as the normal alert.
+  - **Camera snapshot** — pick one camera and a snapshot is
+    saved before each alert; attach `{{ snapshot_image }}` in
+    your notify action. Empty means no snapshot, and a camera
+    failure never blocks the alert.
+  - **Voice announce** — run your TTS / media action for every
+    alert sent, at the same pacing as notifications.
+- **No spam, no flood** — alerts repeat at most once per
+  cooldown (30 minutes by default) while a problem lasts. A
+  first heater / CO2 / dosing trip never waits for the
+  cooldown: crossing during the wait cuts the switch at once.
+  After a cutoff the blueprint waits up to 30 seconds for the
+  switch to actually turn off; a switch that stays on is
+  reported as still on and re-cut / re-alerted once per
+  cooldown, never in a tight loop.
+- **Maintenance aware** — while Seneye maintenance mode is on,
+  normal alerts pause. The heater cutoff never pauses.
+- **Fail safe** — a reading that is unavailable or unknown never
+  triggers an alert and never cuts the heater. Missing data is
+  not treated as zero.
+
+In the notify action, use `{{ title }}` and `{{ message }}`
+for the alert text (for example in a `notify.mobile_app` action).
+The default action creates a persistent notification in Home
+Assistant, so it works before you set up phone notifications.
+
+### Extra warnings blueprint (all off by default)
+
+A second blueprint, every warning **off by default** — turn on
+only the ones you want:
+
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fmain%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_warnings.yaml)
+
+Or import by hand, paste
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/main/blueprints/automation/krisrice1990-alt/seneye_warnings.yaml`
+
+- Fast temperature / pH change between readings.
+- Monitor offline: readings stale for hours.
+- Light on too long, and PAR too high for a while (needs PAR;
+  models without PAR leave these off).
+- Slide expiry forecast at 14, 7 and 3 days left.
+- Daily report with current readings (all good only when no
+  problem sensor is on and every reading is present).
+- Weekly water-change reminder on your chosen weekdays.
+
+It never touches any switch, and unavailable readings never
+trigger a warning.
+
+Honest catch: the blueprints are structure-tested, not yet proven
+live on a real tank. Test it once with a safe range you can cross
+on purpose (for example set Temperature safe max below the
+current temperature, watch the alert arrive, then put it back)
+before trusting the heater cutoff with livestock.
+
+### Device triggers
+
+In the automation editor, pick the tank as a device trigger and
+Home Assistant offers ready-made ones: disconnected, out of
+water, wrong slide, slide expired, readings gone stale, slide
+days left below 7, and each water reading crossing its safe
+range (temperature/pH below min or above max, ammonia above
+max, oxygen below min). Range triggers judge against the same
+tweakable range numbers as the dashboard lines, so changing a
+number moves the trigger too. They need Graph ranges on (that
+is what creates the numbers) and only appear for readings the
+tank reports.
+
 ## Coming from the YAML package?
 
 Everything the YAML exposed is here, with the same Status wording

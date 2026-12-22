@@ -86,5 +86,21 @@
         }
       }
     }
+  },
+  "device_automation": {
+    "trigger_type": {
+      "disconnected": "Tank disconnected",
+      "out_of_water": "Tank out of water",
+      "wrong_slide": "Wrong slide in tank",
+      "slide_expired": "Slide expired",
+      "stale_readings": "Readings gone stale",
+      "slide_days_low": "Slide days left below 7",
+      "temperature_safe_min_crossed": "Temperature below safe min",
+      "temperature_safe_max_crossed": "Temperature above safe max",
+      "ph_safe_min_crossed": "pH below safe min",
+      "ph_safe_max_crossed": "pH above safe max",
+      "nh3_safe_max_crossed": "Ammonia (NH3) above safe max",
+      "o2_safe_min_crossed": "Oxygen (O2) below safe min"
+    }
   }
 }

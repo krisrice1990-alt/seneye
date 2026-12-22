@@ -1,0 +1,923 @@
+blueprint:
+  name: Seneye safety alerts and heater cutoff
+  description: >
+    Watches one Seneye tank and notifies you when temperature, pH,
+    ammonia (NH3) or oxygen (O2) leaves the safe range set on the
+    tank's device page (the same numbers that draw the dashboard
+    graph lines, so alerts and graphs always agree). Also notifies
+    for stale readings, disconnected / out-of-water problem sensors,
+    and a slide running low. If temperature rises above the heater
+    cutoff, the heater switch is turned off and an urgent alert is
+    sent. The heater is never turned back on automatically.
+
+    Optional safety actions, all off by default: CO2 cutoff on
+    low pH and dosing pause on high NH3 (both turn off only,
+    never back on), fan/chiller on high temperature with
+    hysteresis (the only action that may turn a switch on, and
+    only when you enable it), a separate critical notify action,
+    a camera snapshot before alerts, and a voice announce action.
+
+    Fail safe: a reading that is unavailable or unknown never
+    triggers an alert and never cuts the heater. Maintenance mode
+    pauses the normal alerts but never the heater cutoff.
+
+    In your notify action, use {{ title }} and {{ message }} for
+    the alert text. The default action creates a persistent
+    notification in Home Assistant.
+  domain: automation
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    tank:
+      name: Tank
+      icon: mdi:fishbowl
+      input:
+        tank_name:
+          name: Tank name
+          description: Used in alert messages.
+          default: Tank
+          selector:
+            text:
+        temperature_sensor:
+          name: Temperature sensor
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  integration: seneye
+                  device_class: temperature
+        ph_sensor:
+          name: pH sensor
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  integration: seneye
+                  device_class: ph
+        nh3_sensor:
+          name: Ammonia (NH3) sensor
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  integration: seneye
+        o2_sensor:
+          name: Oxygen (O2) sensor
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  integration: seneye
+    ranges:
+      name: Safe ranges
+      icon: mdi:chart-line-variant
+      description: >
+        The safe-zone numbers from the tank's device page. Needs
+        Graph ranges on in the Seneye options (Reef or Freshwater).
+      input:
+        temperature_safe_min:
+          name: Temperature safe min
+          selector:
+            entity:
+              filter:
+                - domain: number
+                  integration: seneye
+        temperature_safe_max:
+          name: Temperature safe max
+          selector:
+            entity:
+              filter:
+                - domain: number
+                  integration: seneye
+        ph_safe_min:
+          name: pH safe min
+          selector:
+            entity:
+              filter:
+                - domain: number
+                  integration: seneye
+        ph_safe_max:
+          name: pH safe max
+          selector:
+            entity:
+              filter:
+                - domain: number
+                  integration: seneye
+        nh3_safe_max:
+          name: Ammonia (NH3) safe max
+          selector:
+            entity:
+              filter:
+                - domain: number
+                  integration: seneye
+        o2_safe_min:
+          name: Oxygen (O2) safe min
+          selector:
+            entity:
+              filter:
+                - domain: number
+                  integration: seneye
+    problems:
+      name: Problem sensors and slide
+      icon: mdi:alert-circle-outline
+      input:
+        problem_sensors:
+          name: Problem sensors
+          description: >
+            Pick the tank's Stale readings, Disconnected and
+            Out of water sensors (Wrong slide and Slide expired
+            work too).
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: binary_sensor
+                  integration: seneye
+        slide_days_left:
+          name: Slide days left sensor
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  integration: seneye
+        slide_warn_days:
+          name: Slide warning days
+          description: Alert when the slide has this many days or fewer left.
+          default: 7
+          selector:
+            number:
+              min: 0
+              max: 30
+              step: 1
+              unit_of_measurement: days
+              mode: box
+        maintenance_sensor:
+          name: Maintenance active sensor (optional)
+          description: >
+            While maintenance is on, normal alerts pause. The
+            heater cutoff still runs.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: binary_sensor
+                  integration: seneye
+    heater:
+      name: Heater cutoff
+      icon: mdi:radiator-off
+      input:
+        heater_switch:
+          name: Heater switch (optional)
+          description: >
+            Turned off when temperature passes the cutoff. Never
+            turned back on by this blueprint. Leave empty for
+            alerts only.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: switch
+                - domain: input_boolean
+        heater_cutoff:
+          name: Heater cutoff temperature
+          description: >
+            In the same unit as your temperature sensor
+            (28.5 for Celsius, about 83 for Fahrenheit).
+          default: 28.5
+          selector:
+            number:
+              min: 0
+              max: 120
+              step: 0.1
+              mode: box
+    safety_actions:
+      name: Extra safety actions (all off by default)
+      icon: mdi:shield-alert-outline
+      description: >
+        Every action here is opt-in. CO2 and dosing switches are
+        only ever turned off, never back on. The fan/chiller is
+        the only switch this blueprint may turn on, and only
+        while its toggle is on.
+      input:
+        enable_co2_cutoff:
+          name: CO2 cutoff on low pH
+          description: >
+            Turn the CO2 solenoid off when pH falls below the
+            pH safe min. Never turned back on automatically.
+          default: false
+          selector:
+            boolean:
+        co2_switch:
+          name: CO2 solenoid switch (optional)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: switch
+                - domain: input_boolean
+        enable_dosing_pause:
+          name: Dosing pause on high NH3
+          description: >
+            Turn the dosing switch off when NH3 rises above the
+            NH3 safe max. Never turned back on automatically.
+          default: false
+          selector:
+            boolean:
+        dosing_switch:
+          name: Dosing switch (optional)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: switch
+                - domain: input_boolean
+        enable_fan_chiller:
+          name: Fan / chiller on high temperature
+          description: >
+            Turn the fan or chiller on at the start temperature
+            and off again at the stop temperature (hysteresis).
+            Unavailable temperature means no change. This is the
+            only switch the blueprint may turn on.
+          default: false
+          selector:
+            boolean:
+        fan_chiller_switch:
+          name: Fan / chiller switch (optional)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: switch
+                - domain: input_boolean
+        fan_start_temperature:
+          name: Fan / chiller start temperature
+          description: Same unit as the temperature sensor.
+          default: 27.5
+          selector:
+            number:
+              min: 0
+              max: 120
+              step: 0.1
+              mode: box
+        fan_stop_temperature:
+          name: Fan / chiller stop temperature
+          description: >
+            Must be below the start temperature, otherwise the
+            fan/chiller is left alone.
+          default: 26.5
+          selector:
+            number:
+              min: 0
+              max: 120
+              step: 0.1
+              mode: box
+        enable_critical_alert:
+          name: Separate critical alert action
+          description: >
+            Heater / CO2 / dosing trips use the critical notify
+            action below instead of the normal one, so they can
+            break through Do Not Disturb (for example a mobile
+            app critical notification). Set the action below to
+            match; by default it is the same persistent
+            notification as the normal alert.
+          default: false
+          selector:
+            boolean:
+        critical_notify_action:
+          name: Critical notify action
+          description: >
+            Use {{ title }} and {{ message }} for the alert
+            text, same as the normal notify action.
+          default:
+            - action: persistent_notification.create
+              data:
+                title: "{{ title }}"
+                message: "{{ message }}"
+          selector:
+            action:
+        camera_entity:
+          name: Camera for alert snapshot (optional)
+          description: >
+            Pick one camera and a snapshot is saved before each
+            alert to {{ snapshot_path }} (web path
+            {{ snapshot_image }}), ready to attach in your
+            notify action. Leave empty for no snapshot.
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: camera
+        enable_voice_announce:
+          name: Voice announce alerts
+          description: >
+            Run the voice action below for every alert sent, at
+            the same cooldown pacing as notifications.
+          default: false
+          selector:
+            boolean:
+        voice_action:
+          name: Voice announce action (optional)
+          description: >
+            For example a tts.speak or media_player action.
+            Use {{ title }} and {{ message }} for the text.
+            Leave empty for no announcement.
+          default: []
+          selector:
+            action:
+    alerts:
+      name: Alerts
+      icon: mdi:bell-ring-outline
+      input:
+        notify_action:
+          name: Notify action
+          description: >
+            Runs for every alert. Use {{ title }} and
+            {{ message }} in the action for the alert text, for
+            example a notify.mobile_app action.
+          default:
+            - action: persistent_notification.create
+              data:
+                title: "{{ title }}"
+                message: "{{ message }}"
+          selector:
+            action:
+        cooldown_minutes:
+          name: Cooldown between alerts
+          description: >
+            Minimum minutes between repeat alerts while a problem
+            lasts. The heater cutoff never waits for the cooldown:
+            if temperature passes the cutoff during the wait, the
+            heater is cut and the urgent alert sent at once.
+          default: 30
+          selector:
+            number:
+              min: 5
+              max: 1440
+              step: 5
+              unit_of_measurement: minutes
+              mode: box
+
+variables:
+  tank_name: !input tank_name
+  temperature_sensor: !input temperature_sensor
+  ph_sensor: !input ph_sensor
+  nh3_sensor: !input nh3_sensor
+  o2_sensor: !input o2_sensor
+  temperature_safe_min: !input temperature_safe_min
+  temperature_safe_max: !input temperature_safe_max
+  ph_safe_min: !input ph_safe_min
+  ph_safe_max: !input ph_safe_max
+  nh3_safe_max: !input nh3_safe_max
+  o2_safe_min: !input o2_safe_min
+  problem_sensors: !input problem_sensors
+  slide_days_left: !input slide_days_left
+  slide_warn_days: !input slide_warn_days
+  maintenance_sensor: !input maintenance_sensor
+  heater_switch: !input heater_switch
+  heater_cutoff: !input heater_cutoff
+  enable_co2_cutoff: !input enable_co2_cutoff
+  co2_switch: !input co2_switch
+  enable_dosing_pause: !input enable_dosing_pause
+  dosing_switch: !input dosing_switch
+  enable_fan_chiller: !input enable_fan_chiller
+  fan_chiller_switch: !input fan_chiller_switch
+  fan_start_temperature: !input fan_start_temperature
+  fan_stop_temperature: !input fan_stop_temperature
+  enable_critical_alert: !input enable_critical_alert
+  camera_entity: !input camera_entity
+  enable_voice_announce: !input enable_voice_announce
+  cooldown_minutes: !input cooldown_minutes
+  # Snapshot file for the optional camera. Attach it in the
+  # notify action with {{ snapshot_image }} (mobile app) or
+  # {{ snapshot_path }} (local file path).
+  snapshot_path: "/config/www/seneye_{{ tank_name | lower | replace(' ', '_') }}_alert.jpg"
+  snapshot_image: "/local/seneye_{{ tank_name | lower | replace(' ', '_') }}_alert.jpg"
+  # Every reading is read with float(none): unavailable/unknown
+  # becomes none and is skipped, never treated as 0. That is the
+  # fail-safe: no false alert, no switch action on missing data.
+  problems_text: >
+    {% set ns = namespace(items=[]) %}
+    {% set checks = [
+      ('Temperature', temperature_sensor, temperature_safe_min, temperature_safe_max),
+      ('pH', ph_sensor, ph_safe_min, ph_safe_max),
+      ('Ammonia (NH3)', nh3_sensor, none, nh3_safe_max),
+      ('Oxygen (O2)', o2_sensor, o2_safe_min, none),
+    ] %}
+    {% for label, sensor, low_entity, high_entity in checks %}
+      {% set value = states(sensor) | float(none) %}
+      {% set low = states(low_entity) | float(none) if low_entity else none %}
+      {% set high = states(high_entity) | float(none) if high_entity else none %}
+      {% set unit = state_attr(sensor, 'unit_of_measurement') or '' %}
+      {% if value is not none and low is not none and value < low %}
+        {% set ns.items = ns.items + [label ~ ' ' ~ value ~ ' ' ~ unit ~ ' (safe min ' ~ low ~ ' ' ~ unit ~ ')'] %}
+      {% elif value is not none and high is not none and value > high %}
+        {% set ns.items = ns.items + [label ~ ' ' ~ value ~ ' ' ~ unit ~ ' (safe max ' ~ high ~ ' ' ~ unit ~ ')'] %}
+      {% endif %}
+    {% endfor %}
+    {% for entity in problem_sensors %}
+      {% if is_state(entity, 'on') %}
+        {% set ns.items = ns.items + [state_attr(entity, 'friendly_name') or entity] %}
+      {% endif %}
+    {% endfor %}
+    {% set days = states(slide_days_left) | float(none) %}
+    {% if days is not none and days <= slide_warn_days | float %}
+      {% set ns.items = ns.items + ['Slide has ' ~ days | int ~ ' days left'] %}
+    {% endif %}
+    {{ ns.items | join('; ') }}
+  temperature_value: "{{ states(temperature_sensor) | float(none) }}"
+  ph_value: "{{ states(ph_sensor) | float(none) }}"
+  nh3_value: "{{ states(nh3_sensor) | float(none) }}"
+  ph_safe_min_value: "{{ states(ph_safe_min) | float(none) }}"
+  nh3_safe_max_value: "{{ states(nh3_safe_max) | float(none) }}"
+  heater_on: >
+    {{ heater_switch | length > 0
+       and expand(heater_switch) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+  co2_on: >
+    {{ co2_switch | length > 0
+       and expand(co2_switch) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+  dosing_on: >
+    {{ dosing_switch | length > 0
+       and expand(dosing_switch) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+  fan_on_any: >
+    {{ fan_chiller_switch | length > 0
+       and expand(fan_chiller_switch) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+  fan_off_any: >
+    {{ fan_chiller_switch | length > 0
+       and expand(fan_chiller_switch) | selectattr('state', 'eq', 'off') | list | length > 0 }}
+  heater_cutoff_needed: >
+    {{ temperature_value is not none
+       and temperature_value > heater_cutoff | float
+       and heater_on }}
+  co2_cutoff_needed: >
+    {{ enable_co2_cutoff and co2_on
+       and ph_value is not none
+       and ph_safe_min_value is not none
+       and ph_value < ph_safe_min_value }}
+  dosing_pause_needed: >
+    {{ enable_dosing_pause and dosing_on
+       and nh3_value is not none
+       and nh3_safe_max_value is not none
+       and nh3_value > nh3_safe_max_value }}
+  # Fan/chiller hysteresis. Stop must be below start, otherwise
+  # no change. Unavailable temperature: no change.
+  fan_turn_on_needed: >
+    {{ enable_fan_chiller and fan_off_any
+       and temperature_value is not none
+       and fan_stop_temperature | float < fan_start_temperature | float
+       and temperature_value >= fan_start_temperature | float }}
+  fan_turn_off_needed: >
+    {{ enable_fan_chiller and fan_on_any
+       and temperature_value is not none
+       and fan_stop_temperature | float < fan_start_temperature | float
+       and temperature_value <= fan_stop_temperature | float }}
+  fan_action_needed: "{{ fan_turn_on_needed or fan_turn_off_needed }}"
+  maintenance_on: >
+    {{ maintenance_sensor | length > 0
+       and expand(maintenance_sensor) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+  alert_needed: "{{ problems_text | trim | length > 0 and not maintenance_on }}"
+  title: "{{ tank_name }} alert"
+  message: "{{ problems_text | trim }}."
+
+triggers:
+  # Any reading change re-checks everything; the cooldown wait
+  # in the actions stops spam, and its timeout is the repeat
+  # reminder while a problem lasts.
+  - trigger: state
+    entity_id:
+      - !input temperature_sensor
+      - !input ph_sensor
+      - !input nh3_sensor
+      - !input o2_sensor
+      - !input slide_days_left
+    id: reading
+  - trigger: state
+    entity_id: !input problem_sensors
+    to: "on"
+    id: problem
+  # Tweaking a safe-range number re-checks against the new range.
+  - trigger: state
+    entity_id:
+      - !input temperature_safe_min
+      - !input temperature_safe_max
+      - !input ph_safe_min
+      - !input ph_safe_max
+      - !input nh3_safe_max
+      - !input o2_safe_min
+    id: range_changed
+  # Repeat check even if nothing changes state.
+  - trigger: time_pattern
+    minutes: "/15"
+    id: repeat_check
+
+actions:
+  # Episode flags: a trip that was already cut and alerted but
+  # whose switch is still on (lagging or stuck) stays flagged,
+  # so the cooldown wait below cannot wake on it again and
+  # flood urgent alerts. It re-alerts once per cooldown as a
+  # stuck-switch escalation. Flags clear when the switch is
+  # off or the reading is back in range, so a genuine re-trip
+  # alerts at once. Timestamps pace repeat notifications and
+  # suppress urgent repeats from a flapping switch.
+  - variables:
+      heater_alerted: false
+      co2_alerted: false
+      dosing_alerted: false
+      fan_attempted: false
+      last_alert_at: 0
+      last_urgent_at: 0
+  - repeat:
+      until:
+        - condition: template
+          value_template: >
+            {{ not (heater_cutoff_needed or co2_cutoff_needed
+                    or dosing_pause_needed or fan_action_needed
+                    or alert_needed or heater_alerted
+                    or co2_alerted or dosing_alerted
+                    or fan_attempted) }}
+      sequence:
+        # Refresh every value from live states each pass; the
+        # automation-level variables are only the first pass.
+        - variables:
+            problems_text: >
+              {% set ns = namespace(items=[]) %}
+              {% set checks = [
+                ('Temperature', temperature_sensor, temperature_safe_min, temperature_safe_max),
+                ('pH', ph_sensor, ph_safe_min, ph_safe_max),
+                ('Ammonia (NH3)', nh3_sensor, none, nh3_safe_max),
+                ('Oxygen (O2)', o2_sensor, o2_safe_min, none),
+              ] %}
+              {% for label, sensor, low_entity, high_entity in checks %}
+                {% set value = states(sensor) | float(none) %}
+                {% set low = states(low_entity) | float(none) if low_entity else none %}
+                {% set high = states(high_entity) | float(none) if high_entity else none %}
+                {% set unit = state_attr(sensor, 'unit_of_measurement') or '' %}
+                {% if value is not none and low is not none and value < low %}
+                  {% set ns.items = ns.items + [label ~ ' ' ~ value ~ ' ' ~ unit ~ ' (safe min ' ~ low ~ ' ' ~ unit ~ ')'] %}
+                {% elif value is not none and high is not none and value > high %}
+                  {% set ns.items = ns.items + [label ~ ' ' ~ value ~ ' ' ~ unit ~ ' (safe max ' ~ high ~ ' ' ~ unit ~ ')'] %}
+                {% endif %}
+              {% endfor %}
+              {% for entity in problem_sensors %}
+                {% if is_state(entity, 'on') %}
+                  {% set ns.items = ns.items + [state_attr(entity, 'friendly_name') or entity] %}
+                {% endif %}
+              {% endfor %}
+              {% set days = states(slide_days_left) | float(none) %}
+              {% if days is not none and days <= slide_warn_days | float %}
+                {% set ns.items = ns.items + ['Slide has ' ~ days | int ~ ' days left'] %}
+              {% endif %}
+              {{ ns.items | join('; ') }}
+            temperature_value: "{{ states(temperature_sensor) | float(none) }}"
+            ph_value: "{{ states(ph_sensor) | float(none) }}"
+            nh3_value: "{{ states(nh3_sensor) | float(none) }}"
+            ph_safe_min_value: "{{ states(ph_safe_min) | float(none) }}"
+            nh3_safe_max_value: "{{ states(nh3_safe_max) | float(none) }}"
+            maintenance_on: >
+              {{ maintenance_sensor | length > 0
+                 and expand(maintenance_sensor) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+        - variables:
+            heater_on: >
+              {{ heater_switch | length > 0
+                 and expand(heater_switch) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+            co2_on: >
+              {{ co2_switch | length > 0
+                 and expand(co2_switch) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+            dosing_on: >
+              {{ dosing_switch | length > 0
+                 and expand(dosing_switch) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+            fan_on_any: >
+              {{ fan_chiller_switch | length > 0
+                 and expand(fan_chiller_switch) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+            fan_off_any: >
+              {{ fan_chiller_switch | length > 0
+                 and expand(fan_chiller_switch) | selectattr('state', 'eq', 'off') | list | length > 0 }}
+        # Clear episode flags whose condition has cleared, so a
+        # later re-trip is treated as a first trip again.
+        - variables:
+            heater_alerted: >
+              {{ heater_alerted and heater_on
+                 and temperature_value is not none
+                 and temperature_value > heater_cutoff | float }}
+            co2_alerted: >
+              {{ co2_alerted and co2_on
+                 and ph_value is not none
+                 and ph_safe_min_value is not none
+                 and ph_value < ph_safe_min_value }}
+            dosing_alerted: >
+              {{ dosing_alerted and dosing_on
+                 and nh3_value is not none
+                 and nh3_safe_max_value is not none
+                 and nh3_value > nh3_safe_max_value }}
+            fan_attempted: >
+              {{ fan_attempted and enable_fan_chiller
+                 and temperature_value is not none
+                 and ((temperature_value >= fan_start_temperature | float and fan_off_any)
+                      or (temperature_value <= fan_stop_temperature | float and fan_on_any)) }}
+        - variables:
+            heater_cutoff_needed: >
+              {{ temperature_value is not none
+                 and temperature_value > heater_cutoff | float
+                 and heater_on }}
+            co2_cutoff_needed: >
+              {{ enable_co2_cutoff and co2_on
+                 and ph_value is not none
+                 and ph_safe_min_value is not none
+                 and ph_value < ph_safe_min_value }}
+            dosing_pause_needed: >
+              {{ enable_dosing_pause and dosing_on
+                 and nh3_value is not none
+                 and nh3_safe_max_value is not none
+                 and nh3_value > nh3_safe_max_value }}
+            fan_turn_on_needed: >
+              {{ enable_fan_chiller and fan_off_any
+                 and temperature_value is not none
+                 and fan_stop_temperature | float < fan_start_temperature | float
+                 and temperature_value >= fan_start_temperature | float }}
+            fan_turn_off_needed: >
+              {{ enable_fan_chiller and fan_on_any
+                 and temperature_value is not none
+                 and fan_stop_temperature | float < fan_start_temperature | float
+                 and temperature_value <= fan_stop_temperature | float }}
+            alert_needed: "{{ problems_text | trim | length > 0 and not maintenance_on }}"
+            now_ts: "{{ now().timestamp() }}"
+        - variables:
+            fan_action_needed: "{{ fan_turn_on_needed or fan_turn_off_needed }}"
+            urgent_needed: >
+              {{ heater_cutoff_needed or co2_cutoff_needed
+                 or dosing_pause_needed }}
+            new_urgent_trip: >
+              {{ (heater_cutoff_needed and not heater_alerted)
+                 or (co2_cutoff_needed and not co2_alerted)
+                 or (dosing_pause_needed and not dosing_alerted) }}
+            escalation_needed: >
+              {{ (heater_cutoff_needed and heater_alerted)
+                 or (co2_cutoff_needed and co2_alerted)
+                 or (dosing_pause_needed and dosing_alerted)
+                 or (fan_action_needed and fan_attempted) }}
+        - variables:
+            # First urgent trip alerts at once (120 s anti-flap
+            # guard only); repeat/escalation alerts are paced by
+            # the cooldown timestamp, never by loop speed.
+            urgent_notify_needed: >
+              {{ new_urgent_trip
+                 and now_ts | float - last_urgent_at | float >= 120 }}
+            regular_notify_needed: >
+              {{ (alert_needed or escalation_needed)
+                 and now_ts | float - last_alert_at | float
+                     >= cooldown_minutes | float * 60 - 5 }}
+        - variables:
+            notify_needed: "{{ urgent_notify_needed or regular_notify_needed }}"
+        # Safety actions first, before notify and before any
+        # wait. Maintenance never pauses them. Heater, CO2 and
+        # dosing are turn-off only; the fan/chiller turn-on is
+        # the sole turn-on in this blueprint and needs its
+        # toggle on (fan_turn_on_needed already checks it).
+        - if:
+            - condition: template
+              value_template: "{{ heater_cutoff_needed }}"
+          then:
+            - action: homeassistant.turn_off
+              target:
+                entity_id: "{{ heater_switch }}"
+        - if:
+            - condition: template
+              value_template: "{{ co2_cutoff_needed }}"
+          then:
+            - action: homeassistant.turn_off
+              target:
+                entity_id: "{{ co2_switch }}"
+        - if:
+            - condition: template
+              value_template: "{{ dosing_pause_needed }}"
+          then:
+            - action: homeassistant.turn_off
+              target:
+                entity_id: "{{ dosing_switch }}"
+        - if:
+            - condition: template
+              value_template: "{{ fan_turn_on_needed }}"
+          then:
+            - action: homeassistant.turn_on
+              target:
+                entity_id: "{{ fan_chiller_switch }}"
+        - if:
+            - condition: template
+              value_template: "{{ fan_turn_off_needed }}"
+          then:
+            - action: homeassistant.turn_off
+              target:
+                entity_id: "{{ fan_chiller_switch }}"
+        # Bounded wait for the switches to reach the safe
+        # state: a lagging switch gets 30 s, a stuck switch
+        # cannot spin the loop — after the timeout the pass
+        # reports it as stuck and the cooldown paces retries.
+        - if:
+            - condition: template
+              value_template: >
+                {{ heater_cutoff_needed or co2_cutoff_needed
+                   or dosing_pause_needed or fan_action_needed }}
+          then:
+            - wait_template: >
+                {% set temp = states(temperature_sensor) | float(none) %}
+                {% set ph = states(ph_sensor) | float(none) %}
+                {% set nh3 = states(nh3_sensor) | float(none) %}
+                {% set ph_min = states(ph_safe_min) | float(none) %}
+                {% set nh3_max = states(nh3_safe_max) | float(none) %}
+                {{ (heater_switch | length == 0 or temp is none
+                    or temp <= heater_cutoff | float
+                    or expand(heater_switch) | selectattr('state', 'eq', 'on') | list | length == 0)
+                   and (not enable_co2_cutoff or co2_switch | length == 0
+                    or ph is none or ph_min is none or ph >= ph_min
+                    or expand(co2_switch) | selectattr('state', 'eq', 'on') | list | length == 0)
+                   and (not enable_dosing_pause or dosing_switch | length == 0
+                    or nh3 is none or nh3_max is none or nh3 <= nh3_max
+                    or expand(dosing_switch) | selectattr('state', 'eq', 'on') | list | length == 0)
+                   and (not enable_fan_chiller or fan_chiller_switch | length == 0
+                    or temp is none
+                    or fan_stop_temperature | float >= fan_start_temperature | float
+                    or (temp >= fan_start_temperature | float
+                        and expand(fan_chiller_switch) | selectattr('state', 'eq', 'off') | list | length == 0)
+                    or (temp <= fan_stop_temperature | float
+                        and expand(fan_chiller_switch) | selectattr('state', 'eq', 'on') | list | length == 0)
+                    or (temp > fan_stop_temperature | float
+                        and temp < fan_start_temperature | float)) }}
+              timeout:
+                seconds: 30
+              continue_on_timeout: true
+        # Re-read switch states after the bounded wait so the
+        # message and episode flags tell the truth: off, or
+        # still on and stuck.
+        - variables:
+            heater_stuck: >
+              {{ heater_cutoff_needed and heater_switch | length > 0
+                 and expand(heater_switch) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+            co2_stuck: >
+              {{ co2_cutoff_needed and co2_switch | length > 0
+                 and expand(co2_switch) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+            dosing_stuck: >
+              {{ dosing_pause_needed and dosing_switch | length > 0
+                 and expand(dosing_switch) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+            fan_stuck: >
+              {{ fan_action_needed and fan_chiller_switch | length > 0
+                 and ((fan_turn_on_needed
+                       and expand(fan_chiller_switch) | selectattr('state', 'eq', 'off') | list | length > 0)
+                      or (fan_turn_off_needed
+                       and expand(fan_chiller_switch) | selectattr('state', 'eq', 'on') | list | length > 0)) }}
+        - variables:
+            title: >
+              {% if urgent_needed %}
+                URGENT: {{ tank_name }} safety cutoff
+              {% else %}
+                {{ tank_name }} alert
+              {% endif %}
+            message: >
+              {% set ns = namespace(items=[]) %}
+              {% if heater_stuck %}
+                {% set ns.items = ns.items + ['Temperature ' ~ temperature_value ~ ' passed the heater cutoff ' ~ heater_cutoff ~ ' and the heater switch is STILL ON after being turned off — check it now'] %}
+              {% elif heater_cutoff_needed %}
+                {% set ns.items = ns.items + ['Temperature ' ~ temperature_value ~ ' passed the heater cutoff ' ~ heater_cutoff ~ '. Heater switch turned off; it will not turn back on by itself'] %}
+              {% endif %}
+              {% if co2_stuck %}
+                {% set ns.items = ns.items + ['pH ' ~ ph_value ~ ' below safe min ' ~ ph_safe_min_value ~ ' and the CO2 switch is STILL ON after being turned off — check it now'] %}
+              {% elif co2_cutoff_needed %}
+                {% set ns.items = ns.items + ['pH ' ~ ph_value ~ ' below safe min ' ~ ph_safe_min_value ~ '. CO2 turned off; it will not turn back on by itself'] %}
+              {% endif %}
+              {% if dosing_stuck %}
+                {% set ns.items = ns.items + ['NH3 ' ~ nh3_value ~ ' above safe max ' ~ nh3_safe_max_value ~ ' and the dosing switch is STILL ON after being turned off — check it now'] %}
+              {% elif dosing_pause_needed %}
+                {% set ns.items = ns.items + ['NH3 ' ~ nh3_value ~ ' above safe max ' ~ nh3_safe_max_value ~ '. Dosing paused; it will not turn back on by itself'] %}
+              {% endif %}
+              {% if fan_stuck %}
+                {% set ns.items = ns.items + ['Fan/chiller did not reach the wanted state at temperature ' ~ temperature_value] %}
+              {% elif fan_turn_on_needed %}
+                {% set ns.items = ns.items + ['Fan/chiller turned on at temperature ' ~ temperature_value] %}
+              {% elif fan_turn_off_needed %}
+                {% set ns.items = ns.items + ['Fan/chiller turned off at temperature ' ~ temperature_value] %}
+              {% endif %}
+              {% if problems_text | trim %}
+                {% set ns.items = ns.items + [problems_text | trim] %}
+              {% endif %}
+              {{ ns.items | join('. ') }}.
+        # Optional camera snapshot before the alert, so the
+        # notify action can attach {{ snapshot_image }}.
+        # A camera failure never blocks the alert.
+        - if:
+            - condition: template
+              value_template: "{{ notify_needed and camera_entity | length > 0 }}"
+          then:
+            - action: camera.snapshot
+              target:
+                entity_id: "{{ camera_entity }}"
+              data:
+                filename: "{{ snapshot_path }}"
+              continue_on_error: true
+        - choose:
+            - conditions:
+                - condition: template
+                  value_template: >
+                    {{ notify_needed and enable_critical_alert
+                       and urgent_needed }}
+              sequence: !input critical_notify_action
+            - conditions:
+                - condition: template
+                  value_template: "{{ notify_needed }}"
+              sequence: !input notify_action
+        - if:
+            - condition: template
+              value_template: "{{ notify_needed and enable_voice_announce }}"
+          then:
+            - sequence: !input voice_action
+        # Episode flags now reflect reality after the bounded
+        # wait: only a switch still in the unsafe state stays
+        # flagged (stuck escalation at cooldown pacing). A
+        # switch that turned off clears the flag, so turning
+        # it back on while still unsafe is a new first trip.
+        - variables:
+            heater_alerted: "{{ heater_stuck }}"
+            co2_alerted: "{{ co2_stuck }}"
+            dosing_alerted: "{{ dosing_stuck }}"
+            fan_attempted: "{{ fan_stuck }}"
+            last_alert_at: >
+              {{ now_ts if notify_needed else last_alert_at }}
+            last_urgent_at: >
+              {{ now_ts if notify_needed and urgent_needed
+                 else last_urgent_at }}
+        # Anti-flap pacing: a re-trip whose urgent alert was
+        # suppressed by the 120 s guard waits here, after the
+        # cutoff action already ran, so passes cannot spin.
+        - if:
+            - condition: template
+              value_template: "{{ new_urgent_trip and not urgent_notify_needed }}"
+          then:
+            - delay:
+                seconds: 30
+        # Cooldown wait only while an episode persists, watching
+        # live states for a NEW trip (flag not set) or for a
+        # stuck switch finally clearing. An already-alerted
+        # stuck switch does not satisfy the template, so the
+        # loop cannot spin or flood; the timeout is the
+        # cooldown-paced escalation. Unavailable readings are
+        # none and never satisfy a trip clause: fail safe.
+        - if:
+            - condition: template
+              value_template: >
+                {{ alert_needed or urgent_needed
+                   or fan_action_needed or heater_alerted
+                   or co2_alerted or dosing_alerted
+                   or fan_attempted }}
+          then:
+            - wait_template: >
+                {% set temp = states(temperature_sensor) | float(none) %}
+                {% set ph = states(ph_sensor) | float(none) %}
+                {% set nh3 = states(nh3_sensor) | float(none) %}
+                {% set ph_min = states(ph_safe_min) | float(none) %}
+                {% set nh3_max = states(nh3_safe_max) | float(none) %}
+                {% set heater_on_live = heater_switch | length > 0
+                   and expand(heater_switch) | selectattr('state', 'eq', 'on') | list | length > 0 %}
+                {% set co2_on_live = co2_switch | length > 0
+                   and expand(co2_switch) | selectattr('state', 'eq', 'on') | list | length > 0 %}
+                {% set dosing_on_live = dosing_switch | length > 0
+                   and expand(dosing_switch) | selectattr('state', 'eq', 'on') | list | length > 0 %}
+                {% set fan_on_live = fan_chiller_switch | length > 0
+                   and expand(fan_chiller_switch) | selectattr('state', 'eq', 'on') | list | length > 0 %}
+                {% set fan_off_live = fan_chiller_switch | length > 0
+                   and expand(fan_chiller_switch) | selectattr('state', 'eq', 'off') | list | length > 0 %}
+                {{ (temp is not none and temp > heater_cutoff | float
+                    and heater_on_live and not heater_alerted)
+                   or (heater_alerted and heater_switch | length > 0
+                    and not heater_on_live)
+                   or (enable_co2_cutoff and ph is not none
+                    and ph_min is not none and ph < ph_min
+                    and co2_on_live and not co2_alerted)
+                   or (co2_alerted and co2_switch | length > 0
+                    and not co2_on_live)
+                   or (enable_dosing_pause and nh3 is not none
+                    and nh3_max is not none and nh3 > nh3_max
+                    and dosing_on_live and not dosing_alerted)
+                   or (dosing_alerted and dosing_switch | length > 0
+                    and not dosing_on_live)
+                   or (enable_fan_chiller and temp is not none
+                    and fan_chiller_switch | length > 0
+                    and fan_stop_temperature | float < fan_start_temperature | float
+                    and ((temp >= fan_start_temperature | float
+                          and fan_off_live and not fan_attempted)
+                         or (temp <= fan_stop_temperature | float
+                          and fan_on_live and not fan_attempted)
+                         or (fan_attempted
+                          and ((temp >= fan_start_temperature | float
+                                and not fan_off_live)
+                               or (temp <= fan_stop_temperature | float
+                                and not fan_on_live))))) }}
+              timeout:
+                minutes: !input cooldown_minutes
+              continue_on_timeout: true
+
+mode: queued
+max: 2
+max_exceeded: silent

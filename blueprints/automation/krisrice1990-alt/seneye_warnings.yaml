@@ -1,0 +1,505 @@
+blueprint:
+  name: Seneye extra warnings (opt-in)
+  description: >
+    Optional extra warnings for one Seneye tank. Every warning is
+    OFF by default — turn on only the ones you want. This is
+    separate from the Seneye safety blueprint (out-of-range alerts
+    and heater cutoff) and never touches any switch.
+
+    Warnings: fast temperature/pH change between readings, monitor
+    offline for hours, light on too long, PAR too high for a while,
+    slide expiry forecast at 14/7/3 days, a daily report, and a
+    weekly water-change reminder.
+
+    Fail safe: unavailable or unknown readings never trigger a
+    warning. In your notify action, use {{ title }} and
+    {{ message }} for the warning text.
+  domain: automation
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    tank:
+      name: Tank
+      icon: mdi:fishbowl
+      input:
+        tank_name:
+          name: Tank name
+          description: Used in warning messages.
+          default: Tank
+          selector:
+            text:
+        temperature_sensor:
+          name: Temperature sensor
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  integration: seneye
+                  device_class: temperature
+        ph_sensor:
+          name: pH sensor
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  integration: seneye
+                  device_class: ph
+        nh3_sensor:
+          name: Ammonia (NH3) sensor
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  integration: seneye
+        o2_sensor:
+          name: Oxygen (O2) sensor
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  integration: seneye
+        par_sensor:
+          name: PAR sensor
+          description: >
+            Needed for the light warnings. If your model has no
+            PAR, pick any Seneye sensor and leave those warnings off.
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  integration: seneye
+        stale_sensor:
+          name: Stale readings sensor
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+                  integration: seneye
+        problem_sensors:
+          name: Problem sensors
+          description: >
+            Stale readings, Disconnected, Out of water. Used by
+            the daily report.
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: binary_sensor
+                  integration: seneye
+        slide_days_left:
+          name: Slide days left sensor
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+                  integration: seneye
+    fast_change:
+      name: Fast change warning
+      icon: mdi:trending-up
+      input:
+        enable_fast_change:
+          name: Warn on fast temperature / pH change
+          default: false
+          selector:
+            boolean:
+        temperature_change_warn:
+          name: Temperature change per reading
+          description: >
+            Warn when temperature moves this much between two
+            readings (same unit as the sensor).
+          default: 1.0
+          selector:
+            number:
+              min: 0.1
+              max: 10
+              step: 0.1
+              mode: box
+        ph_change_warn:
+          name: pH change per reading
+          default: 0.3
+          selector:
+            number:
+              min: 0.05
+              max: 2
+              step: 0.05
+              mode: box
+    offline:
+      name: Monitor offline warning
+      icon: mdi:lan-disconnect
+      input:
+        enable_offline:
+          name: Warn when readings go stale for hours
+          default: false
+          selector:
+            boolean:
+        offline_hours:
+          name: Hours without fresh readings
+          default: 6
+          selector:
+            number:
+              min: 1
+              max: 72
+              step: 1
+              unit_of_measurement: hours
+              mode: box
+    light:
+      name: Light warnings
+      icon: mdi:lightbulb-alert-outline
+      input:
+        enable_light_too_long:
+          name: Warn when light is on too long
+          default: false
+          selector:
+            boolean:
+        light_par_threshold:
+          name: PAR that counts as light on
+          default: 10
+          selector:
+            number:
+              min: 1
+              max: 500
+              step: 1
+              mode: box
+        light_max_hours:
+          name: Maximum light hours in a row
+          default: 12
+          selector:
+            number:
+              min: 1
+              max: 24
+              step: 1
+              unit_of_measurement: hours
+              mode: box
+        enable_par_too_high:
+          name: Warn when PAR stays too high
+          default: false
+          selector:
+            boolean:
+        par_max:
+          name: PAR too high above
+          default: 300
+          selector:
+            number:
+              min: 10
+              max: 2000
+              step: 10
+              mode: box
+        par_high_minutes:
+          name: Minutes above that PAR before warning
+          default: 30
+          selector:
+            number:
+              min: 5
+              max: 720
+              step: 5
+              unit_of_measurement: minutes
+              mode: box
+    slide:
+      name: Slide expiry forecast
+      icon: mdi:calendar-alert
+      input:
+        enable_slide_forecast:
+          name: Warn at 14, 7 and 3 slide days left
+          default: false
+          selector:
+            boolean:
+    reports:
+      name: Reports and reminders
+      icon: mdi:calendar-clock-outline
+      input:
+        enable_daily_report:
+          name: Daily report
+          description: >
+            One message a day with current readings. Says all
+            good only when no problem sensor is on and every
+            reading is present; it does not judge safe ranges
+            (the safety blueprint does that).
+          default: false
+          selector:
+            boolean:
+        daily_report_time:
+          name: Daily report time
+          default: "09:00:00"
+          selector:
+            time:
+        enable_water_change:
+          name: Water-change reminder
+          default: false
+          selector:
+            boolean:
+        water_change_weekdays:
+          name: Water-change weekdays
+          default:
+            - sat
+          selector:
+            select:
+              multiple: true
+              options:
+                - label: Monday
+                  value: mon
+                - label: Tuesday
+                  value: tue
+                - label: Wednesday
+                  value: wed
+                - label: Thursday
+                  value: thu
+                - label: Friday
+                  value: fri
+                - label: Saturday
+                  value: sat
+                - label: Sunday
+                  value: sun
+        water_change_time:
+          name: Water-change reminder time
+          default: "10:00:00"
+          selector:
+            time:
+    alerts:
+      name: Alerts
+      icon: mdi:bell-ring-outline
+      input:
+        notify_action:
+          name: Notify action
+          description: >
+            Runs for every warning. Use {{ title }} and
+            {{ message }} in the action for the warning text.
+          default:
+            - action: persistent_notification.create
+              data:
+                title: "{{ title }}"
+                message: "{{ message }}"
+          selector:
+            action:
+
+variables:
+  tank_name: !input tank_name
+  temperature_sensor: !input temperature_sensor
+  ph_sensor: !input ph_sensor
+  nh3_sensor: !input nh3_sensor
+  o2_sensor: !input o2_sensor
+  par_sensor: !input par_sensor
+  problem_sensors: !input problem_sensors
+  slide_days_left: !input slide_days_left
+  enable_fast_change: !input enable_fast_change
+  temperature_change_warn: !input temperature_change_warn
+  ph_change_warn: !input ph_change_warn
+  enable_offline: !input enable_offline
+  offline_hours: !input offline_hours
+  enable_light_too_long: !input enable_light_too_long
+  light_max_hours: !input light_max_hours
+  enable_par_too_high: !input enable_par_too_high
+  par_max: !input par_max
+  par_high_minutes: !input par_high_minutes
+  enable_slide_forecast: !input enable_slide_forecast
+  enable_daily_report: !input enable_daily_report
+  enable_water_change: !input enable_water_change
+  water_change_weekdays: !input water_change_weekdays
+
+triggers:
+  - trigger: state
+    entity_id: !input temperature_sensor
+    id: temperature_change
+  - trigger: state
+    entity_id: !input ph_sensor
+    id: ph_change
+  - trigger: state
+    entity_id: !input stale_sensor
+    to: "on"
+    for:
+      hours: !input offline_hours
+    id: offline
+  - trigger: numeric_state
+    entity_id: !input par_sensor
+    above: !input light_par_threshold
+    for:
+      hours: !input light_max_hours
+    id: light_too_long
+  - trigger: numeric_state
+    entity_id: !input par_sensor
+    above: !input par_max
+    for:
+      minutes: !input par_high_minutes
+    id: par_too_high
+  - trigger: numeric_state
+    entity_id: !input slide_days_left
+    below: 14
+    id: slide_14
+  - trigger: numeric_state
+    entity_id: !input slide_days_left
+    below: 7
+    id: slide_7
+  - trigger: numeric_state
+    entity_id: !input slide_days_left
+    below: 3
+    id: slide_3
+  - trigger: time
+    at: !input daily_report_time
+    id: daily_report
+  - trigger: time
+    at: !input water_change_time
+    id: water_change
+
+actions:
+  # Each branch checks its own toggle first: every warning is
+  # opt-in and off by default. Crossing / for-duration / clock
+  # triggers fire once per event, so there is no spam loop.
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: temperature_change
+          - condition: template
+            value_template: >
+              {{ enable_fast_change
+                 and trigger.from_state is not none
+                 and trigger.to_state is not none
+                 and trigger.from_state.state | float(none) is not none
+                 and trigger.to_state.state | float(none) is not none
+                 and (trigger.to_state.state | float
+                      - trigger.from_state.state | float) | abs
+                     >= temperature_change_warn | float }}
+        sequence:
+          - variables:
+              title: "{{ tank_name }} fast temperature change"
+              message: >
+                Temperature moved from {{ trigger.from_state.state }}
+                to {{ trigger.to_state.state }}
+                {{ state_attr(temperature_sensor, 'unit_of_measurement') or '' }}
+                between readings.
+          - sequence: !input notify_action
+      - conditions:
+          - condition: trigger
+            id: ph_change
+          - condition: template
+            value_template: >
+              {{ enable_fast_change
+                 and trigger.from_state is not none
+                 and trigger.to_state is not none
+                 and trigger.from_state.state | float(none) is not none
+                 and trigger.to_state.state | float(none) is not none
+                 and (trigger.to_state.state | float
+                      - trigger.from_state.state | float) | abs
+                     >= ph_change_warn | float }}
+        sequence:
+          - variables:
+              title: "{{ tank_name }} fast pH change"
+              message: >
+                pH moved from {{ trigger.from_state.state }}
+                to {{ trigger.to_state.state }} between readings.
+          - sequence: !input notify_action
+      - conditions:
+          - condition: trigger
+            id: offline
+          - condition: template
+            value_template: "{{ enable_offline }}"
+        sequence:
+          - variables:
+              title: "{{ tank_name }} monitor offline"
+              message: >
+                No fresh readings for {{ offline_hours }} hours.
+                Check the monitor, Web Server and Seneye account.
+          - sequence: !input notify_action
+      - conditions:
+          - condition: trigger
+            id: light_too_long
+          - condition: template
+            value_template: "{{ enable_light_too_long }}"
+        sequence:
+          - variables:
+              title: "{{ tank_name }} light on too long"
+              message: >
+                PAR has stayed above the light-on level for
+                {{ light_max_hours }} hours in a row. Current PAR
+                {{ states(par_sensor) }}.
+          - sequence: !input notify_action
+      - conditions:
+          - condition: trigger
+            id: par_too_high
+          - condition: template
+            value_template: "{{ enable_par_too_high }}"
+        sequence:
+          - variables:
+              title: "{{ tank_name }} PAR too high"
+              message: >
+                PAR {{ states(par_sensor) }} has stayed above
+                {{ par_max }} for {{ par_high_minutes }} minutes.
+          - sequence: !input notify_action
+      - conditions:
+          - condition: trigger
+            id:
+              - slide_14
+              - slide_7
+              - slide_3
+          - condition: template
+            value_template: >
+              {% set days = states(slide_days_left) | float(none) %}
+              {{ enable_slide_forecast and days is not none
+                 and ((trigger.id == 'slide_14' and days < 14 and days >= 7)
+                      or (trigger.id == 'slide_7' and days < 7 and days >= 3)
+                      or (trigger.id == 'slide_3' and days < 3)) }}
+        sequence:
+          - variables:
+              title: "{{ tank_name }} slide running out"
+              message: >
+                Slide has {{ states(slide_days_left) | float | int }}
+                days left. Order or fit a new slide soon.
+          - sequence: !input notify_action
+      - conditions:
+          - condition: trigger
+            id: daily_report
+          - condition: template
+            value_template: "{{ enable_daily_report }}"
+        sequence:
+          - variables:
+              report_problems: >
+                {% set ns = namespace(items=[]) %}
+                {% for entity in problem_sensors %}
+                  {% if is_state(entity, 'on') %}
+                    {% set ns.items = ns.items
+                       + [state_attr(entity, 'friendly_name') or entity] %}
+                  {% endif %}
+                {% endfor %}
+                {{ ns.items | join('; ') }}
+              readings_present: >
+                {{ states(temperature_sensor) | float(none) is not none
+                   and states(ph_sensor) | float(none) is not none
+                   and states(nh3_sensor) | float(none) is not none
+                   and states(o2_sensor) | float(none) is not none }}
+          - variables:
+              title: >
+                {% if report_problems | trim or not readings_present %}
+                  {{ tank_name }} daily report: check tank
+                {% else %}
+                  {{ tank_name }} daily report: all good
+                {% endif %}
+              message: >
+                Temperature {{ states(temperature_sensor) }}
+                {{ state_attr(temperature_sensor, 'unit_of_measurement') or '' }},
+                pH {{ states(ph_sensor) }},
+                NH3 {{ states(nh3_sensor) }}
+                {{ state_attr(nh3_sensor, 'unit_of_measurement') or '' }},
+                O2 {{ states(o2_sensor) }}
+                {{ state_attr(o2_sensor, 'unit_of_measurement') or '' }},
+                slide {{ states(slide_days_left) }} days left.
+                {% if report_problems | trim %}
+                Problems: {{ report_problems | trim }}.
+                {% elif not readings_present %}
+                Some readings are missing.
+                {% endif %}
+          - sequence: !input notify_action
+      - conditions:
+          - condition: trigger
+            id: water_change
+          - condition: template
+            value_template: >
+              {{ enable_water_change
+                 and now().strftime('%a') | lower
+                     in water_change_weekdays }}
+        sequence:
+          - variables:
+              title: "{{ tank_name }} water change"
+              message: "Water-change reminder for {{ tank_name }}."
+          - sequence: !input notify_action
+
+mode: parallel
+max: 10
+max_exceeded: silent
