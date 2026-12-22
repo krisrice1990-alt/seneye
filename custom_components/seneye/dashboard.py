@@ -93,15 +93,27 @@ PROBLEM_KEYS = (
 STATUS_KEYS = ("status", "slide_days_left", "slide_expires", "last_reading")
 # Light spectrum from seneye.me: curve image + R/G/B sensors.
 SPECTRUM_KEYS = ("light_red", "light_green", "light_blue")
+# Distinct LUX-widget spectrum, when the board exposes both.
+LUX_SPECTRUM_KEYS = (
+    "lux_light_red",
+    "lux_light_green",
+    "lux_light_blue",
+)
 _SPECTRUM_COLORS = {
     "light_red": "#ef5350",
     "light_green": "#66bb6a",
     "light_blue": "#42a5f5",
+    "lux_light_red": "#ef5350",
+    "lux_light_green": "#66bb6a",
+    "lux_light_blue": "#42a5f5",
 }
 _SPECTRUM_NAMES = {
     "light_red": "Red",
     "light_green": "Green",
     "light_blue": "Blue",
+    "lux_light_red": "Red",
+    "lux_light_green": "Green",
+    "lux_light_blue": "Blue",
 }
 
 
@@ -356,6 +368,32 @@ def _spectrum_cards(
             stack.append(
                 {"type": "horizontal-stack", "cards": tiles}
             )
+        if "lux_spectrum_curve" in entities:
+            stack.append(
+                {
+                    "type": "picture-entity",
+                    "entity": entities["lux_spectrum_curve"],
+                    "name": "Lux spectrum",
+                    "show_state": False,
+                    "show_name": True,
+                }
+            )
+            lux_tiles = [
+                {
+                    "type": "tile",
+                    "entity": entities[key],
+                    "name": _SPECTRUM_NAMES[key],
+                }
+                for key in LUX_SPECTRUM_KEYS
+                if key in entities
+            ]
+            if lux_tiles:
+                stack.append(
+                    {
+                        "type": "horizontal-stack",
+                        "cards": lux_tiles,
+                    }
+                )
         cards.append({"type": "vertical-stack", "cards": stack})
     elif "spectrum_curve" in entities:
         cards.append(
@@ -382,6 +420,38 @@ def _spectrum_cards(
                         "color": _SPECTRUM_COLORS[key],
                     }
                     for key in rgb
+                ],
+            }
+        )
+    # Lux spectrum next to the PAR spectrum, same card tick.
+    # Only when distinct Lux entities exist (both widgets on
+    # the board); a LUX-only board already shows its data as
+    # the primary spectrum above, never duplicated here.
+    if not settings.big_spectrum and "lux_spectrum_curve" in entities:
+        cards.append(
+            {
+                "type": "picture-entity",
+                "entity": entities["lux_spectrum_curve"],
+                "name": "Lux spectrum",
+                "show_state": False,
+                "show_name": True,
+            }
+        )
+    lux_rgb = [key for key in LUX_SPECTRUM_KEYS if key in entities]
+    if lux_rgb:
+        cards.append(
+            {
+                "type": "history-graph",
+                "title": "Lux spectrum RGB",
+                "hours_to_show": settings.hours,
+                "refresh_interval": 300,
+                "entities": [
+                    {
+                        "entity": entities[key],
+                        "name": _SPECTRUM_NAMES[key],
+                        "color": _SPECTRUM_COLORS[key],
+                    }
+                    for key in lux_rgb
                 ],
             }
         )
@@ -1113,6 +1183,34 @@ def _devices_with_entities(
                 return None
             if entity_id is not None:
                 entities["spectrum_curve"] = entity_id
+            # Lux spectrum: only expected (and only shown) when
+            # a distinct LUX widget reading landed; stale Lux
+            # entities from an earlier both-widget fetch are
+            # not referenced once that data is gone.
+            reading = spectrum.get(device_id)
+            expect_lux = (
+                expect_spectrum
+                and reading is not None
+                and getattr(reading, "lux_reading", None) is not None
+            )
+            if expect_lux:
+                for key in LUX_SPECTRUM_KEYS:
+                    entity_id = _entity_id(
+                        hass,
+                        "sensor",
+                        f"{entry.unique_id}_{device_id}_{key}",
+                    )
+                    if entity_id is None:
+                        return None
+                    entities[key] = entity_id
+                entity_id = _entity_id(
+                    hass,
+                    "image",
+                    f"{entry.unique_id}_{device_id}_lux_spectrum_curve",
+                )
+                if entity_id is None:
+                    return None
+                entities["lux_spectrum_curve"] = entity_id
         for key in STATUS_KEYS:
             entity_id = _entity_id(
                 hass, "sensor", f"{entry.unique_id}_{device_id}_{key}"

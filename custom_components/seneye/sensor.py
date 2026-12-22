@@ -129,6 +129,9 @@ SPECTRUM_CHANNELS = {
     "light_red": "red",
     "light_green": "green",
     "light_blue": "blue",
+    "lux_light_red": "red",
+    "lux_light_green": "green",
+    "lux_light_blue": "blue",
 }
 
 SPECTRUM_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
@@ -151,6 +154,35 @@ SPECTRUM_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
     SeneyeReadingDescription(
         key="light_blue",
         name="Light blue",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        precision=0,
+        icon="mdi:circle",
+    ),
+)
+
+# Distinct LUX-widget spectrum channels, only created when the
+# board exposed both widgets (see web.SpectrumReading.lux_reading).
+LUX_SPECTRUM_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
+    SeneyeReadingDescription(
+        key="lux_light_red",
+        name="Lux light red",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        precision=0,
+        icon="mdi:circle",
+    ),
+    SeneyeReadingDescription(
+        key="lux_light_green",
+        name="Lux light green",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        precision=0,
+        icon="mdi:circle",
+    ),
+    SeneyeReadingDescription(
+        key="lux_light_blue",
+        name="Lux light blue",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
         precision=0,
@@ -271,10 +303,13 @@ async def async_setup_entry(
         # website. Only when the option is on, the tank reports
         # PAR/LUX, and spectrum data was actually found for it;
         # they appear on a later poll once the website fetch lands.
+        spectrum = (getattr(coordinator, "spectrum", None) or {}).get(
+            device.device_id
+        )
         if (
             spectrum_enabled
             and ("par" in device.readings or "lux" in device.readings)
-            and device.device_id in (getattr(coordinator, "spectrum", None) or {})
+            and spectrum is not None
         ):
             entities.extend(
                 SeneyeSpectrumSensor(
@@ -282,6 +317,20 @@ async def async_setup_entry(
                 )
                 for description in SPECTRUM_DESCRIPTIONS
             )
+            # Separate Lux spectrum only when a distinct LUX
+            # widget reading exists; never a duplicate of the
+            # primary (which is already LUX when PAR is absent).
+            if getattr(spectrum, "lux_reading", None) is not None:
+                entities.extend(
+                    SeneyeSpectrumSensor(
+                        coordinator,
+                        entry,
+                        device.device_id,
+                        description,
+                        lux=True,
+                    )
+                    for description in LUX_SPECTRUM_DESCRIPTIONS
+                )
         known_keys = {description.key for description in READING_DESCRIPTIONS}
         entities.extend(
             SeneyeReadingSensor(
@@ -417,6 +466,14 @@ class SeneyeSpectrumSensor(SeneyeEntity, SensorEntity):
     """
 
     entity_description: SeneyeReadingDescription
+    # Spectrum percentages sit constant for hours (R50/G100/B100
+    # all day); without force_update the recorder holds a single
+    # point and the RGB history graph shows a legend but draws
+    # no lines (tester screenshot, 2026-12-22 — same failure as
+    # the v0.3.7 range lines). Every coordinator poll writes the
+    # value again, so the graph gets a segment to draw. Lines
+    # grow from the update; no backfill exists to draw.
+    _attr_force_update = True
 
     def __init__(
         self,
@@ -424,14 +481,22 @@ class SeneyeSpectrumSensor(SeneyeEntity, SensorEntity):
         entry: ConfigEntry,
         device_id: str,
         description: SeneyeReadingDescription,
+        *,
+        lux: bool = False,
     ) -> None:
         super().__init__(coordinator, entry, device_id, description.key)
         self.entity_description = description
+        self._lux = lux
         self._attr_suggested_display_precision = description.precision
 
     @property
     def _spectrum(self):
-        return (getattr(self.coordinator, "spectrum", None) or {}).get(self._device_id)
+        reading = (getattr(self.coordinator, "spectrum", None) or {}).get(
+            self._device_id
+        )
+        if reading is not None and self._lux:
+            return getattr(reading, "lux_reading", None)
+        return reading
 
     @property
     def available(self) -> bool:
@@ -451,7 +516,10 @@ class SeneyeSpectrumSensor(SeneyeEntity, SensorEntity):
         spectrum = self._spectrum
         if spectrum is None:
             return {}
-        attributes: dict[str, Any] = {"source": "seneye.me website"}
+        attributes: dict[str, Any] = {
+            "source": "seneye.me website",
+            "widget": spectrum.source,
+        }
         if spectrum.kelvin_colour is not None:
             attributes["kelvin_colour"] = spectrum.kelvin_colour
         if spectrum.measured_at is not None:

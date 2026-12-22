@@ -2515,6 +2515,139 @@ class SpectrumTests(unittest.TestCase):
         )
         self.assertEqual(images_off, [])
 
+    def test_lux_spectrum_entities_and_force_update(self):
+        device = self._device()
+        reading = self._reading()
+        reading.lux_reading = web_mod.SpectrumReading(
+            red=20, green=40, blue=60, source="lux",
+            source_value=900,
+        )
+        coordinator = types.SimpleNamespace(
+            data={"1": device},
+            spectrum={"1": reading},
+            last_update_success=True,
+            async_add_listener=lambda callback: lambda: None,
+        )
+        entry = FakeEntry(options={})
+        entry.runtime_data = coordinator
+        added = []
+        asyncio.run(
+            sensor_mod.async_setup_entry(
+                FakeHass([entry]), entry, added.extend
+            )
+        )
+        spectrum = {
+            e.entity_description.key: e
+            for e in added
+            if isinstance(e, sensor_mod.SeneyeSpectrumSensor)
+        }
+        # Primary unchanged; distinct Lux channels alongside.
+        self.assertEqual(
+            {k: e.native_value for k, e in spectrum.items()},
+            {
+                "light_red": 50, "light_green": 85,
+                "light_blue": 100, "lux_light_red": 20,
+                "lux_light_green": 40, "lux_light_blue": 60,
+            },
+        )
+        self.assertEqual(
+            spectrum["lux_light_red"].extra_state_attributes[
+                "widget"
+            ],
+            "lux",
+        )
+        # Constant RGB must write every poll or the history
+        # graph draws no lines (single recorder point).
+        self.assertTrue(
+            all(e._attr_force_update for e in spectrum.values())
+        )
+        # Lux data gone: Lux sensors unavailable, primary fine.
+        coordinator.spectrum = {"1": self._reading()}
+        self.assertFalse(spectrum["lux_light_red"].available)
+        self.assertTrue(spectrum["light_red"].available)
+        # Both curve images, Lux distinct from primary.
+        coordinator.spectrum = {"1": reading}
+        images = []
+        asyncio.run(
+            image_mod.async_setup_entry(
+                FakeHass([entry]), entry, images.extend
+            )
+        )
+        self.assertEqual(
+            {i._attr_name for i in images},
+            {"Light spectrum", "Lux spectrum"},
+        )
+        lux_image = next(
+            i for i in images if i._attr_name == "Lux spectrum"
+        )
+        svg = asyncio.run(lux_image.async_image()).decode()
+        self.assertIn("B 60%", svg)
+        self.assertIn("R 20%", svg)
+        # No distinct Lux reading: no Lux entities at all.
+        coordinator.spectrum = {"1": self._reading()}
+        added2 = []
+        asyncio.run(
+            sensor_mod.async_setup_entry(
+                FakeHass([entry]), entry, added2.extend
+            )
+        )
+        self.assertFalse(
+            any(
+                e.entity_description.key.startswith("lux_light")
+                for e in added2
+                if isinstance(e, sensor_mod.SeneyeSpectrumSensor)
+            )
+        )
+
+    def test_dashboard_lux_spectrum_cards(self):
+        entities = {
+            key: f"sensor.reef_{key}"
+            for key in dashboard_mod.READING_TITLES
+        }
+        entities.update({
+            "status": "sensor.reef_status",
+            "spectrum_curve": "image.reef_spectrum",
+            "lux_spectrum_curve": "image.reef_lux_spectrum",
+        })
+        for key in (
+            dashboard_mod.SPECTRUM_KEYS
+            + dashboard_mod.LUX_SPECTRUM_KEYS
+        ):
+            entities[key] = f"sensor.reef_{key}"
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1",
+            [{"name": "Reef", "entities": entities}],
+        )
+        cards = config["views"][0]["cards"]
+        titles = [
+            c.get("title") or c.get("name") for c in cards
+        ]
+        # Lux curve + RGB graph sit with the PAR spectrum,
+        # near the top, under the same spectrum card tick.
+        self.assertEqual(
+            titles[1:5],
+            [
+                "Light spectrum", "Light spectrum RGB",
+                "Lux spectrum", "Lux spectrum RGB",
+            ],
+        )
+        # Spectrum tick off hides Lux cards too.
+        settings = dashboard_mod.DashboardSettings.from_options(
+            {
+                "dashboard_cards": [
+                    k for k in const.DASHBOARD_CARD_KEYS
+                    if k != "spectrum"
+                ]
+            }
+        )
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1",
+            [{"name": "Reef", "entities": entities}], settings,
+        )
+        self.assertNotIn(
+            "lux_spectrum", str(config["views"][0]["cards"])
+        )
+
     def test_dashboard_spectrum_cards(self):
         entities = {
             key: f"sensor.reef_6_foot_{key}"

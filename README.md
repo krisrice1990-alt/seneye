@@ -17,12 +17,12 @@ account. No YAML, no Node-RED, no copying templates.
 
 ## Status: partly proven, more testing welcome
 
-A tester has confirmed readings, the automatic dashboard and
-the graph range lines working on a real Reef tank (Home
-Assistant 2026.12.3). The spectrum login fix and the new
-dashboard settings have not been confirmed on real hardware
-yet, and neither have the Maintenance switch and Activate
-slide controls.
+A tester has confirmed readings, the automatic dashboard, the
+graph range lines and the light spectrum curve working on a
+real Reef tank (Home Assistant 2026.12.3). The separate Lux
+spectrum, safety blueprints and device triggers have not been
+confirmed on real hardware yet, and neither have the
+Maintenance switch and Activate slide controls.
 
 If you own a Seneye, testing is needed and **logs are welcome**:
 install it, check the readings against seneye.me, and report what
@@ -36,10 +36,10 @@ Check any log before posting it anyway.
 ## What it does not support
 
 - **Partly proven.** A tester has confirmed readings, the
-  automatic dashboard and the graph range lines working on a
-  real Reef tank (Home Assistant 2026.12.3). The spectrum
-  login fix and the new dashboard settings have not been
-  confirmed on real hardware yet.
+  automatic dashboard, the graph range lines and the light
+  spectrum curve working on a real Reef tank (Home Assistant
+  2026.12.3). The separate Lux spectrum, safety blueprints
+  and device triggers have not been confirmed yet.
 - **No direct USB or local connection to the monitor.** The monitor
   must already be uploading to Seneye through a Seneye Web Server
   or the Seneye app. This integration reads Seneye's cloud API.
@@ -82,6 +82,7 @@ One device per tank, with the readings your model reports:
 | Lux / PAR / Kelvin | Reef (or light upgrade) models |
 | Light red / Light green / Light blue | Spectrum %, from seneye.me (see Light spectrum below) |
 | Light spectrum | Spectrum curve picture, from seneye.me |
+| Lux light red / green / blue + Lux spectrum | Separate Lux-widget spectrum % and curve, only when seneye.me exposes both PAR and Lux widgets for the tank |
 | Status | Connected / Disconnected, with slide and status attributes |
 | Slide expires / Slide days left / Slide serial / Last reading | Diagnostic |
 | Maintenance active / Maintenance ends | Diagnostic, when Seneye reports a maintenance window |
@@ -330,6 +331,17 @@ posts your login anywhere except Seneye's own hosts. You get:
 - A **Light spectrum** curve picture near the top of the
   dashboard, drawn the seneye.me way (400–700 nm,
   blue/green/red points), plus a 24-hour RGB history graph
+- When the seneye.me board exposes **both** PAR and Lux
+  widgets, a separate **Lux spectrum** curve with its own
+  **Lux light red / green / blue** sensors and RGB history
+  graph next to it — each widget carries its own colour
+  percentages, like seneye.me shows. If only one widget
+  exists, that one is the Light spectrum above and no
+  duplicate Lux copy is made.
+
+The RGB history lines grow from when the sensors first
+record — there is no past colour history to backfill, so a
+brand-new graph fills in over the first hours.
 
 Pick it in **Settings → Devices & services → Seneye → Configure
 → Light spectrum**. It is **on by default**, but only tanks

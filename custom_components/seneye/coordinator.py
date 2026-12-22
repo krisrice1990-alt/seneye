@@ -176,6 +176,12 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             "spectrum": {
                 "enabled": self.spectrum_enabled,
                 "device_count": len(self.spectrum),
+                "lux_device_count": sum(
+                    1
+                    for reading in self.spectrum.values()
+                    if getattr(reading, "lux_reading", None)
+                    is not None
+                ),
                 "last_success_time": (
                     self.spectrum_last_success.isoformat()
                     if self.spectrum_last_success is not None

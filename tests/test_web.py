@@ -60,6 +60,10 @@ PAR_POINTS = json.dumps(
 KELVIN_POINTS = json.dumps(
     {"d": [{"x": 2000, "y": 11333, "c": "c5d6ff"}]}
 )
+# LUX widget carries its own r/g/b, distinct from PAR's.
+LUX_POINTS = json.dumps(
+    {"d": [{"x": 2000, "y": 900, "r": 20, "g": 40, "b": 60}]}
+)
 
 
 class FakeResponse:
@@ -112,6 +116,8 @@ class FakeSession:
                 return FakeResponse(403, url, "forbidden")
             if "id=12" in url:
                 return FakeResponse(200, url, KELVIN_POINTS)
+            if "id=11" in url:
+                return FakeResponse(200, url, LUX_POINTS)
             return FakeResponse(200, url, PAR_POINTS)
         return FakeResponse(404, url, "nope")
 
@@ -298,6 +304,19 @@ class WebClientTests(unittest.TestCase):
             (reading.red, reading.green, reading.blue),
             (50, 85, 100),
         )
+        self.assertEqual(reading.source, "par")
+        # Distinct LUX widget spectrum rides along, not merged.
+        self.assertIsNotNone(reading.lux_reading)
+        self.assertEqual(
+            (
+                reading.lux_reading.red,
+                reading.lux_reading.green,
+                reading.lux_reading.blue,
+            ),
+            (20, 40, 60),
+        )
+        self.assertEqual(reading.lux_reading.source, "lux")
+        self.assertEqual(reading.lux_reading.source_value, 900)
         self.assertEqual(reading.kelvin_colour, "#c5d6ff")
         posts = [c for c in session.calls if c[0] == "POST"]
         self.assertEqual(len(posts), 2)  # login + SAML ACS
@@ -305,6 +324,73 @@ class WebClientTests(unittest.TestCase):
         asyncio.run(client.async_fetch_spectrum(DEVICES))
         posts = [c for c in session.calls if c[0] == "POST"]
         self.assertEqual(len(posts), 2)
+
+    def test_lux_only_board_no_duplicate_lux_reading(self):
+        # Board with only a LUX widget: it stays the primary
+        # spectrum and lux_reading is None — no fake duplicate.
+        class LuxOnlySession(FakeSession):
+            def get(self, url, **kwargs):
+                if "dashboard/board/init" in url and "p=111" in url:
+                    self.calls.append(("GET", url, None))
+                    return FakeResponse(
+                        200,
+                        url,
+                        json.dumps(
+                            [{"entity_id": 11, "title": "LUX"}]
+                        ),
+                    )
+                return super().get(url, **kwargs)
+
+        client = web.SeneyeWebClient(
+            LuxOnlySession(), "a@b.example", "hunter2"
+        )
+        reading = asyncio.run(
+            client.async_fetch_spectrum(DEVICES)
+        )["1"]
+        self.assertEqual(reading.source, "lux")
+        self.assertEqual(
+            (reading.red, reading.green, reading.blue),
+            (20, 40, 60),
+        )
+        self.assertIsNone(reading.lux_reading)
+
+    def test_par_widget_failure_still_gets_lux(self):
+        # One widget failing must not lose the other.
+        class ParFailsSession(FakeSession):
+            def get(self, url, **kwargs):
+                if "dashboard/widget/rest" in url and "id=10" in url:
+                    self.calls.append(("GET", url, None))
+                    return FakeResponse(500, url, "boom")
+                return super().get(url, **kwargs)
+
+        client = web.SeneyeWebClient(
+            ParFailsSession(), "a@b.example", "hunter2"
+        )
+        reading = asyncio.run(
+            client.async_fetch_spectrum(DEVICES)
+        )["1"]
+        self.assertEqual(reading.source, "lux")
+        self.assertIsNone(reading.lux_reading)
+
+    def test_assign_boards_lux_value_scores(self):
+        # PAR matches neither tank; the distinct LUX value
+        # matching one tank is real evidence for that tank.
+        reading = web.SpectrumReading(
+            red=50, green=85, blue=100,
+            source="par", source_value=999,
+            lux_reading=web.SpectrumReading(
+                red=20, green=40, blue=60,
+                source="lux", source_value=900,
+            ),
+        )
+        devices = DEVICES + [
+            {"device_id": "2", "name": "Other", "par": 3,
+             "lux": 10, "kelvin": 6000}
+        ]
+        assigned = web.assign_boards(
+            [(web._Board(board_id="111"), reading)], devices
+        )
+        self.assertEqual(list(assigned), ["1"])
 
     def test_widget_failure_relogins_once_then_raises(self):
         session = FakeSession(fail_widgets=True)

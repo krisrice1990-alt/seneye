@@ -42,13 +42,29 @@ async def async_setup_entry(
             and "lux" not in device.readings
         ):
             return []
-        if device.device_id not in (getattr(coordinator, "spectrum", None) or {}):
+        spectrum = (getattr(coordinator, "spectrum", None) or {}).get(
+            device.device_id
+        )
+        if spectrum is None:
             return []
-        return [
+        images = [
             SeneyeSpectrumImage(
                 hass, coordinator, entry, device.device_id
             )
         ]
+        # Distinct Lux curve only when a separate LUX widget
+        # reading exists; never a duplicate of the primary.
+        if getattr(spectrum, "lux_reading", None) is not None:
+            images.append(
+                SeneyeSpectrumImage(
+                    hass,
+                    coordinator,
+                    entry,
+                    device.device_id,
+                    lux=True,
+                )
+            )
+        return images
 
     async_add_discovered_entities(entry, coordinator, async_add_entities, build)
 
@@ -56,7 +72,6 @@ async def async_setup_entry(
 class SeneyeSpectrumImage(SeneyeEntity, ImageEntity):
     """Spectrum curve picture for one tank."""
 
-    _attr_name = "Light spectrum"
     _attr_icon = "mdi:chart-bell-curve"
     _attr_content_type = "image/svg+xml"
 
@@ -66,15 +81,28 @@ class SeneyeSpectrumImage(SeneyeEntity, ImageEntity):
         coordinator: SeneyeCoordinator,
         entry: ConfigEntry,
         device_id: str,
+        *,
+        lux: bool = False,
     ) -> None:
+        self._lux = lux
+        self._attr_name = "Lux spectrum" if lux else "Light spectrum"
         SeneyeEntity.__init__(
-            self, coordinator, entry, device_id, "spectrum_curve"
+            self,
+            coordinator,
+            entry,
+            device_id,
+            "lux_spectrum_curve" if lux else "spectrum_curve",
         )
         ImageEntity.__init__(self, hass)
         self._attr_image_last_updated = self._spectrum_time()
 
     def _spectrum(self):
-        return (getattr(self.coordinator, "spectrum", None) or {}).get(self._device_id)
+        reading = (getattr(self.coordinator, "spectrum", None) or {}).get(
+            self._device_id
+        )
+        if reading is not None and self._lux:
+            return getattr(reading, "lux_reading", None)
+        return reading
 
     def _spectrum_time(self) -> datetime:
         spectrum = self._spectrum()
@@ -97,9 +125,10 @@ class SeneyeSpectrumImage(SeneyeEntity, ImageEntity):
         if spectrum is None:
             return None
         device = self.device
+        kind = "lux spectrum" if self._lux else "light spectrum"
         title = (
-            f"{device.description} light spectrum"
+            f"{device.description} {kind}"
             if device is not None
-            else "Light spectrum"
+            else kind.capitalize()
         )
         return spectrum_svg(spectrum, title)

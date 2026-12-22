@@ -103,6 +103,12 @@ class SpectrumReading:
     source: str = "par"  # widget the r/g/b rode in on: par/lux
     source_value: float | None = None
     kelvin_value: float | None = None
+    # Distinct LUX-widget spectrum, only when the board exposes
+    # both widgets and this reading came from PAR. When LUX is
+    # the fallback source this stays None — the primary entities
+    # already show that data, and a second copy would be a fake
+    # duplicate, not a lux spectrum.
+    lux_reading: "SpectrumReading | None" = None
 
 
 @dataclass
@@ -482,6 +488,11 @@ def assign_boards(
             elif reading.source == "lux":
                 score += _value_score(
                     reading.source_value, device.get("lux")
+                )
+            if reading.lux_reading is not None:
+                score += _value_score(
+                    reading.lux_reading.source_value,
+                    device.get("lux"),
                 )
             score += _value_score(
                 reading.kelvin_value, device.get("kelvin")
@@ -926,20 +937,34 @@ class SeneyeWebClient:
     ) -> list[tuple[_Board, SpectrumReading]]:
         results: list[tuple[_Board, SpectrumReading]] = []
         for board in self._boards:
-            reading = None
-            # PAR first (r/g/b ride on it), LUX as fallback.
+            # Fetch both widgets: seneye.me draws a spectrum
+            # curve on PAR and on LUX, and each widget's points
+            # carry their own r/g/b. PAR stays the primary
+            # reading (existing entities unchanged); a distinct
+            # LUX reading rides along as lux_reading. LUX alone
+            # is still the fallback primary, with no duplicate.
+            by_kind: dict[str, SpectrumReading] = {}
             for kind in ("par", "lux"):
                 widget = next(
                     (w for w in board.widgets if w.kind == kind), None
                 )
                 if widget is None:
                     continue
-                payload = await self._async_widget_payload(widget)
-                reading = parse_spectrum_point(payload, kind)
-                if reading is not None:
-                    break
+                try:
+                    payload = await self._async_widget_payload(widget)
+                except SeneyeWebAuthError:
+                    raise  # one re-login is worth trying
+                except SeneyeWebError:
+                    # One widget failing must not lose the other.
+                    continue
+                point = parse_spectrum_point(payload, kind)
+                if point is not None:
+                    by_kind[kind] = point
+            reading = by_kind.get("par") or by_kind.get("lux")
             if reading is None:
                 continue
+            if reading.source == "par" and "lux" in by_kind:
+                reading.lux_reading = by_kind["lux"]
             kelvin_widget = next(
                 (w for w in board.widgets if w.kind == "kelvin"), None
             )
