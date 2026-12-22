@@ -53,12 +53,14 @@ from .const import (
     CONF_DASHBOARD_SLIDE_COUNTDOWN,
     CONF_DASHBOARD_TANK_COMPARE,
     CONF_DASHBOARD_THEME,
+    CONF_DASHBOARD_CARD_LOOK,
     CONF_DASHBOARD_TILE_SIZE,
     CONF_GRAPH_RANGES,
     CONF_SPECTRUM,
     CONF_TEMPERATURE_UNIT,
     DEFAULT_DASHBOARD_ACCENT,
     DEFAULT_DASHBOARD_CARDS,
+    DEFAULT_DASHBOARD_CARD_LOOK,
     DEFAULT_DASHBOARD_CARD_SET,
     DEFAULT_DASHBOARD_LANGUAGE,
     DEFAULT_DASHBOARD_LAYOUT,
@@ -71,6 +73,7 @@ from .const import (
     RANGE_PRESET_VALUES,
     validate_dashboard_accent,
     validate_dashboard_buttons,
+    validate_dashboard_card_look,
     validate_dashboard_card_set,
     validate_dashboard_card_order,
     validate_dashboard_cards,
@@ -198,6 +201,7 @@ class DashboardSettings:
     feed_entity: str = ""
     # Card set pick: full (default) / set / compact.
     card_set: str = DEFAULT_DASHBOARD_CARD_SET
+    card_look: str = DEFAULT_DASHBOARD_CARD_LOOK
 
     @classmethod
     def from_options(cls, options: dict | None) -> "DashboardSettings":
@@ -282,6 +286,9 @@ class DashboardSettings:
             ),
             card_set=validate_dashboard_card_set(
                 options.get(CONF_DASHBOARD_CARD_SET)
+            ),
+            card_look=validate_dashboard_card_look(
+                options.get(CONF_DASHBOARD_CARD_LOOK)
             ),
         )
 
@@ -1106,6 +1113,8 @@ def _custom_card(
         card["readings"] = [
             key for key in settings.readings if settings.shows(key)
         ]
+    if settings.card_look != DEFAULT_DASHBOARD_CARD_LOOK:
+        card["look"] = settings.card_look
     if settings.photo:
         card["photo"] = settings.photo
     if settings.feed_entity:

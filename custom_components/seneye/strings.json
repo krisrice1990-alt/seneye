@@ -9,7 +9,9 @@
       "cannot_connect": "Could not reach the Seneye cloud. Check your internet connection and try again.",
       "invalid_auth": "Seneye rejected that email or password. Use the same login as seneye.me.",
       "invalid_response": "The Seneye cloud answered with something unexpected. Try again in a few minutes.",
-      "no_devices": "That account has no Seneye devices. Add your monitor in the Seneye app or on seneye.me first, and make sure it is uploading."
+      "no_devices": "That account has no Seneye devices. Add your monitor in the Seneye app or on seneye.me first, and make sure it is uploading.",
+      "restore_mismatch": "The saved settings do not match that account, so they were not restored. Enter your Seneye login to set up manually.",
+      "unknown": "Something went wrong. Try again."
     },
     "step": {
       "reauth_confirm": {
@@ -34,6 +36,21 @@
         },
         "description": "Change the Seneye account email or password. Leave password blank to keep the current password. Your devices and entities stay the same.",
         "title": "Reconfigure Seneye account"
+      },
+      "restore_menu": {
+        "title": "Saved Seneye settings found",
+        "menu_options": {
+          "restore": "Restore saved settings",
+          "user_new": "Set up a new account",
+          "clear_backup": "Delete saved settings"
+        }
+      },
+      "restore": {
+        "title": "Restore Seneye settings",
+        "description": "Saved settings from a removed Seneye entry. Restoring reconnects with the saved login and brings back every option — dashboard, card look, readings, graphs and safety ranges — with no password to retype.",
+        "data": {
+          "restore_choice": "Saved account"
+        }
       }
     }
   },
@@ -91,7 +108,8 @@
           "dashboard_layout": "Card layout",
           "dashboard_photo": "Tank photo URL",
           "dashboard_buttons": "Card buttons",
-          "dashboard_feed_entity": "Feed shortcut entity"
+          "dashboard_feed_entity": "Feed shortcut entity",
+          "dashboard_card_look": "Card look (tiles / rings / gauges)"
         },
         "data_description": {
           "dashboard_card_set": "What the Seneye cards stack per tank: Full card (default) is everything in one card, Card set stacks the separate readings, light, status and graph cards, Compact is the one-line strip card. The Dashboard form pick wins for Full card vs Card set; Compact applies under the Full card form. Every card shares the look settings below, and on your own dashboards you can add any of the six Seneye cards by hand.",
@@ -103,7 +121,8 @@
           "dashboard_layout": "Full (default) shows spectrum curves and slide life. Compact shows tiles and buttons only, good for a wall tablet.",
           "dashboard_photo": "Optional photo shown behind the tank name on the card. Paste an image link (http or https); leave empty for no photo.",
           "dashboard_buttons": "Maintenance toggle, Activate slide and feed shortcut buttons on the card (on by default).",
-          "dashboard_feed_entity": "Optional feeder, timer or button entity shown as a Feed button on the card. Leave empty for no feed button."
+          "dashboard_feed_entity": "Optional feeder, timer or button entity shown as a Feed button on the card. Leave empty for no feed button.",
+          "dashboard_card_look": "How readings draw on the card: Tiles (default), Rings (coloured ring per reading, green/orange/red against your safe ranges, slide ring empties and warns in the last 7 days), or Gauges (value in the middle). Light, lux, PAR, Kelvin and NH4 have no safe range, so they draw in your accent colour. Rings/gauges design inspired by Elwinmage ha-reef-card."
         }
       },
       "readings": {
@@ -166,6 +185,13 @@
       "ph_safe_max_crossed": "pH above safe max",
       "nh3_safe_max_crossed": "Ammonia (NH3) above safe max",
       "o2_safe_min_crossed": "Oxygen (O2) below safe min"
+    }
+  },
+  "services": {
+    "clear_settings_backup": {
+      "name": "Clear settings backup",
+      "description": "Delete the saved Seneye settings backup, so removing the integration removes its settings for good. Run this after removing the entry; while an entry is set up, its settings are saved again.",
+      "fields": {}
     }
   }
 }

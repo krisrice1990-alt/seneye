@@ -32,6 +32,13 @@
  *   Customization (all optional, defaults clean):
  *   readings: [temperature, ph, o2]  pick + order of tiles
  *   tile_size: small|medium|large    (default medium)
+ *   look: tiles|rings|gauges         (default tiles, unchanged;
+ *                                     rings = coloured ring per
+ *                                     reading, gauges = value in
+ *                                     the middle. Design inspired
+ *                                     by Elwinmage's ha-reef-card
+ *                                     (MIT), used with permission;
+ *                                     this code is our own)
  *   accent: "#26a69a"                (default: preset colour)
  *   theme: auto|dark|light           (default auto = HA theme)
  *   preset: reef|freshwater|pond     (default reef)
@@ -415,6 +422,7 @@ const DEMO = {
     lux_light_blue: [100, "%"], slide_days_left: [23, "d"],
   },
   states: { status: "Connected", maintenance_switch: "off" },
+  trends: { temperature: 1, ph: -1, nh3: 0, light: 1 },
   problems: {},
 };
 
@@ -567,7 +575,8 @@ class SeneyeBaseCard extends HTMLElement {
     if (this._config?.demo) {
       if (key in DEMO.values) {
         const [value, unit] = DEMO.values[key];
-        return { value, unit: unit || "", raw: String(value) };
+        return { value, unit: unit || "", raw: String(value),
+          trend: DEMO.trends[key] ?? null };
       }
       if (key in DEMO.states) return { value: null, unit: "", raw: DEMO.states[key] };
       if (PROBLEMS.some(([k]) => k === key)) {
@@ -582,10 +591,15 @@ class SeneyeBaseCard extends HTMLElement {
       return state ? { value: null, unit: "", raw: state.state } : null;
     }
     const value = Number(state.state);
+    const trend = Number(state.attributes?.trend);
     return {
       value: Number.isFinite(value) ? value : null,
       unit: state.attributes?.unit_of_measurement || "",
       raw: state.state,
+      // Seneye trend attribute (temperature/NH3/pH/light):
+      // >0 rising, <0 falling, 0 steady. Absent = no arrow.
+      trend: state.attributes?.trend === undefined ||
+        !Number.isFinite(trend) ? null : trend,
     };
   }
 
@@ -637,6 +651,109 @@ class SeneyeBaseCard extends HTMLElement {
       <span class="tile-value">${shown}<small>${esc(state.unit)}</small></span>
       <span class="tile-title">${esc(this._title(key))}</span>
     </button>`;
+  }
+
+  _look() {
+    return ["rings", "gauges"].includes(this._config?.look)
+      ? this._config.look : "tiles";
+  }
+
+  // Three-step judgement for rings/gauges: red outside the
+  // safe range, orange near an edge, green safely inside.
+  // No range entities = no judgement (accent colour).
+  _judge3(key, value) {
+    if (value === null || !RANGES[key]) return "";
+    const [minKey, maxKey] = RANGES[key];
+    const min = minKey ? this._rangeState(minKey) : null;
+    const max = maxKey ? this._rangeState(maxKey) : null;
+    if (min === null && max === null) return "";
+    if ((min !== null && value < min) ||
+        (max !== null && value > max)) return "bad";
+    if (min !== null && max !== null) {
+      const edge = (max - min) * 0.12;
+      if (value < min + edge || value > max - edge) return "warn";
+    } else if (max !== null && value > max * 0.8) return "warn";
+    else if (min !== null && value < min * 1.12) return "warn";
+    return "good";
+  }
+
+  // How full the ring/gauge draws, 0..1. Safe range sits in
+  // the middle stretch so out-of-range still shows movement;
+  // readings with no range use a plain display scale.
+  _dialFraction(key, value) {
+    if (value === null) return 0;
+    const clamp = (f) => Math.max(0.02, Math.min(1, f));
+    const [minKey, maxKey] = RANGES[key] || [null, null];
+    const min = minKey ? this._rangeState(minKey) : null;
+    const max = maxKey ? this._rangeState(maxKey) : null;
+    if (min !== null && max !== null && max > min) {
+      const span = max - min;
+      return clamp((value - (min - span * 0.6)) / (span * 2.2));
+    }
+    if (max !== null && max > 0) return clamp(value / (max * 1.6));
+    if (min !== null && min > 0) return clamp(value / (min * 1.6));
+    const scale = { nh4: 200, o2: 12, par: 600, lux: 30000,
+      kelvin: 20000, light: 100 }[key] || 100;
+    return clamp(value / scale);
+  }
+
+  _trendArrow(state) {
+    if (!state || state.trend === null ||
+        state.trend === undefined) return "";
+    return state.trend > 0 ? " ↗" : state.trend < 0 ? " ↘" : " ≈";
+  }
+
+  // One reading as a ring (full circle) or gauge (270° arc,
+  // value in the middle). Still a .tile button: tap opens
+  // the same 24h graph as tiles.
+  _dial([key, title, icon], look) {
+    const state = this._state(key);
+    if (!state) return "";
+    const judgement = this._judge3(key, state.value);
+    const fraction = this._dialFraction(key, state.value);
+    const r = 34, c = 2 * Math.PI * r;
+    const arc = look === "gauges" ? 0.75 : 1;
+    const shown = esc(state.raw);
+    return `<button class="tile dial ${look} ${judgement}" data-key="${key}"
+        aria-label="${esc(this._title(key))} ${shown} ${esc(state.unit)}">
+      <svg viewBox="0 0 84 84" aria-hidden="true">
+        <circle class="dial-track" cx="42" cy="42" r="${r}"
+          stroke-dasharray="${(c * arc).toFixed(1)} ${c.toFixed(1)}"
+          transform="rotate(${look === "gauges" ? 135 : -90} 42 42)"/>
+        <circle class="dial-value" cx="42" cy="42" r="${r}"
+          stroke-dasharray="${(c * arc * fraction).toFixed(1)} ${c.toFixed(1)}"
+          transform="rotate(${look === "gauges" ? 135 : -90} 42 42)"/>
+      </svg>
+      <span class="dial-centre">
+        <span class="tile-value">${shown}<small>${esc(state.unit)}</small>${esc(this._trendArrow(state))}</span>
+        <span class="tile-title">${icon} ${esc(this._title(key))}</span>
+      </span>
+    </button>`;
+  }
+
+  // Slide life as a ring that empties over 30 days; orange
+  // warning in the last 7 days, red at 0/expired.
+  _slideRing(slideDays) {
+    const fraction = Math.max(0, Math.min(1, slideDays / 30));
+    const cls = slideDays <= 0 ? "bad"
+      : slideDays <= 7 ? "warn" : "good";
+    const r = 34, c = 2 * Math.PI * r;
+    const ariaNow = Math.max(0, Math.min(30, slideDays));
+    return `<div class="slide-ring ${cls}" role="progressbar"
+        aria-valuenow="${ariaNow}" aria-valuemin="0"
+        aria-valuemax="30"
+        aria-label="${esc(this._t("slide_life"))}: ${slideDays} ${esc(this._t(slideDays === 1 ? "day_left" : "days_left"))}">
+      <svg viewBox="0 0 84 84" aria-hidden="true">
+        <circle class="dial-track" cx="42" cy="42" r="${r}"/>
+        <circle class="dial-value" cx="42" cy="42" r="${r}"
+          stroke-dasharray="${(c * fraction).toFixed(1)} ${c.toFixed(1)}"
+          transform="rotate(-90 42 42)"/>
+      </svg>
+      <span class="dial-centre">
+        <span class="tile-value">${slideDays}<small>d</small></span>
+        <span class="tile-title">${esc(this._t("slide_life"))}${slideDays <= 7 ? " ⚠️" : ""}</span>
+      </span>
+    </div>`;
   }
 
   _spectrum(prefix, kind, title) {
@@ -811,7 +928,7 @@ class SeneyeBaseCard extends HTMLElement {
     const slideDays = slide && slide.value !== null
       ? Math.max(0, Math.round(slide.value)) : null;
     const slidePct = slideDays === null ? 0
-      : Math.min(100, (slideDays / 30) * 100);
+      : Math.max(0, Math.min(100, (slideDays / 30) * 100));
     const slideClass = slideDays === null ? ""
       : slideDays < 7 ? "bad" : slideDays < 14 ? "warn" : "good";
     // Picked readings + order. Defaults per card: full = water
@@ -825,14 +942,17 @@ class SeneyeBaseCard extends HTMLElement {
       : null;
     const tileRows = picked || this._defaultRows();
     const showTiles = ["full", "readings", "light"].includes(kind);
+    const look = this._look();
+    const cell = (row) => look === "tiles"
+      ? this._tile(row) : this._dial(row, look);
     const pickedTiles = showTiles && picked
-      ? picked.map((row) => this._tile(row)).join("") : "";
+      ? picked.map(cell).join("") : "";
     const waterTiles = kind === "full" && !picked
-      ? WATER.map((row) => this._tile(row)).join("")
+      ? WATER.map(cell).join("")
       : kind === "readings" && !picked
-        ? tileRows.map((row) => this._tile(row)).join("") : "";
+        ? tileRows.map(cell).join("") : "";
     const lightTiles = (kind === "full" || kind === "light") && !picked
-      ? LIGHT.map((row) => this._tile(row)).join("") : "";
+      ? LIGHT.map(cell).join("") : "";
     const curves = kind === "light" ||
         (kind === "full" && layout !== "compact")
       ? this._spectrum("light_", "par", this._t("par_spectrum")) +
@@ -989,6 +1109,36 @@ class SeneyeBaseCard extends HTMLElement {
         color: #fff; }
       .graph-now { font-size: 1.6rem; font-weight: 800; }
       .graph-now small { font-size: .85rem; opacity: .72; margin-left: 3px; }
+      .tile.dial { position: relative; border: none;
+        background: transparent; box-shadow: none;
+        min-height: 128px; padding: 6px; }
+      .grid.small .tile.dial { min-height: 96px; }
+      .grid.large .tile.dial { min-height: 160px; }
+      .tile.dial svg, .slide-ring svg { width: 104px; height: 104px;
+        max-width: 100%; margin: 0 auto; }
+      .grid.small .tile.dial svg { width: 78px; height: 78px; }
+      .grid.large .tile.dial svg { width: 132px; height: 132px; }
+      .dial-track { fill: none; stroke: rgba(127,127,127,.25);
+        stroke-width: 9; stroke-linecap: round; }
+      .dial-value { fill: none; stroke: var(--accent);
+        stroke-width: 9; stroke-linecap: round;
+        transition: stroke-dasharray .4s; }
+      .dial.good .dial-value, .slide-ring.good .dial-value { stroke: #43a047; }
+      .dial.warn .dial-value, .slide-ring.warn .dial-value { stroke: #fb8c00; }
+      .dial.bad .dial-value, .slide-ring.bad .dial-value { stroke: #e53935; }
+      .dial-centre { position: absolute; inset: 0; display: flex;
+        flex-direction: column; align-items: center;
+        justify-content: center; gap: 2px; padding: 18px 10px;
+        text-align: center; pointer-events: none; }
+      .tile.dial .tile-value { font-size: 1.25rem; }
+      .grid.small .tile.dial .tile-value { font-size: 1rem; }
+      .grid.large .tile.dial .tile-value { font-size: 1.55rem; }
+      .tile.dial .tile-title { font-size: .74rem; }
+      .slide-dial { display: flex; justify-content: center; }
+      .slide-ring { position: relative; width: 128px; height: 128px;
+        display: flex; align-items: center; justify-content: center; }
+      .slide-ring svg { width: 118px; height: 118px; }
+      .slide-ring .tile-value { font-size: 1.4rem; font-weight: 800; }
     </style>
     <div class="card ${theme} ${layout} kind-${kind}">
       ${photo ? `<div class="photo"><header>
@@ -1014,10 +1164,12 @@ class SeneyeBaseCard extends HTMLElement {
         ${graphState ? `<div class="graph-now">${esc(graphState.raw)}<small>${esc(graphState.unit)}</small></div>` : ""}` : ""}
       ${this._historyPanel()}
       ${curves ? `<div class="curves">${curves}</div>` : ""}
-      ${showSlide ? `<div class="slide">
+      ${showSlide && look !== "tiles"
+        ? `<div class="slide slide-dial">${this._slideRing(slideDays)}</div>` : ""}
+      ${showSlide && look === "tiles" ? `<div class="slide">
         <div class="slide-row"><span>${esc(this._t("slide_life"))}</span>
           <span>${slideDays} ${esc(this._t(slideDays === 1 ? "day_left" : "days_left"))}</span></div>
-        <div class="bar" role="progressbar" aria-valuenow="${slideDays}"
+        <div class="bar" role="progressbar" aria-valuenow="${Math.max(0, Math.min(30, slideDays))}"
           aria-valuemin="0" aria-valuemax="30">
           <div class="${slideClass}" style="width:${slidePct}%"></div>
         </div></div>` : ""}
@@ -1203,7 +1355,7 @@ class SeneyeCardEditor extends HTMLElement {
     // Clean defaults: drop keys back at their default so the
     // saved config stays small.
     const defaults = {
-      tile_size: "medium", theme: "auto", preset: "reef",
+      tile_size: "medium", look: "tiles", theme: "auto", preset: "reef",
       layout: "full", show_alert: true, show_buttons: true,
       language: "en", reading: "temperature",
       demo: false,
@@ -1260,6 +1412,7 @@ class SeneyeCardEditor extends HTMLElement {
     const showPhoto = ["full", "status", "compact"].includes(kind);
     const showLayout = kind === "full";
     const showTileSize = ["full", "readings", "light"].includes(kind);
+    const showLook = ["full", "readings", "light", "status"].includes(kind);
     const showReadings =
       ["full", "readings", "light", "compact"].includes(kind);
     const showFeed = ["full", "status"].includes(kind);
@@ -1324,6 +1477,11 @@ class SeneyeCardEditor extends HTMLElement {
       ${showTileSize ? select("tile_size", "Tile size", [
         ["small", "Small"], ["medium", "Medium"], ["large", "Large"],
       ], c.tile_size || "medium") : ""}
+      ${showLook ? select("look", "Look", [
+        ["tiles", "Tiles (default)"],
+        ["rings", "Rings (coloured ring per reading)"],
+        ["gauges", "Gauges (value in the middle)"],
+      ], ["rings", "gauges"].includes(c.look) ? c.look : "tiles") : ""}
       ${kind === "graph" ? select("reading", "Reading to graph",
         ALL_READINGS.map(([key]) => [key, TITLES[key]]),
         TITLES[c.reading] ? c.reading : "temperature") : ""}
@@ -1377,6 +1535,8 @@ class SeneyeCardEditor extends HTMLElement {
     on("layout", "change", (e) => this._changed({ layout: e.target.value }));
     on("tile_size", "change", (e) =>
       this._changed({ tile_size: e.target.value }));
+    on("look", "change", (e) =>
+      this._changed({ look: e.target.value }));
     on("reading", "change", (e) =>
       this._changed({ reading: e.target.value }));
     on("accent", "change", (e) => this._changed({ accent: e.target.value }));

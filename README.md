@@ -20,8 +20,8 @@ account. No YAML, no Node-RED, no copying templates.
 A tester has confirmed readings, the automatic dashboard, the
 graph range lines and the light spectrum curve working on a
 real Reef tank (Home Assistant 2026.12.3). The separate Lux
-spectrum, safety blueprints, device triggers and the v0.5.3
-custom cards have not been
+spectrum, safety blueprints, device triggers and the v0.5.4
+custom cards (including the rings/gauges look) have not been
 confirmed on real hardware yet, and neither have the
 Maintenance switch and Activate slide controls.
 
@@ -40,7 +40,8 @@ Check any log before posting it anyway.
   automatic dashboard, the graph range lines and the light
   spectrum curve working on a real Reef tank (Home Assistant
   2026.12.3). The separate Lux spectrum, safety blueprints,
-  device triggers and the v0.5.3 custom cards have not been
+  device triggers and the v0.5.4 custom cards (including the
+  rings/gauges look) have not been
   confirmed on real hardware yet, and neither have the
   Maintenance switch and Activate slide controls.
 - **No direct USB or local connection to the monitor.** The monitor
@@ -266,6 +267,23 @@ covers the same options for hand-made cards:
   auto-filled from your Seneye entities.
 - **Readings** — tick which tiles show and arrow them into order.
 - **Tile size** — small, medium (default) or large.
+- **Look** — Tiles (default, unchanged), **Rings** (a coloured
+  ring per reading: green inside your safe range, orange near
+  an edge, red outside, with Seneye's trend arrow ↗ ↘ ≈ where
+  the sensor reports one; slide life becomes a ring that
+  empties and warns in the last 7 days) or **Gauges** (same
+  colours, value in the middle of a gauge arc). Readings with
+  no safe range to judge against — light, lux, PAR, Kelvin
+  and NH4 — draw in your accent colour instead, not
+  green/orange/red. Also in
+  **Configure → Card look → Card look**. Tap a ring/gauge for
+  its 24-hour graph, same as a tile. Compact strip and graph
+  cards keep their own look.
+  Rings/gauges design inspired by
+  [Elwinmage's ha-reef-card](https://github.com/Elwinmage/ha-reef-card)
+  (MIT licence), used with his permission — thank you. The
+  code here is our own; his card also reads this integration
+  directly if you want his full card set.
 - **Preset** — Reef (default), Freshwater or Pond: accent colour
   and icon.
 - **Accent colour** — overrides the preset colour.
@@ -290,14 +308,16 @@ Lovelace resource as well as serving it, and the card waits
 for Home Assistant's frontend before registering itself.
 v0.5.3 adds the entity pickers above: before that, a
 hand-made card had no way in the UI to add its entities.
+v0.5.4 adds the Rings/Gauges look above; Tiles stays the
+default, unchanged.
 
 **Card shows Configuration error / "Custom element doesn't
-exist"?** Update to v0.5.3 or newer, restart Home Assistant,
+exist"?** Update to v0.5.4 or newer, restart Home Assistant,
 then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.3` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.4` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode (it never edits or deletes a different resource
 you added yourself; an older Seneye resource left beside it
@@ -317,7 +337,7 @@ touched.
 | Section | Settings |
 | --- | --- |
 | **Dashboard** | Layout form, cards shown (status, spectrum, each reading), card order, header reading, extra cards: out-of-range warning, gauges, slide countdown, 30-day trends, tank compare, big spectrum |
-| **Card look** | Card set (full card / card set / compact strip), accent colour (colour picker), theme, preset, language, tile size, layout, tank photo, buttons, feed shortcut entity |
+| **Card look** | Card set (full card / card set / compact strip), accent colour (colour picker), theme, preset, language, tile size, look (tiles / rings / gauges), layout, tank photo, buttons, feed shortcut entity |
 | **Readings** | Poll interval, NH3/O2 unit, temperature unit, NH4 unit and rounding, light spectrum fetch, card reading tiles shown and their order |
 | **Graphs** | Graph hours, safe-line overlay |
 | **Safety ranges** | Reef / Freshwater / Off preset (numbers tweaked on the tank's device page) |

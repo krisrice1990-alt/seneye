@@ -66,8 +66,13 @@ def _install_stubs():
         def _abort_if_unique_id_configured(self):
             return None
 
-        def async_create_entry(self, title=None, data=None):
-            return {"type": "create_entry", "title": title, "data": data}
+        def async_create_entry(self, title=None, data=None, options=None):
+            return {
+                "type": "create_entry",
+                "title": title,
+                "data": data,
+                "options": options,
+            }
 
         def async_show_form(self, step_id=None, data_schema=None, errors=None):
             return {
@@ -75,6 +80,13 @@ def _install_stubs():
                 "step_id": step_id,
                 "data_schema": data_schema,
                 "errors": errors or {},
+            }
+
+        def async_show_menu(self, step_id=None, menu_options=None):
+            return {
+                "type": "menu",
+                "step_id": step_id,
+                "menu_options": menu_options,
             }
 
         def async_abort(self, reason=None):
@@ -839,6 +851,7 @@ class WiringTests(unittest.TestCase):
                 "dashboard_accent", "dashboard_theme",
                 "dashboard_preset", "dashboard_language",
                 "dashboard_tile_size", "dashboard_layout",
+                "dashboard_card_look",
                 "dashboard_photo", "dashboard_buttons",
                 "dashboard_feed_entity",
             },
@@ -953,6 +966,7 @@ class WiringTests(unittest.TestCase):
             "dashboard_language": "fr",
             "dashboard_tile_size": "large",
             "dashboard_layout": "compact",
+            "dashboard_card_look": "gauges",
             "dashboard_photo": "https://example.com/tank.jpg",
             "dashboard_buttons": False,
             "dashboard_feed_entity": "button.feeder",
@@ -965,6 +979,7 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(data["dashboard_language"], "fr")
         self.assertEqual(data["dashboard_tile_size"], "large")
         self.assertEqual(data["dashboard_layout"], "compact")
+        self.assertEqual(data["dashboard_card_look"], "gauges")
         self.assertEqual(
             data["dashboard_photo"], "https://example.com/tank.jpg"
         )
@@ -981,6 +996,7 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(data["dashboard_language"], "en")
         self.assertEqual(data["dashboard_tile_size"], "medium")
         self.assertEqual(data["dashboard_layout"], "full")
+        self.assertEqual(data["dashboard_card_look"], "tiles")
         self.assertEqual(data["dashboard_photo"], "")
         self.assertEqual(data["dashboard_buttons"], "on")
         self.assertEqual(data["dashboard_feed_entity"], "")
@@ -1463,6 +1479,9 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn("readings", card)
         self.assertNotIn("photo", card)
         self.assertNotIn("feed_entity", card)
+        # Tiles look is the default: no look key at all, so
+        # existing dashboards rebuild byte-identical.
+        self.assertNotIn("look", card)
 
         config = dashboard_mod.build_dashboard_config(
             "card", "entry-1", devices,
@@ -1477,6 +1496,7 @@ class DashboardTests(unittest.TestCase):
                 "dashboard_buttons": "off",
                 "dashboard_feed_entity": "button.feeder",
                 "dashboard_readings": ["o2", "temperature", "par"],
+                "dashboard_card_look": "rings",
             }),
         )
         card = config["views"][0]["cards"][0]
@@ -1493,6 +1513,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             card["readings"], ["o2", "temperature", "par"]
         )
+        self.assertEqual(card["look"], "rings")
         # Unticked-everything readings = no tiles, honoured.
         config = dashboard_mod.build_dashboard_config(
             "card", "entry-1", devices,
@@ -1509,6 +1530,7 @@ class DashboardTests(unittest.TestCase):
             "dashboard_theme": "neon",
             "dashboard_language": "xx",
             "dashboard_readings": "everything",
+            "dashboard_card_look": "neon",
         })
         self.assertEqual(settings.accent, "#26a69a")
         self.assertEqual(settings.theme, "dark")
@@ -1516,6 +1538,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             settings.readings, const.DEFAULT_DASHBOARD_READINGS
         )
+        self.assertEqual(settings.card_look, "tiles")
 
     def test_card_set_pick_builds_chosen_cards(self):
         # Card set pick: full (default) / set / compact.
@@ -1626,8 +1649,8 @@ class DashboardTests(unittest.TestCase):
             manifest["dependencies"], ["frontend", "http"]
         )
         self.assertEqual(manifest["after_dependencies"], ["lovelace"])
-        self.assertEqual(manifest["version"], "0.5.3")
-        self.assertEqual(const.VERSION, "0.5.3")
+        self.assertEqual(manifest["version"], "0.5.4")
+        self.assertEqual(const.VERSION, "0.5.4")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -1673,7 +1696,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.3",
+            "/seneye-card/seneye-card.js?v=0.5.4",
         )
 
         registered = []
@@ -1726,13 +1749,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(registered[0].url_path, "/seneye-card")
         self.assertTrue(registered[0].path.endswith("frontend"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.3"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.4"]
         )
         # Lovelace module resource created for dashboards.
         self.assertEqual(
             resources.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.3"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.4"}],
         )
         # Second call: static path once per run, no duplicate
         # resource (extra-JS stub appends; real HA dedupes).
@@ -1757,11 +1780,11 @@ class DashboardTests(unittest.TestCase):
             {"id": "c", "res_type": "module",
              "url": "/hacsfiles/other/other.js"},
             {"id": "d", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.3"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.4"},
             {"id": "e", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.3"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.4"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.3"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.4"},
             {"id": "g", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=custom"},
         ])
@@ -1782,7 +1805,7 @@ class DashboardTests(unittest.TestCase):
             {"id": "a", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=0.5.1"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.3"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.4"},
         ])
         hass2b.data["lovelace"] = _Lovelace(different)
         self.assertTrue(
@@ -1791,7 +1814,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             different.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.3"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.4"}],
         )
         self.assertEqual(different.updated, [])
         self.assertEqual(different.deleted, [])

@@ -196,6 +196,43 @@ out.slideCode = {
   focused: !!codeInput.focused,
   selection: codeInput.selection || null,
 };
+// Rings/gauges look: demo renders dials + trend arrows +
+// slide ring; tiles default unchanged; editor has Look pick.
+for (const look of [undefined, "tiles", "rings", "gauges", "bogus"]) {
+  const demoCard = document.createElement("seneye-card");
+  demoCard.setConfig({ type: "custom:seneye-card", demo: true,
+    language: "en", ...(look ? { look } : {}) });
+  demoCard.hass = hass;
+  const html = demoCard.shadowRoot.innerHTML;
+  out[`look_${look || "default"}`] = {
+    dials: (html.match(/class="tile dial/g) || []).length,
+    tiles: (html.match(/class="tile (good|bad|")/g) || []).length,
+    slideRing: html.includes('class="slide-ring'),
+    slideBar: html.includes('class="bar"'),
+    trendUp: html.includes("↗"), trendDown: html.includes("↘"),
+    badDial: html.includes("dial rings bad") ||
+      html.includes("dial gauges bad"),
+  };
+}
+// Slide ring warns in last 7 days, red at 0.
+for (const days of ["23", "7", "0", "45", "-3"]) {
+  const slideCard = document.createElement("seneye-status-card");
+  slideCard.setConfig({ type: "custom:seneye-status-card",
+    look: "rings",
+    entities: { slide_days_left: "sensor.slide_days" } });
+  slideCard.hass = { language: "en", states: {
+    "sensor.slide_days": { state: days, attributes: {} } } };
+  const slideHtml = slideCard.shadowRoot.innerHTML;
+  out[`slide_${days}`] = slideHtml
+    .match(/class="slide-ring (\w+)"/)?.[1] || null;
+  out[`slideAria_${days}`] = slideHtml
+    .match(/aria-valuenow="([^"]+)"/)?.[1] || null;
+}
+const lookEditor = document.createElement("seneye-card-editor");
+lookEditor.hass = hass;
+lookEditor.setConfig({ type: "custom:seneye-card", look: "rings" });
+out.lookEditor = lookEditor.shadowRoot.innerHTML
+  .includes('<select id="look">');
 console.log(JSON.stringify(out));
 """
 
@@ -295,7 +332,7 @@ class CardEditorTests(unittest.TestCase):
 
     def test_picker_roundtrip_into_config_entities(self):
         for tag, result in self.out.items():
-            if tag in ("existing", "demo", "slideCode"):
+            if not tag.startswith("seneye-"):
                 continue
             with self.subTest(tag=tag):
                 self.assertEqual(result["afterPick"], "sensor.picked_one")
@@ -334,6 +371,30 @@ class CardEditorTests(unittest.TestCase):
         self.assertTrue(out["demo"]["before"])
         self.assertFalse(out["demoLoading"]["before"])
         self.assertTrue(out["demoLoading"]["after"])
+
+    def test_rings_gauges_look(self):
+        # Default + explicit tiles + bogus: tiles, no dials,
+        # slide bar, exactly as before.
+        for key in ("look_default", "look_tiles", "look_bogus"):
+            self.assertEqual(self.out[key]["dials"], 0, key)
+            self.assertGreater(self.out[key]["tiles"], 0, key)
+            self.assertTrue(self.out[key]["slideBar"], key)
+            self.assertFalse(self.out[key]["slideRing"], key)
+        for key in ("look_rings", "look_gauges"):
+            self.assertGreater(self.out[key]["dials"], 0, key)
+            self.assertTrue(self.out[key]["slideRing"], key)
+            self.assertFalse(self.out[key]["slideBar"], key)
+            # Demo temp 28.4 over safe max 27 = red dial.
+            self.assertTrue(self.out[key]["badDial"], key)
+            self.assertTrue(self.out[key]["trendUp"], key)
+            self.assertTrue(self.out[key]["trendDown"], key)
+        self.assertEqual(self.out["slide_23"], "good")
+        self.assertEqual(self.out["slide_7"], "warn")
+        self.assertEqual(self.out["slide_0"], "bad")
+        # aria-valuenow clamps to its 0-30 range.
+        self.assertEqual(self.out["slideAria_45"], "30")
+        self.assertEqual(self.out["slideAria_-3"], "0")
+        self.assertTrue(self.out["lookEditor"])
 
     def test_existing_entities_win_and_steer_autofill(self):
         self.assertEqual(

@@ -3,10 +3,14 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.3"
+VERSION = "0.5.4"
 
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"  # noqa: S105 - config key name, not a secret
+
+# Delete the saved settings backup (see backup.py). Registered in
+# async_setup so it stays available after the entry is removed.
+SERVICE_CLEAR_SETTINGS_BACKUP = "clear_settings_backup"
 
 # Readings only change every 30 minutes on the device, and Seneye's
 # API is rate-limited (exact limit undocumented; ~20 requests/hour is
@@ -555,6 +559,29 @@ def validate_dashboard_tile_size(value: object) -> str:
         value
         if value in DASHBOARD_TILE_SIZES
         else DEFAULT_DASHBOARD_TILE_SIZE
+    )
+
+
+# Card look: reading display style. "tiles" is the default
+# and unchanged; "rings"/"gauges" draw each reading as a
+# coloured ring/gauge (design inspired by Elwinmage's
+# ha-reef-card, MIT, used with permission; own code).
+CONF_DASHBOARD_CARD_LOOK = "dashboard_card_look"
+DASHBOARD_CARD_LOOKS = ("tiles", "rings", "gauges")
+DEFAULT_DASHBOARD_CARD_LOOK = "tiles"
+DASHBOARD_CARD_LOOK_LABELS = {
+    "tiles": "Tiles (default)",
+    "rings": "Rings (coloured ring per reading)",
+    "gauges": "Gauges (value in the middle)",
+}
+
+
+def validate_dashboard_card_look(value: object) -> str:
+    """Return a safe card-look pick from stored options."""
+    return (
+        value
+        if value in DASHBOARD_CARD_LOOKS
+        else DEFAULT_DASHBOARD_CARD_LOOK
     )
 
 

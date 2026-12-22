@@ -10,6 +10,7 @@ the config entry only; it is never logged.
 
 from __future__ import annotations
 
+import copy
 import logging
 import time
 import uuid
@@ -40,6 +41,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
+from .backup import async_clear_snapshots, async_load_snapshots, snapshot_key
 from .api import (
     SeneyeAuthError,
     SeneyeClient,
@@ -63,6 +65,7 @@ from .const import (
     CONF_DASHBOARD_SLIDE_COUNTDOWN,
     CONF_DASHBOARD_TANK_COMPARE,
     CONF_DASHBOARD_THEME,
+    CONF_DASHBOARD_CARD_LOOK,
     CONF_DASHBOARD_TILE_SIZE,
     CONF_DASHBOARD_CARD_ORDER,
     CONF_DASHBOARD_CARDS,
@@ -101,6 +104,8 @@ from .const import (
     DASHBOARD_THEME_LABELS,
     DASHBOARD_THEMES,
     DASHBOARD_TILE_SIZE_LABELS,
+    DASHBOARD_CARD_LOOKS,
+    DASHBOARD_CARD_LOOK_LABELS,
     DASHBOARD_TILE_SIZES,
     GRAPH_RANGE_LABELS,
     GRAPH_RANGE_PRESETS,
@@ -135,6 +140,7 @@ from .const import (
     validate_dashboard_range_lines,
     validate_dashboard_readings,
     validate_dashboard_theme,
+    validate_dashboard_card_look,
     validate_dashboard_tile_size,
     validate_dashboard_toggle,
     validate_graph_ranges,
@@ -300,10 +306,168 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
         if not has_listener or not changed:
             await self.hass.config_entries.async_reload(entry.entry_id)
 
+    async def _async_restorable_snapshots(self) -> dict[str, Any]:
+        """Saved snapshots whose account is not already configured.
+
+        A snapshot is only offered when its account is not set up
+        and its saved entry identity is not in use by a configured
+        entry (for example the entry was reconfigured to a
+        different email after the snapshot was taken).
+        """
+        snapshots = await async_load_snapshots(self.hass)
+        configured_unique_ids = {
+            entry.unique_id
+            for entry in self.hass.config_entries.async_entries(DOMAIN)
+            if entry.unique_id
+        }
+        restorable = {}
+        for key, snapshot in snapshots.items():
+            data = snapshot.get("data") or {}
+            # Identity check: the snapshot must belong to the
+            # account its key claims.
+            if key != snapshot_key(data):
+                continue
+            if snapshot.get("unique_id") in configured_unique_ids:
+                continue
+            if self._duplicate_entry(str(data.get(CONF_EMAIL, ""))) is not None:
+                continue
+            restorable[key] = snapshot
+        return restorable
+
+    async def async_step_restore_menu(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return self.async_show_menu(
+            step_id="restore_menu",
+            menu_options=["restore", "user_new", "clear_backup"],
+        )
+
+    async def async_step_user_new(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        return self.async_show_form(
+            step_id="user", data_schema=_account_schema(), errors={}
+        )
+
+    async def async_step_clear_backup(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Delete the saved settings, then offer plain setup.
+
+        This lives in the flow as well as the
+        seneye.clear_settings_backup service because the service
+        is gone after a restart with no entry left, while the
+        backup in .storage is still there.
+        """
+        await async_clear_snapshots(self.hass)
+        self._restore_snapshots = {}
+        self._pending_restore = None
+        return await self.async_step_user_new()
+
+    async def async_step_restore(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        snapshots = getattr(self, "_restore_snapshots", None)
+        if snapshots is None:
+            snapshots = await self._async_restorable_snapshots()
+            self._restore_snapshots = snapshots
+        if not snapshots:
+            return await self.async_step_user_new()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            key = str(user_input.get("restore_choice", ""))
+            snapshot = snapshots.get(key)
+            if snapshot is not None:
+                return await self._async_restore_snapshot(key, snapshot)
+            errors["base"] = "unknown"
+        options = [
+            {
+                "value": key,
+                # Title is the masked account label; never show
+                # the full saved email in the picker.
+                "label": snapshot.get("title")
+                or account_label(
+                    str((snapshot.get("data") or {}).get(CONF_EMAIL, ""))
+                ),
+            }
+            for key, snapshot in snapshots.items()
+        ]
+        return self.async_show_form(
+            step_id="restore",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("restore_choice"): SelectSelector(
+                        SelectSelectorConfig(
+                            options=options,
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    )
+                }
+            ),
+            errors=errors,
+        )
+
+    async def _async_restore_snapshot(
+        self, key: str, snapshot: dict[str, Any]
+    ) -> ConfigFlowResult:
+        data = copy.deepcopy(snapshot.get("data") or {})
+        email = str(data.get(CONF_EMAIL, "")).strip()
+        password = str(data.get(CONF_PASSWORD, ""))
+        # Identity check: refuse a snapshot whose saved account
+        # does not match the account it was filed under, and fall
+        # through to the manual form instead of dead-ending.
+        if key != snapshot_key(data) or not email or not password:
+            return self.async_show_form(
+                step_id="user",
+                data_schema=_account_schema(email=email or None),
+                errors={"base": "restore_mismatch"},
+            )
+        if self._duplicate_entry(email) is not None:
+            return self.async_abort(reason="already_configured")
+        reservation = _reserve_account(email)
+        if reservation is None:
+            return self.async_abort(reason="already_configured")
+        try:
+            _count, error = await _async_validate(self.hass, email, password)
+        except Exception:
+            _release_account(email, reservation)
+            raise
+        if error is not None:
+            _release_account(email, reservation)
+            # Saved login no longer works (password changed, cloud
+            # down): land on the manual form with the email filled
+            # in. The snapshot stays pending, so fixing the
+            # password for the same account still restores the
+            # saved title, options and entry identity.
+            self._pending_restore = snapshot
+            return self.async_show_form(
+                step_id="user",
+                data_schema=_account_schema(email=email),
+                errors={"base": error},
+            )
+        _refresh_account(email, reservation)
+        # Reuse the saved entry identity so devices, entities and
+        # their customizations line up with the deleted entry.
+        await self.async_set_unique_id(
+            snapshot.get("unique_id") or uuid.uuid4().hex
+        )
+        self._abort_if_unique_id_configured()
+        return self.async_create_entry(
+            title=snapshot.get("title") or account_label(email),
+            data=data,
+            options=copy.deepcopy(snapshot.get("options") or {}),
+        )
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
+        if user_input is None:
+            self._restore_snapshots = (
+                await self._async_restorable_snapshots()
+            )
+            if self._restore_snapshots:
+                return await self.async_step_restore_menu()
         if user_input is not None:
             email = str(user_input.get(CONF_EMAIL, "")).strip()
             password = str(user_input.get(CONF_PASSWORD, ""))
@@ -321,6 +485,24 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
                 raise
             if error is None:
                 _refresh_account(email, reservation)
+                pending = getattr(self, "_pending_restore", None)
+                if pending is not None and normalize_email(
+                    str((pending.get("data") or {}).get(CONF_EMAIL, ""))
+                ) == normalize_email(email):
+                    # Same account as the failed restore: keep the
+                    # saved settings, with the password just fixed.
+                    data = copy.deepcopy(pending.get("data") or {})
+                    data[CONF_EMAIL] = email
+                    data[CONF_PASSWORD] = password
+                    await self.async_set_unique_id(
+                        pending.get("unique_id") or uuid.uuid4().hex
+                    )
+                    self._abort_if_unique_id_configured()
+                    return self.async_create_entry(
+                        title=pending.get("title") or account_label(email),
+                        data=data,
+                        options=copy.deepcopy(pending.get("options") or {}),
+                    )
                 # Random identity: email can later change in
                 # reconfigure without orphaning devices/entities.
                 await self.async_set_unique_id(uuid.uuid4().hex)
@@ -610,6 +792,11 @@ class SeneyeOptionsFlow(OptionsFlow):
                         user_input.get(CONF_DASHBOARD_TILE_SIZE)
                     )
                 ),
+                CONF_DASHBOARD_CARD_LOOK: (
+                    validate_dashboard_card_look(
+                        user_input.get(CONF_DASHBOARD_CARD_LOOK)
+                    )
+                ),
                 CONF_DASHBOARD_LAYOUT: validate_dashboard_layout(
                     user_input.get(CONF_DASHBOARD_LAYOUT)
                 ),
@@ -676,6 +863,14 @@ class SeneyeOptionsFlow(OptionsFlow):
                     ),
                 ): _select(
                     DASHBOARD_TILE_SIZES, DASHBOARD_TILE_SIZE_LABELS
+                ),
+                vol.Required(
+                    CONF_DASHBOARD_CARD_LOOK,
+                    default=validate_dashboard_card_look(
+                        options.get(CONF_DASHBOARD_CARD_LOOK)
+                    ),
+                ): _select(
+                    DASHBOARD_CARD_LOOKS, DASHBOARD_CARD_LOOK_LABELS
                 ),
                 vol.Required(
                     CONF_DASHBOARD_LAYOUT,
