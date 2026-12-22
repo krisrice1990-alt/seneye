@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"  # noqa: S105 - config key name, not a secret
@@ -37,3 +37,15 @@ def validate_poll_interval(value: object) -> int:
         MIN_POLL_INTERVAL_MINUTES,
         min(MAX_POLL_INTERVAL_MINUTES, minutes),
     )
+
+# NH3/NH4/O2 concentration unit. seneye.me shows ppm; mg/L is the
+# same number in water (1 mg/L = 1 ppm), so this only changes the
+# label, never the value. User picks in options.
+CONF_CONCENTRATION_UNIT = "concentration_unit"
+CONCENTRATION_UNITS = ("ppm", "mg/L")
+DEFAULT_CONCENTRATION_UNIT = "ppm"
+
+
+def validate_concentration_unit(value: object) -> str:
+    """Return a safe concentration unit from stored options."""
+    return value if value in CONCENTRATION_UNITS else DEFAULT_CONCENTRATION_UNIT

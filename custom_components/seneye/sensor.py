@@ -9,7 +9,7 @@ last reading, and the maintenance window when Seneye reports it.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -26,6 +26,7 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import SLIDE_READINGS, SeneyeDevice
+from .const import CONF_CONCENTRATION_UNIT, validate_concentration_unit
 from .coordinator import SeneyeCoordinator
 from .entity import SeneyeEntity, async_add_discovered_entities
 
@@ -124,6 +125,20 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator: SeneyeCoordinator = entry.runtime_data
+    concentration_unit = validate_concentration_unit(
+        entry.options.get(CONF_CONCENTRATION_UNIT)
+    )
+
+    def with_unit(
+        description: SeneyeReadingDescription,
+    ) -> SeneyeReadingDescription:
+        # NH3/NH4/O2: ppm or mg/L, same number either way.
+        if description.key in ("nh3", "nh4", "o2"):
+            return replace(
+                description,
+                native_unit_of_measurement=concentration_unit,
+            )
+        return description
 
     def build(device: SeneyeDevice) -> list[SensorEntity]:
         entities: list[SensorEntity] = [
@@ -133,7 +148,7 @@ async def async_setup_entry(
             SeneyeLastReadingSensor(coordinator, entry, device.device_id),
         ]
         entities.extend(
-            SeneyeReadingSensor(coordinator, entry, device.device_id, description)
+            SeneyeReadingSensor(coordinator, entry, device.device_id, with_unit(description))
             for description in READING_DESCRIPTIONS
             if description.key in device.readings
         )

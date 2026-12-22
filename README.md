@@ -71,9 +71,9 @@ One device per tank, with the readings your model reports:
 |---|---|
 | Temperature | °C |
 | pH | Needs an active slide |
-| Ammonia (NH3) | mg/L, needs an active slide |
-| Ammonium (NH4) | mg/L, calculated by Seneye |
-| Oxygen (O2) | mg/L, calculated by Seneye |
+| Ammonia (NH3) | ppm or mg/L (options), needs an active slide |
+| Ammonium (NH4) | ppm or mg/L (options), calculated by Seneye |
+| Oxygen (O2) | ppm or mg/L (options), calculated by Seneye |
 | Light | % |
 | Lux / PAR / Kelvin | Reef (or light upgrade) models |
 | Status | Connected / Disconnected, with slide and status attributes |
@@ -93,6 +93,8 @@ Good to know:
 - **Readings update every 30 minutes** on the device. Polling faster
   does not make fresher data. Default poll is 5 minutes (adjustable
   3–30 in the integration options); one request covers all tanks.
+- **NH3, NH4 and O2 unit** is in the integration options: ppm
+  (default, same as seneye.me) or mg/L. Same number either way.
 - **pH and NH3 need an active slide.** Slides last about 30 days.
   When a slide expires or the wrong slide is fitted, pH and NH3 go
   *unavailable* instead of showing numbers you should not trust, and

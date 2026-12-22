@@ -155,6 +155,9 @@ def _install_stubs():
     class NumberSelectorMode(enum.Enum):
         BOX = "box"
 
+    class SelectSelectorMode(enum.Enum):
+        DROPDOWN = "dropdown"
+
     class TextSelectorType(enum.Enum):
         EMAIL = "email"
         PASSWORD = "password"
@@ -164,6 +167,9 @@ def _install_stubs():
         NumberSelector=_Selector,
         NumberSelectorConfig=_SelectorConfig,
         NumberSelectorMode=NumberSelectorMode,
+        SelectSelector=_Selector,
+        SelectSelectorConfig=_SelectorConfig,
+        SelectSelectorMode=SelectSelectorMode,
         TextSelector=_Selector,
         TextSelectorConfig=_SelectorConfig,
         TextSelectorType=TextSelectorType,
@@ -520,6 +526,10 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(const.validate_poll_interval(1), 3)
         self.assertEqual(const.validate_poll_interval(True), 5)
         self.assertEqual(const.validate_poll_interval(float("inf")), 5)
+        self.assertEqual(const.validate_concentration_unit("ppm"), "ppm")
+        self.assertEqual(const.validate_concentration_unit("mg/L"), "mg/L")
+        self.assertEqual(const.validate_concentration_unit("bad"), "ppm")
+        self.assertEqual(const.validate_concentration_unit(None), "ppm")
 
     def test_coordinator_no_devices_backs_off(self):
         class EmptyClient:

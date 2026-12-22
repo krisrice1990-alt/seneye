@@ -28,6 +28,9 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -44,12 +47,15 @@ from .api import (
     normalize_email,
 )
 from .const import (
+    CONCENTRATION_UNITS,
+    CONF_CONCENTRATION_UNIT,
     CONF_EMAIL,
     CONF_PASSWORD,
     DOMAIN,
     MAX_POLL_INTERVAL_MINUTES,
     MIN_POLL_INTERVAL_MINUTES,
     REQUEST_TIMEOUT,
+    validate_concentration_unit,
     validate_poll_interval,
 )
 
@@ -365,11 +371,17 @@ class SeneyeOptionsFlow(OptionsFlow):
                 data={
                     "poll_interval_minutes": validate_poll_interval(
                         user_input.get("poll_interval_minutes")
-                    )
+                    ),
+                    CONF_CONCENTRATION_UNIT: validate_concentration_unit(
+                        user_input.get(CONF_CONCENTRATION_UNIT)
+                    ),
                 }
             )
         current = validate_poll_interval(
             self._seneye_entry.options.get("poll_interval_minutes")
+        )
+        current_unit = validate_concentration_unit(
+            self._seneye_entry.options.get(CONF_CONCENTRATION_UNIT)
         )
         return self.async_show_form(
             step_id="init",
@@ -385,7 +397,15 @@ class SeneyeOptionsFlow(OptionsFlow):
                             unit_of_measurement="min",
                             mode=NumberSelectorMode.BOX,
                         )
-                    )
+                    ),
+                    vol.Required(
+                        CONF_CONCENTRATION_UNIT, default=current_unit
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=list(CONCENTRATION_UNITS),
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
                 }
             ),
         )
