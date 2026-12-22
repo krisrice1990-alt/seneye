@@ -49,11 +49,34 @@ from .api import (
 from .const import (
     CONCENTRATION_UNITS,
     CONF_CONCENTRATION_UNIT,
+    CONF_DASHBOARD_ALERT_BANNER,
+    CONF_DASHBOARD_BIG_SPECTRUM,
+    CONF_DASHBOARD_GAUGES,
+    CONF_DASHBOARD_LONG_TERM_STATS,
+    CONF_DASHBOARD_SLIDE_COUNTDOWN,
+    CONF_DASHBOARD_TANK_COMPARE,
+    CONF_DASHBOARD_CARD_ORDER,
+    CONF_DASHBOARD_CARDS,
     CONF_DASHBOARD_FORM,
+    CONF_DASHBOARD_GRAPH_HOURS,
+    CONF_DASHBOARD_HEADER,
+    CONF_DASHBOARD_RANGE_LINES,
     CONF_GRAPH_RANGES,
     CONF_SPECTRUM,
+    DASHBOARD_CARD_KEYS,
+    DASHBOARD_CARD_LABELS,
+    DASHBOARD_CARD_ORDER_LABELS,
+    DASHBOARD_CARD_ORDERS,
     DASHBOARD_FORM_LABELS,
     DASHBOARD_FORMS,
+    DASHBOARD_GRAPH_HOUR_CHOICES,
+    DASHBOARD_GRAPH_HOUR_LABELS,
+    DASHBOARD_HEADER_CHOICES,
+    DASHBOARD_HEADER_LABELS,
+    DASHBOARD_RANGE_LINE_CHOICES,
+    DASHBOARD_RANGE_LINE_LABELS,
+    DASHBOARD_TOGGLE_CHOICES,
+    DASHBOARD_TOGGLE_LABELS,
     GRAPH_RANGE_LABELS,
     GRAPH_RANGE_PRESETS,
     SPECTRUM_CHOICES,
@@ -72,7 +95,13 @@ from .const import (
     MIN_POLL_INTERVAL_MINUTES,
     REQUEST_TIMEOUT,
     validate_concentration_unit,
+    validate_dashboard_card_order,
+    validate_dashboard_cards,
     validate_dashboard_form,
+    validate_dashboard_graph_hours,
+    validate_dashboard_header,
+    validate_dashboard_range_lines,
+    validate_dashboard_toggle,
     validate_graph_ranges,
     validate_nh4_decimals,
     validate_nh4_unit,
@@ -415,6 +444,67 @@ class SeneyeOptionsFlow(OptionsFlow):
                     CONF_SPECTRUM: validate_spectrum(
                         user_input.get(CONF_SPECTRUM)
                     ),
+                    CONF_DASHBOARD_GRAPH_HOURS: (
+                        validate_dashboard_graph_hours(
+                            user_input.get(CONF_DASHBOARD_GRAPH_HOURS)
+                        )
+                    ),
+                    CONF_DASHBOARD_CARDS: list(
+                        validate_dashboard_cards(
+                            user_input.get(CONF_DASHBOARD_CARDS)
+                        )
+                    ),
+                    CONF_DASHBOARD_CARD_ORDER: (
+                        validate_dashboard_card_order(
+                            user_input.get(CONF_DASHBOARD_CARD_ORDER)
+                        )
+                    ),
+                    CONF_DASHBOARD_HEADER: validate_dashboard_header(
+                        user_input.get(CONF_DASHBOARD_HEADER)
+                    ),
+                    CONF_DASHBOARD_RANGE_LINES: (
+                        validate_dashboard_range_lines(
+                            user_input.get(CONF_DASHBOARD_RANGE_LINES)
+                        )
+                    ),
+                    CONF_DASHBOARD_ALERT_BANNER: (
+                        validate_dashboard_toggle(
+                            CONF_DASHBOARD_ALERT_BANNER,
+                            user_input.get(CONF_DASHBOARD_ALERT_BANNER),
+                        )
+                    ),
+                    CONF_DASHBOARD_GAUGES: validate_dashboard_toggle(
+                        CONF_DASHBOARD_GAUGES,
+                        user_input.get(CONF_DASHBOARD_GAUGES),
+                    ),
+                    CONF_DASHBOARD_SLIDE_COUNTDOWN: (
+                        validate_dashboard_toggle(
+                            CONF_DASHBOARD_SLIDE_COUNTDOWN,
+                            user_input.get(
+                                CONF_DASHBOARD_SLIDE_COUNTDOWN
+                            ),
+                        )
+                    ),
+                    CONF_DASHBOARD_LONG_TERM_STATS: (
+                        validate_dashboard_toggle(
+                            CONF_DASHBOARD_LONG_TERM_STATS,
+                            user_input.get(
+                                CONF_DASHBOARD_LONG_TERM_STATS
+                            ),
+                        )
+                    ),
+                    CONF_DASHBOARD_TANK_COMPARE: (
+                        validate_dashboard_toggle(
+                            CONF_DASHBOARD_TANK_COMPARE,
+                            user_input.get(CONF_DASHBOARD_TANK_COMPARE),
+                        )
+                    ),
+                    CONF_DASHBOARD_BIG_SPECTRUM: (
+                        validate_dashboard_toggle(
+                            CONF_DASHBOARD_BIG_SPECTRUM,
+                            user_input.get(CONF_DASHBOARD_BIG_SPECTRUM),
+                        )
+                    ),
                 }
             )
         current = validate_poll_interval(
@@ -441,6 +531,36 @@ class SeneyeOptionsFlow(OptionsFlow):
         current_spectrum = validate_spectrum(
             self._seneye_entry.options.get(CONF_SPECTRUM)
         )
+        current_graph_hours = validate_dashboard_graph_hours(
+            self._seneye_entry.options.get(CONF_DASHBOARD_GRAPH_HOURS)
+        )
+        current_cards = list(
+            validate_dashboard_cards(
+                self._seneye_entry.options.get(CONF_DASHBOARD_CARDS)
+            )
+        )
+        current_card_order = validate_dashboard_card_order(
+            self._seneye_entry.options.get(CONF_DASHBOARD_CARD_ORDER)
+        )
+        current_header = validate_dashboard_header(
+            self._seneye_entry.options.get(CONF_DASHBOARD_HEADER)
+        )
+        current_range_lines = validate_dashboard_range_lines(
+            self._seneye_entry.options.get(CONF_DASHBOARD_RANGE_LINES)
+        )
+        current_toggles = {
+            key: validate_dashboard_toggle(
+                key, self._seneye_entry.options.get(key)
+            )
+            for key in (
+                CONF_DASHBOARD_ALERT_BANNER,
+                CONF_DASHBOARD_GAUGES,
+                CONF_DASHBOARD_SLIDE_COUNTDOWN,
+                CONF_DASHBOARD_LONG_TERM_STATS,
+                CONF_DASHBOARD_TANK_COMPARE,
+                CONF_DASHBOARD_BIG_SPECTRUM,
+            )
+        }
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
@@ -540,6 +660,107 @@ class SeneyeOptionsFlow(OptionsFlow):
                             mode=SelectSelectorMode.DROPDOWN,
                         )
                     ),
+                    vol.Required(
+                        CONF_DASHBOARD_GRAPH_HOURS,
+                        default=str(current_graph_hours),
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                {
+                                    "value": str(hours),
+                                    "label": DASHBOARD_GRAPH_HOUR_LABELS[
+                                        hours
+                                    ],
+                                }
+                                for hours in DASHBOARD_GRAPH_HOUR_CHOICES
+                            ],
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    vol.Required(
+                        CONF_DASHBOARD_CARDS,
+                        default=current_cards,
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                {
+                                    "value": key,
+                                    "label": DASHBOARD_CARD_LABELS[key],
+                                }
+                                for key in DASHBOARD_CARD_KEYS
+                            ],
+                            multiple=True,
+                            mode=SelectSelectorMode.LIST,
+                        )
+                    ),
+                    vol.Required(
+                        CONF_DASHBOARD_CARD_ORDER,
+                        default=current_card_order,
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                {
+                                    "value": order,
+                                    "label": DASHBOARD_CARD_ORDER_LABELS[
+                                        order
+                                    ],
+                                }
+                                for order in DASHBOARD_CARD_ORDERS
+                            ],
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    vol.Required(
+                        CONF_DASHBOARD_HEADER,
+                        default=current_header,
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                {
+                                    "value": choice,
+                                    "label": DASHBOARD_HEADER_LABELS[choice],
+                                }
+                                for choice in DASHBOARD_HEADER_CHOICES
+                            ],
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    vol.Required(
+                        CONF_DASHBOARD_RANGE_LINES,
+                        default=current_range_lines,
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                {
+                                    "value": choice,
+                                    "label": DASHBOARD_RANGE_LINE_LABELS[
+                                        choice
+                                    ],
+                                }
+                                for choice in DASHBOARD_RANGE_LINE_CHOICES
+                            ],
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    **{
+                        vol.Required(
+                            key, default=current_toggles[key]
+                        ): SelectSelector(
+                            SelectSelectorConfig(
+                                options=[
+                                    {
+                                        "value": choice,
+                                        "label": DASHBOARD_TOGGLE_LABELS[
+                                            choice
+                                        ],
+                                    }
+                                    for choice in DASHBOARD_TOGGLE_CHOICES
+                                ],
+                                mode=SelectSelectorMode.DROPDOWN,
+                            )
+                        )
+                        for key in current_toggles
+                    },
                 }
             ),
         )

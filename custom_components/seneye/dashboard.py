@@ -27,18 +27,41 @@ import hashlib
 import inspect
 import json
 import logging
+from dataclasses import dataclass, field
 from typing import Any
 
 from .const import (
+    CONF_DASHBOARD_ALERT_BANNER,
+    CONF_DASHBOARD_BIG_SPECTRUM,
+    CONF_DASHBOARD_CARD_ORDER,
+    CONF_DASHBOARD_CARDS,
     CONF_DASHBOARD_FORM,
+    CONF_DASHBOARD_GRAPH_HOURS,
+    CONF_DASHBOARD_GAUGES,
+    CONF_DASHBOARD_HEADER,
+    CONF_DASHBOARD_LONG_TERM_STATS,
+    CONF_DASHBOARD_RANGE_LINES,
+    CONF_DASHBOARD_SLIDE_COUNTDOWN,
+    CONF_DASHBOARD_TANK_COMPARE,
     CONF_GRAPH_RANGES,
     CONF_SPECTRUM,
+    CONF_TEMPERATURE_UNIT,
+    DEFAULT_DASHBOARD_CARDS,
     DOMAIN,
     RANGE_LINES,
+    RANGE_PRESET_VALUES,
+    validate_dashboard_card_order,
+    validate_dashboard_cards,
     validate_dashboard_form,
+    validate_dashboard_graph_hours,
+    validate_dashboard_header,
+    validate_dashboard_range_lines,
+    validate_dashboard_toggle,
     validate_graph_ranges,
     validate_spectrum,
+    validate_temperature_unit,
 )
+from .ranges import range_value, to_display
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,6 +103,100 @@ _SPECTRUM_NAMES = {
     "light_green": "Green",
     "light_blue": "Blue",
 }
+
+
+@dataclass(frozen=True)
+class DashboardSettings:
+    """Dashboard picks from options; defaults = v0.3.9 dashboard.
+
+    hours: history-graph window (Grouped 7-day statistics
+    graphs ignore it). cards: shown card keys (status, spectrum,
+    reading keys); hiding hides the card only, never the sensor.
+    order: status/water/light first. header: current-reading
+    tile over each graph. range_lines: all/water/none overlay;
+    overlay only, range entities are untouched.
+
+    Extra cards, each its own on/off pick: banner (default on,
+    a conditional card invisible while readings are in range),
+    gauges, slide_countdown, long_term_stats, tank_compare and
+    big_spectrum (all default off, so the default dashboard is
+    the v0.3.9 one plus the invisible banner).
+    """
+
+    hours: int = 24
+    cards: tuple[str, ...] = field(
+        default_factory=lambda: DEFAULT_DASHBOARD_CARDS
+    )
+    order: str = "status"
+    header: str = "on"
+    range_lines: str = "all"
+    banner: bool = True
+    gauges: bool = False
+    slide_countdown: bool = False
+    long_term_stats: bool = False
+    tank_compare: bool = False
+    big_spectrum: bool = False
+
+    @classmethod
+    def from_options(cls, options: dict | None) -> "DashboardSettings":
+        options = options or {}
+        return cls(
+            hours=validate_dashboard_graph_hours(
+                options.get(CONF_DASHBOARD_GRAPH_HOURS)
+            ),
+            cards=validate_dashboard_cards(
+                options.get(CONF_DASHBOARD_CARDS)
+            ),
+            order=validate_dashboard_card_order(
+                options.get(CONF_DASHBOARD_CARD_ORDER)
+            ),
+            header=validate_dashboard_header(
+                options.get(CONF_DASHBOARD_HEADER)
+            ),
+            range_lines=validate_dashboard_range_lines(
+                options.get(CONF_DASHBOARD_RANGE_LINES)
+            ),
+            banner=validate_dashboard_toggle(
+                CONF_DASHBOARD_ALERT_BANNER,
+                options.get(CONF_DASHBOARD_ALERT_BANNER),
+            )
+            == "on",
+            gauges=validate_dashboard_toggle(
+                CONF_DASHBOARD_GAUGES,
+                options.get(CONF_DASHBOARD_GAUGES),
+            )
+            == "on",
+            slide_countdown=validate_dashboard_toggle(
+                CONF_DASHBOARD_SLIDE_COUNTDOWN,
+                options.get(CONF_DASHBOARD_SLIDE_COUNTDOWN),
+            )
+            == "on",
+            long_term_stats=validate_dashboard_toggle(
+                CONF_DASHBOARD_LONG_TERM_STATS,
+                options.get(CONF_DASHBOARD_LONG_TERM_STATS),
+            )
+            == "on",
+            tank_compare=validate_dashboard_toggle(
+                CONF_DASHBOARD_TANK_COMPARE,
+                options.get(CONF_DASHBOARD_TANK_COMPARE),
+            )
+            == "on",
+            big_spectrum=validate_dashboard_toggle(
+                CONF_DASHBOARD_BIG_SPECTRUM,
+                options.get(CONF_DASHBOARD_BIG_SPECTRUM),
+            )
+            == "on",
+        )
+
+    def shows(self, key: str) -> bool:
+        return key in self.cards
+
+    def overlays_lines(self, reading_key: str) -> bool:
+        if self.range_lines == "none":
+            return False
+        if self.range_lines == "water":
+            return reading_key in WATER_KEYS
+        return True
 
 
 def dashboard_url_path(entry_id: str) -> str:
@@ -148,22 +265,29 @@ def _status_card(device: dict) -> dict | None:
     }
 
 
-def _reading_card(device: dict, key: str, hours: int = 24) -> dict:
+def _reading_card(
+    device: dict, key: str, settings: DashboardSettings
+) -> dict:
     """Current reading in the header, graph under it.
 
     A history-graph title is static text, it cannot show the
     live value (tester ask, 2026-12-22). A tile card on top of
     the graph in a vertical stack is the built-in way: tile
     shows name + current state, graph keeps its own title off
-    so the header is not doubled.
+    so the header is not doubled. Header off: plain titled
+    graph, no tile.
     """
     entities = device["entities"]
     graph = _history_card(
         READING_TITLES[key],
         entities[key],
-        hours,
-        _range_entities(device, key),
+        settings.hours,
+        _range_entities(device, key)
+        if settings.overlays_lines(key)
+        else (),
     )
+    if settings.header != "on":
+        return graph
     del graph["title"]
     return {
         "type": "vertical-stack",
@@ -178,16 +302,20 @@ def _reading_card(device: dict, key: str, hours: int = 24) -> dict:
     }
 
 
-def _reading_cards(device: dict, keys, hours: int = 24) -> list[dict]:
+def _reading_cards(
+    device: dict, keys, settings: DashboardSettings
+) -> list[dict]:
     entities = device["entities"]
     return [
-        _reading_card(device, key, hours)
+        _reading_card(device, key, settings)
         for key in keys
-        if key in entities
+        if key in entities and settings.shows(key)
     ]
 
 
-def _spectrum_cards(device: dict) -> list[dict]:
+def _spectrum_cards(
+    device: dict, settings: DashboardSettings
+) -> list[dict]:
     """Spectrum curve picture + R/G/B history, when present.
 
     The curve is an image entity (HA's markdown card strips
@@ -196,7 +324,40 @@ def _spectrum_cards(device: dict) -> list[dict]:
     """
     entities = device["entities"]
     cards: list[dict] = []
-    if "spectrum_curve" in entities:
+    if settings.big_spectrum and (
+        "spectrum_curve" in entities
+        or any(key in entities for key in SPECTRUM_KEYS)
+    ):
+        # Big spectrum: curve with the R/G/B numbers as tiles
+        # under it, one stacked card. Only when spectrum
+        # entities actually exist; nothing fake before the
+        # first website fetch lands.
+        stack: list[dict] = []
+        if "spectrum_curve" in entities:
+            stack.append(
+                {
+                    "type": "picture-entity",
+                    "entity": entities["spectrum_curve"],
+                    "name": "Light spectrum",
+                    "show_state": False,
+                    "show_name": True,
+                }
+            )
+        tiles = [
+            {
+                "type": "tile",
+                "entity": entities[key],
+                "name": _SPECTRUM_NAMES[key],
+            }
+            for key in SPECTRUM_KEYS
+            if key in entities
+        ]
+        if tiles:
+            stack.append(
+                {"type": "horizontal-stack", "cards": tiles}
+            )
+        cards.append({"type": "vertical-stack", "cards": stack})
+    elif "spectrum_curve" in entities:
         cards.append(
             {
                 "type": "picture-entity",
@@ -212,7 +373,7 @@ def _spectrum_cards(device: dict) -> list[dict]:
             {
                 "type": "history-graph",
                 "title": "Light spectrum RGB",
-                "hours_to_show": 24,
+                "hours_to_show": settings.hours,
                 "refresh_interval": 300,
                 "entities": [
                     {
@@ -227,15 +388,312 @@ def _spectrum_cards(device: dict) -> list[dict]:
     return cards
 
 
-def _seneye_style_views(devices: list[dict]) -> list[dict]:
+# --- Extra cards (v0.4.0 toggles) ---------------------------------
+#
+# Banner and gauges judge readings against the safe ranges, so
+# both need the range line entities: Graph ranges Off means no
+# banner and no gauges (nothing honest to judge against), and
+# the options text says so. The banner compares live against
+# the line sensor entities, so tweaking a range number moves
+# the banner threshold with no rebuild. Gauge segments are
+# static card config, so a range tweak rebuilds the dashboard
+# (range values are part of the sync signature below).
+
+_GAUGE_RED = "#db4437"
+_GAUGE_YELLOW = "#f4b400"
+_GAUGE_GREEN = "#43a047"
+# Water readings with a safe range to gauge against. NH4 has
+# no gauge: its safety depends on pH/temperature (NH3 covers
+# it) and its scale changes with the ppb/ppm pick.
+GAUGE_KEYS = ("temperature", "ph", "nh3", "o2")
+
+
+def _range_display_values(device: dict) -> dict:
+    """Range line values in display units for gauge segments.
+
+    Real sync supplies them (preset + user tweaks, converted
+    to the picked temperature unit). The reef preset is the
+    fallback for a device dict built without them.
+    """
+    values = device.get("range_values")
+    if isinstance(values, dict) and values:
+        return values
+    return RANGE_PRESET_VALUES["reef"]
+
+
+def _banner_card(device: dict, settings: DashboardSettings):
+    """Out-of-range warning, only visible when a reading is out.
+
+    One conditional card: an OR of numeric_state conditions,
+    each comparing a reading against its safe-line entity
+    (HA conditions accept a sensor entity as the threshold),
+    over a markdown card whose template lists whichever
+    readings are out, with live values and units. In range,
+    the card renders nothing. Independent of the cards-shown
+    and range-lines picks: hiding a graph never hides the
+    warning for it.
+    """
+    if not settings.banner:
+        return None
+    entities = device["entities"]
+    conditions = []
+    lines = [
+        "## ⚠️ "
+        + device["name"]
+        + " out of safe range"
+    ]
+    for key, line_keys in RANGE_LINES.items():
+        if key not in entities:
+            continue
+        for line_key in line_keys:
+            if line_key not in entities:
+                continue
+            reading = entities[key]
+            line = entities[line_key]
+            is_min = line_key.endswith("_safe_min")
+            conditions.append(
+                {
+                    "condition": "numeric_state",
+                    "entity_id": reading,
+                    "below" if is_min else "above": line,
+                }
+            )
+            word = "low" if is_min else "high"
+            bound = "safe min" if is_min else "safe max"
+            sign = "<" if is_min else ">"
+            lines.append(
+                "{% set v = states('" + reading + "') | float(none) %}"
+                "{% set t = states('" + line + "') | float(none) %}"
+                "{% if v is not none and t is not none and v "
+                + sign
+                + " t %}"
+                "**" + READING_TITLES[key] + " " + word + ":** {{ v }} "
+                "{{ state_attr('" + reading
+                + "', 'unit_of_measurement') or '' }} "
+                "(" + bound + " {{ t }})"
+                "{% endif %}"
+            )
+    if not conditions:
+        return None
+    return {
+        "type": "conditional",
+        "conditions": [{"condition": "or", "conditions": conditions}],
+        "card": {
+            "type": "markdown",
+            "content": "\n\n".join(lines),
+        },
+    }
+
+
+def _gauge_card(device: dict, key: str):
+    """Dial for one water reading, green inside the safe range.
+
+    Segments are static config built from the current range
+    values (preset + tweaks); a tweak rebuilds the dashboard
+    so the colours follow. Needs the line entities present:
+    Graph ranges Off, no gauges.
+    """
+    entities = device["entities"]
+    line_keys = RANGE_LINES[key]
+    if key not in entities or any(
+        line_key not in entities for line_key in line_keys
+    ):
+        return None
+    values = _range_display_values(device)
+    if any(line_key not in values for line_key in line_keys):
+        return None
+    if key in ("temperature", "ph"):
+        low = float(values[line_keys[0]])
+        high = float(values[line_keys[1]])
+        # A tweaked min == max (or inverted) must not make a
+        # zero-width axis HA cannot draw.
+        span = max(high - low, 1.0)
+        axis_min = round(low - span * 0.6, 3)
+        axis_max = round(max(high, low) + span * 0.6, 3)
+        segments = [
+            {"from": axis_min, "color": _GAUGE_RED},
+            {"from": low, "color": _GAUGE_GREEN},
+            {"from": high, "color": _GAUGE_RED},
+        ]
+    elif key == "nh3":
+        high = max(float(values[line_keys[0]]), 0.0)
+        axis_min = 0
+        # safe max tweaked to 0 must not make min == max == 0.
+        axis_max = round(max(high * 2, 0.01), 4)
+        segments = [
+            {"from": 0, "color": _GAUGE_GREEN},
+            {"from": round(high * 0.75, 4), "color": _GAUGE_YELLOW},
+            {"from": high, "color": _GAUGE_RED},
+        ]
+    else:  # o2: safe above the minimum
+        low = max(float(values[line_keys[0]]), 0.0)
+        axis_min = 0
+        # safe min tweaked to 0 must not make min == max == 0.
+        axis_max = round(max(low * 1.6, 1.0), 3)
+        segments = [
+            {"from": 0, "color": _GAUGE_RED},
+            {"from": round(low * 0.85, 3), "color": _GAUGE_YELLOW},
+            {"from": low, "color": _GAUGE_GREEN},
+        ]
+    return {
+        "type": "gauge",
+        "entity": entities[key],
+        "name": READING_TITLES[key],
+        "min": axis_min,
+        "max": axis_max,
+        "needle": True,
+        "segments": segments,
+    }
+
+
+def _gauge_cards(device: dict, settings: DashboardSettings) -> list[dict]:
+    if not settings.gauges:
+        return []
+    return [
+        card
+        for key in GAUGE_KEYS
+        if settings.shows(key)
+        for card in [_gauge_card(device, key)]
+        if card is not None
+    ]
+
+
+def _slide_countdown_card(device: dict, settings: DashboardSettings):
+    """Big slide days-left dial: red under 7 days, green 14+."""
+    if not settings.slide_countdown:
+        return None
+    entities = device["entities"]
+    if "slide_days_left" not in entities:
+        return None
+    return {
+        "type": "gauge",
+        "entity": entities["slide_days_left"],
+        "name": "Slide countdown",
+        "min": 0,
+        "max": 30,
+        "needle": True,
+        "segments": [
+            {"from": 0, "color": _GAUGE_RED},
+            {"from": 7, "color": _GAUGE_YELLOW},
+            {"from": 14, "color": _GAUGE_GREEN},
+        ],
+    }
+
+
+def _long_term_stats_cards(
+    device: dict, keys, settings: DashboardSettings
+) -> list[dict]:
+    """30-day statistics graphs (mean/min/max per day).
+
+    Only shown readings, all of which are state_class
+    measurement, so HA keeps long-term statistics for them.
+    """
+    if not settings.long_term_stats:
+        return []
+    entities = device["entities"]
+    return [
+        {
+            "type": "statistics-graph",
+            "title": f"{READING_TITLES[key]} (30 days)",
+            "entities": [
+                {"entity": entities[key], "name": READING_TITLES[key]}
+            ],
+            "days_to_show": 30,
+            "period": "day",
+            "chart_type": "line",
+            "stat_types": ["mean", "min", "max"],
+        }
+        for key in keys
+        if key in entities and settings.shows(key)
+    ]
+
+
+def _compare_view(devices: list[dict], settings: DashboardSettings):
+    """All tanks on shared temperature + pH graphs.
+
+    Only with more than one tank; a single tank is a no-op.
+    Independent of the cards-shown pick: turning compare on
+    is the pick.
+    """
+    if not settings.tank_compare or len(devices) < 2:
+        return None
+    cards = []
+    for key in ("temperature", "ph"):
+        entities = [
+            {"entity": device["entities"][key], "name": device["name"]}
+            for device in devices
+            if key in device["entities"]
+        ]
+        if len(entities) >= 2:
+            cards.append(
+                {
+                    "type": "history-graph",
+                    "title": f"{READING_TITLES[key]} compare",
+                    "hours_to_show": settings.hours,
+                    "refresh_interval": 300,
+                    "entities": entities,
+                }
+            )
+    if not cards:
+        return None
+    return {
+        "title": "Compare",
+        "path": "compare",
+        "icon": "mdi:chart-line",
+        "cards": cards,
+    }
+
+
+def _extra_top_cards(
+    device: dict, settings: DashboardSettings
+) -> list[dict]:
+    """Banner, gauges, countdown: top of the tank view."""
+    cards = []
+    banner = _banner_card(device, settings)
+    if banner is not None:
+        cards.append(banner)
+    cards.extend(_gauge_cards(device, settings))
+    countdown = _slide_countdown_card(device, settings)
+    if countdown is not None:
+        cards.append(countdown)
+    return cards
+
+
+def _seneye_style_views(
+    devices: list[dict], settings: DashboardSettings
+) -> list[dict]:
     views = []
     for index, device in enumerate(devices):
-        cards = []
-        status = _status_card(device)
-        if status:
-            cards.append(status)
-        cards.extend(_spectrum_cards(device))
-        cards.extend(_reading_cards(device, READING_TITLES))
+        status = (
+            _status_card(device) if settings.shows("status") else None
+        )
+        spectrum = (
+            _spectrum_cards(device, settings)
+            if settings.shows("spectrum")
+            else []
+        )
+        water = _reading_cards(device, WATER_KEYS, settings)
+        light = _reading_cards(device, LIGHT_KEYS, settings)
+        if settings.order == "water":
+            cards = water + ([status] if status else []) + spectrum + light
+        elif settings.order == "light":
+            cards = spectrum + light + ([status] if status else []) + water
+        else:
+            # Default, exactly the v0.3.9 order: status, spectrum,
+            # then every reading in seneye.me order.
+            cards = (
+                ([status] if status else [])
+                + spectrum
+                + _reading_cards(device, READING_TITLES, settings)
+            )
+        # Extras: banner/gauges/countdown on top whatever the
+        # order pick (a warning buried under graphs is no
+        # warning); 30-day stats under the readings.
+        cards = (
+            _extra_top_cards(device, settings)
+            + cards
+            + _long_term_stats_cards(device, READING_TITLES, settings)
+        )
         views.append(
             {
                 "title": device["name"],
@@ -247,36 +705,84 @@ def _seneye_style_views(devices: list[dict]) -> list[dict]:
     return views
 
 
-def _compact_views(devices: list[dict]) -> list[dict]:
+def _compact_views(
+    devices: list[dict], settings: DashboardSettings
+) -> list[dict]:
+    # Compact has no spectrum cards (tiles + one graph is the
+    # form); the spectrum show/hide pick is ignored here, unless
+    # Big spectrum is on, which brings the spectrum into Compact
+    # too. Header off drops the tile over the temperature graph;
+    # the tile grid itself always shows current values.
     views = []
     for index, device in enumerate(devices):
         entities = device["entities"]
-        tiles = [
-            {
-                "type": "tile",
-                "entity": entities[key],
-                "name": READING_TITLES[key],
-            }
-            for key in READING_TITLES
-            if key in entities
-        ]
-        cards: list[dict] = []
-        if tiles:
-            cards.append(
+
+        def tiles(keys):
+            return [
                 {
-                    "type": "grid",
-                    "title": device["name"],
-                    "columns": 2,
-                    "square": False,
-                    "cards": tiles,
+                    "type": "tile",
+                    "entity": entities[key],
+                    "name": READING_TITLES[key],
                 }
-            )
-        status = _status_card(device)
-        if status:
-            cards.append(status)
-        # One small graph: temperature is the reading people glance at.
-        if "temperature" in entities:
-            cards.append(_reading_card(device, "temperature"))
+                for key in keys
+                if key in entities and settings.shows(key)
+            ]
+
+        def grid(title, tile_cards):
+            return {
+                "type": "grid",
+                "title": title,
+                "columns": 2,
+                "square": False,
+                "cards": tile_cards,
+            }
+
+        status = (
+            _status_card(device) if settings.shows("status") else None
+        )
+        temp_graph = (
+            [_reading_card(device, "temperature", settings)]
+            if "temperature" in entities
+            and settings.shows("temperature")
+            else []
+        )
+        if settings.order == "water":
+            cards = []
+            if tiles(WATER_KEYS):
+                cards.append(grid(device["name"], tiles(WATER_KEYS)))
+            cards.extend(temp_graph)
+            if tiles(LIGHT_KEYS):
+                cards.append(grid("Light", tiles(LIGHT_KEYS)))
+            if status:
+                cards.append(status)
+        elif settings.order == "light":
+            cards = []
+            if tiles(LIGHT_KEYS):
+                cards.append(grid("Light", tiles(LIGHT_KEYS)))
+            if tiles(WATER_KEYS):
+                cards.append(grid(device["name"], tiles(WATER_KEYS)))
+            cards.extend(temp_graph)
+            if status:
+                cards.append(status)
+        else:
+            # Default, exactly the v0.3.9 compact layout.
+            cards = []
+            if tiles(READING_TITLES):
+                cards.append(grid(device["name"], tiles(READING_TITLES)))
+            if status:
+                cards.append(status)
+            cards.extend(temp_graph)
+        spectrum = (
+            _spectrum_cards(device, settings)
+            if settings.big_spectrum and settings.shows("spectrum")
+            else []
+        )
+        cards = (
+            _extra_top_cards(device, settings)
+            + cards
+            + spectrum
+            + _long_term_stats_cards(device, READING_TITLES, settings)
+        )
         views.append(
             {
                 "title": device["name"],
@@ -300,44 +806,76 @@ def _statistics_card(title: str, entity_id: str) -> dict:
     }
 
 
-def _grouped_views(devices: list[dict]) -> list[dict]:
+def _grouped_views(
+    devices: list[dict], settings: DashboardSettings
+) -> list[dict]:
+    # Order picks which view comes first; "water" also moves the
+    # status card below the water graphs. Graph hours applies to
+    # the history graphs only, not the 7-day statistics graphs.
     views = []
     for index, device in enumerate(devices):
         entities = device["entities"]
-        water_cards = []
-        status = _status_card(device)
-        if status:
-            water_cards.append(status)
-        water_cards.extend(_reading_cards(device, WATER_KEYS))
-        water_cards.extend(
-            _statistics_card(READING_TITLES[key], entities[key])
-            for key in WATER_KEYS
-            if key in entities
+        status = (
+            _status_card(device) if settings.shows("status") else None
         )
-        views.append(
-            {
-                "title": f"{device['name']} water",
-                "path": f"tank-{index}-water",
-                "icon": "mdi:water",
-                "cards": water_cards,
-            }
-        )
-        light_cards = _reading_cards(device, LIGHT_KEYS)
-        light_cards.extend(_spectrum_cards(device))
-        light_cards.extend(
-            _statistics_card(READING_TITLES[key], entities[key])
-            for key in LIGHT_KEYS
-            if key in entities
-        )
-        if light_cards:
-            views.append(
-                {
-                    "title": f"{device['name']} light",
-                    "path": f"tank-{index}-light",
-                    "icon": "mdi:lightbulb-outline",
-                    "cards": light_cards,
-                }
+        water_readings = _reading_cards(device, WATER_KEYS, settings)
+        # Long-term stats replaces the 7-day trends in Grouped
+        # (30-day cards under the readings would duplicate them).
+        if settings.long_term_stats:
+            water_stats = _long_term_stats_cards(
+                device, WATER_KEYS, settings
             )
+        else:
+            water_stats = [
+                _statistics_card(READING_TITLES[key], entities[key])
+                for key in WATER_KEYS
+                if key in entities and settings.shows(key)
+            ]
+        if settings.order == "water":
+            water_cards = water_readings + water_stats
+            if status:
+                water_cards.append(status)
+        else:
+            water_cards = (
+                ([status] if status else [])
+                + water_readings
+                + water_stats
+            )
+        water_cards = _extra_top_cards(device, settings) + water_cards
+        water_view = {
+            "title": f"{device['name']} water",
+            "path": f"tank-{index}-water",
+            "icon": "mdi:water",
+            "cards": water_cards,
+        }
+        light_cards = _reading_cards(device, LIGHT_KEYS, settings)
+        if settings.shows("spectrum"):
+            light_cards.extend(_spectrum_cards(device, settings))
+        if settings.long_term_stats:
+            light_cards.extend(
+                _long_term_stats_cards(device, LIGHT_KEYS, settings)
+            )
+        else:
+            light_cards.extend(
+                _statistics_card(READING_TITLES[key], entities[key])
+                for key in LIGHT_KEYS
+                if key in entities and settings.shows(key)
+            )
+        light_view = None
+        if light_cards:
+            light_view = {
+                "title": f"{device['name']} light",
+                "path": f"tank-{index}-light",
+                "icon": "mdi:lightbulb-outline",
+                "cards": light_cards,
+            }
+        if settings.order == "light" and light_view is not None:
+            views.append(light_view)
+            views.append(water_view)
+        else:
+            views.append(water_view)
+            if light_view is not None:
+                views.append(light_view)
     return views
 
 
@@ -356,16 +894,26 @@ def _config_hash(config: dict) -> str:
 
 
 def build_dashboard_config(
-    form: str, entry_id: str, devices: list[dict]
+    form: str,
+    entry_id: str,
+    devices: list[dict],
+    settings: DashboardSettings | None = None,
 ) -> dict:
     """Generated Lovelace config for one form and the real devices.
 
     ``devices`` is [{"name": tank name, "entities": {key: entity_id}}]
     with entity IDs already resolved from the entity registry.
+    No settings = the defaults = the v0.3.9 dashboard plus the
+    out-of-range banner conditional (invisible in range).
     """
+    settings = settings or DashboardSettings()
+    views = _BUILDERS[form](devices, settings)
+    compare = _compare_view(devices, settings)
+    if compare is not None:
+        views.append(compare)
     config: dict[str, Any] = {
         "title": DASHBOARD_TITLE,
-        "views": _BUILDERS[form](devices),
+        "views": views,
     }
     config[_MARKER] = {
         "form": form,
@@ -449,15 +997,28 @@ def _entity_id(hass, domain: str, unique_id: str) -> str | None:
     return registry.async_get_entity_id(domain, DOMAIN, unique_id)
 
 
-def _devices_with_entities(hass, entry, coordinator) -> list[dict] | None:
+def _devices_with_entities(
+    hass, entry, coordinator, settings: DashboardSettings
+) -> list[dict] | None:
     """Real devices + entity IDs, or None if entities not ready yet."""
     data = getattr(coordinator, "data", None) or {}
     devices = []
     for device_id, device in data.items():
         entities: dict[str, str] = {}
-        # Readings are the point of the dashboard: if any reading
-        # entity is not registered yet, wait and retry rather than
-        # saving a dashboard with holes in it.
+        # Readings are the point of the dashboard: if a needed
+        # reading entity is not registered yet, wait and retry
+        # rather than saving a dashboard with holes in it.
+        # Needed = shown, or used by an extra card (banner and
+        # gauges judge water readings even when their graph is
+        # hidden; compare overlays temperature/pH). A hidden,
+        # unused reading never blocks the dashboard.
+        def _needed(key: str) -> bool:
+            if settings.shows(key):
+                return True
+            if key in RANGE_LINES and (settings.banner or settings.gauges):
+                return True
+            return settings.tank_compare and key in ("temperature", "ph")
+
         for key in device.readings:
             if key not in READING_TITLES:
                 continue
@@ -465,20 +1026,48 @@ def _devices_with_entities(hass, entry, coordinator) -> list[dict] | None:
                 hass, "sensor", f"{entry.unique_id}_{device_id}_{key}"
             )
             if entity_id is None:
-                return None
+                if _needed(key):
+                    return None
+                continue
             entities[key] = entity_id
         # Safe-zone line entities, when graph ranges are on.
         # Same retry rule as readings: a line entity not
         # registered yet means wait, not a dashboard with the
         # lines missing. Ranges off: never referenced, even if
         # old line entities still sit in the registry.
-        if validate_graph_ranges(
+        preset = validate_graph_ranges(
             entry.options.get(CONF_GRAPH_RANGES)
-        ) != "off":
+        )
+        range_values: dict[str, float] = {}
+        if preset != "off":
+            temperature_unit = validate_temperature_unit(
+                entry.options.get(CONF_TEMPERATURE_UNIT)
+            )
             for reading_key, line_keys in RANGE_LINES.items():
                 if reading_key not in device.readings:
                     continue
+                # Line entities are referenced by the graph
+                # overlay (shown reading, overlay on), the
+                # banner and the gauges. Referenced but not
+                # registered yet: wait and retry. Unreferenced
+                # lines never block the dashboard and are left
+                # untouched in the registry.
+                referenced = settings.banner or settings.gauges or (
+                    settings.shows(reading_key)
+                    and settings.overlays_lines(reading_key)
+                )
                 for line_key in line_keys:
+                    # Current values (preset + tweaks) in display
+                    # units, for static gauge segments.
+                    range_values[line_key] = to_display(
+                        line_key,
+                        range_value(
+                            coordinator, device_id, line_key, preset
+                        ),
+                        temperature_unit,
+                    )
+                    if not referenced:
+                        continue
                     entity_id = _entity_id(
                         hass,
                         "sensor",
@@ -501,7 +1090,8 @@ def _devices_with_entities(hass, entry, coordinator) -> list[dict] | None:
         ) == "on":
             spectrum = getattr(coordinator, "spectrum", None) or {}
             expect_spectrum = (
-                device_id in spectrum
+                (settings.shows("spectrum") or settings.big_spectrum)
+                and device_id in spectrum
                 and ("par" in device.readings or "lux" in device.readings)
             )
             for key in SPECTRUM_KEYS:
@@ -538,7 +1128,11 @@ def _devices_with_entities(hass, entry, coordinator) -> list[dict] | None:
             if entity_id is not None:
                 entities[key] = entity_id
         devices.append(
-            {"name": device.description or "Seneye", "entities": entities}
+            {
+                "name": device.description or "Seneye",
+                "entities": entities,
+                "range_values": range_values,
+            }
         )
     return devices
 
@@ -638,13 +1232,18 @@ async def async_sync_dashboard(hass, entry, coordinator) -> bool:
             return await _async_delete_managed(
                 hass, entry, dashboards, url_path
             )
-        devices = _devices_with_entities(hass, entry, coordinator)
+        settings = DashboardSettings.from_options(entry.options)
+        devices = _devices_with_entities(
+            hass, entry, coordinator, settings
+        )
         if devices is None:
             _LOGGER.debug("Seneye entities not registered yet; retrying")
             return False
         if not devices:
             return False
-        config = build_dashboard_config(form, entry.entry_id, devices)
+        config = build_dashboard_config(
+            form, entry.entry_id, devices, settings
+        )
         existing = dashboards.get(url_path)
         if existing is not None:
             current = await _async_load_existing(existing)
@@ -725,6 +1324,13 @@ async def async_remove_dashboard(hass, entry) -> None:
 def _device_signature(coordinator) -> tuple:
     data = getattr(coordinator, "data", None) or {}
     spectrum = getattr(coordinator, "spectrum", None) or {}
+    # Range tweaks ride along: gauge segments are static card
+    # config, so changing a range number must rebuild the
+    # dashboard for the colours to follow. (The banner and the
+    # graph lines compare against the line entities live and
+    # need no rebuild; a rebuild with no gauge change saves
+    # nothing, the config hash already matches.)
+    range_values = getattr(coordinator, "range_values", None) or {}
     return (
         tuple(
             sorted(
@@ -733,6 +1339,14 @@ def _device_signature(coordinator) -> tuple:
             )
         ),
         tuple(sorted(str(device_id) for device_id in spectrum)),
+        tuple(
+            sorted(
+                (str(device_id), str(line_key), float(value))
+                for (device_id, line_key), value in range_values.items()
+                if isinstance(value, (int, float))
+                and not isinstance(value, bool)
+            )
+        ),
     )
 
 

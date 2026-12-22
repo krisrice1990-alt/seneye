@@ -15,13 +15,14 @@ account. No YAML, no Node-RED, no copying templates.
 > Not affiliated with Seneye. This is a community integration.
 > Seneye readings are for monitoring and trends, not lab measurement.
 
-## Status: unproven, needs testing
+## Status: partly proven, more testing welcome
 
-This integration is **not yet proven on a real Seneye account or
-real Seneye hardware**. It was built from Seneye's documented API
-and the Seneye app, and it passes offline tests, but no Seneye
-owner has confirmed it working live yet. That includes the
-Maintenance switch and Activate slide controls.
+A tester has confirmed readings, the automatic dashboard and
+the graph range lines working on a real Reef tank (Home
+Assistant 2026.12.3). The spectrum login fix and the new
+dashboard settings have not been confirmed on real hardware
+yet, and neither have the Maintenance switch and Activate
+slide controls.
 
 If you own a Seneye, testing is needed and **logs are welcome**:
 install it, check the readings against seneye.me, and report what
@@ -34,8 +35,11 @@ Check any log before posting it anyway.
 
 ## What it does not support
 
-- **Not proven yet.** No Seneye owner has confirmed this working
-  on a real account or real hardware. Owner testing is needed.
+- **Partly proven.** A tester has confirmed readings, the
+  automatic dashboard and the graph range lines working on a
+  real Reef tank (Home Assistant 2026.12.3). The spectrum
+  login fix and the new dashboard settings have not been
+  confirmed on real hardware yet.
 - **No direct USB or local connection to the monitor.** The monitor
   must already be uploading to Seneye through a Seneye Web Server
   or the Seneye app. This integration reads Seneye's cloud API.
@@ -194,6 +198,71 @@ Configure → Dashboard**:
 
 Changing the pick rebuilds the dashboard in the new layout. A tank
 added to your Seneye account gets its own tab automatically.
+
+### Dashboard settings
+
+More picks in **Settings → Devices & services → Seneye →
+Configure**. Every default below is the dashboard as it was
+before these settings existed, except the out-of-range warning,
+which is on by default and invisible while readings are in
+range; changing one rebuilds the generated dashboard for every
+tank. A dashboard you edited yourself is still never touched.
+
+- **Dashboard graph hours** — 12, 24 (default), 48 or 72 hours
+  on the reading graphs and the spectrum RGB graph, in every
+  layout. The Grouped 7-day trend graphs do not change.
+- **Dashboard cards shown** — tick which cards show: Status,
+  Light spectrum, and each reading. Unticking a reading hides
+  its card only; the sensor still exists and records history.
+  Unticking Light spectrum hides its cards only — the **Light
+  spectrum** option below still controls the website fetch.
+  Compact has no spectrum cards, so that tick does nothing
+  there.
+- **Dashboard card order** — Status first (default), Water
+  first, or Light first. In Grouped it picks which view opens
+  first (Water also moves status below the water graphs). In
+  Compact, Water/Light split the tiles into water and light
+  grids.
+- **Dashboard header reading** — current reading over each
+  graph (default), or plain graph titles. Compact tiles always
+  show current values; this only affects the graph header.
+- **Dashboard range lines** — safe-zone lines on all graphs
+  (default), water graphs only, or none. This hides lines on
+  the dashboard only: your range preset and tweaked numbers
+  stay, and turning lines back on brings them straight back.
+  Only water readings have lines today, so All and Water draw
+  the same lines for now.
+
+Extra cards, each its own on/off pick, so you can make the
+dashboard the way you want:
+
+- **Dashboard out-of-range warning** — on by default. A warning
+  card at the top of each tank that only appears while
+  temperature, pH, NH3 or O2 is outside its safe range; while
+  everything is fine it is invisible. It follows your tweaked
+  range numbers, and hiding a reading's graph never hides its
+  warning. Needs **Graph ranges** on: with ranges Off there is
+  nothing to judge against, so no warning shows.
+- **Dashboard gauges** — off by default. Dial gauges for
+  temperature, pH, NH3 and O2, green inside the safe range and
+  red outside. The colours follow your range numbers —
+  changing a number rebuilds the dashboard. Needs **Graph
+  ranges** on. There is no NH4 gauge: NH4 safety depends on pH
+  and temperature, which the NH3 gauge already covers.
+- **Dashboard slide countdown** — off by default. A big slide
+  days-left dial at the top of each tank, red under 7 days.
+- **Dashboard 30-day trends** — off by default. 30-day trend
+  graphs under the readings. In Grouped they replace the 7-day
+  trends instead of duplicating them.
+- **Dashboard tank compare** — off by default. An extra Compare
+  tab with every tank's temperature and pH on shared graphs.
+  Only appears when you have more than one tank.
+- **Dashboard big spectrum** — off by default. The spectrum
+  curve with the red/green/blue numbers as tiles under it.
+  Only shows once spectrum data exists, and needs the Light
+  spectrum card ticked under Dashboard cards. It brings the
+  spectrum into the Compact layout too (Compact normally has
+  no spectrum cards).
 
 ### Graph ranges (safe-zone lines)
 

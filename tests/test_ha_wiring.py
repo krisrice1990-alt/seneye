@@ -161,6 +161,7 @@ def _install_stubs():
 
     class SelectSelectorMode(enum.Enum):
         DROPDOWN = "dropdown"
+        LIST = "list"
 
     class TextSelectorType(enum.Enum):
         EMAIL = "email"
@@ -776,6 +777,17 @@ class WiringTests(unittest.TestCase):
             "dashboard_form",
             "graph_ranges",
             "spectrum",
+            "dashboard_graph_hours",
+            "dashboard_cards",
+            "dashboard_card_order",
+            "dashboard_header",
+            "dashboard_range_lines",
+            "dashboard_alert_banner",
+            "dashboard_gauges",
+            "dashboard_slide_countdown",
+            "dashboard_long_term_stats",
+            "dashboard_tank_compare",
+            "dashboard_big_spectrum",
         }
         texts = []
         for name in ("strings.json", "translations/en.json"):
@@ -1175,6 +1187,658 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(created["data"]["dashboard_form"], "seneye")
         self.assertEqual(const.validate_dashboard_form(None), "seneye")
         self.assertEqual(const.validate_dashboard_form("none"), "none")
+
+    def _full_devices(self):
+        keys = (
+            list(dashboard_mod.READING_TITLES)
+            + list(dashboard_mod.STATUS_KEYS)
+            + list(dashboard_mod.PROBLEM_KEYS)
+            + list(dashboard_mod.SPECTRUM_KEYS)
+            + ["spectrum_curve"]
+            + list(const.RANGE_LINE_KEYS)
+        )
+        return [
+            {
+                "name": name,
+                "entities": {
+                    key: f"sensor.{slug}_{key}" for key in keys
+                },
+            }
+            for name, slug in (("Reef 6 Foot", "reef"), ("Home", "home"))
+        ]
+
+    def _settings(self, **options):
+        return dashboard_mod.DashboardSettings.from_options(options)
+
+    def test_dashboard_settings_defaults_identical(self):
+        # Defaults reproduce the v0.3.9 dashboard exactly, all
+        # forms, multi-tank: no settings, empty options, and
+        # explicit defaults all build the same config.
+        devices = self._full_devices()
+        explicit = self._settings(
+            dashboard_graph_hours=24,
+            dashboard_cards=list(const.DASHBOARD_CARD_KEYS),
+            dashboard_card_order="status",
+            dashboard_header="on",
+            dashboard_range_lines="all",
+            dashboard_alert_banner="on",
+            dashboard_gauges="off",
+            dashboard_slide_countdown="off",
+            dashboard_long_term_stats="off",
+            dashboard_tank_compare="off",
+            dashboard_big_spectrum="off",
+        )
+        for form in ("seneye", "compact", "grouped"):
+            plain = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices
+            )
+            self.assertEqual(
+                plain,
+                dashboard_mod.build_dashboard_config(
+                    form, "entry-1", devices, self._settings()
+                ),
+                form,
+            )
+            self.assertEqual(
+                plain,
+                dashboard_mod.build_dashboard_config(
+                    form, "entry-1", devices, explicit
+                ),
+                form,
+            )
+        # Corrupt stored options fall back to the defaults.
+        corrupt = self._settings(
+            dashboard_graph_hours="soon",
+            dashboard_cards="everything",
+            dashboard_card_order="sideways",
+            dashboard_header="maybe",
+            dashboard_range_lines="some",
+            dashboard_alert_banner="loud",
+            dashboard_gauges="yes",
+            dashboard_slide_countdown=1,
+            dashboard_long_term_stats=None,
+            dashboard_tank_compare="both",
+            dashboard_big_spectrum="huge",
+        )
+        self.assertEqual(corrupt, dashboard_mod.DashboardSettings())
+        # The banner is the only default extra: turning it off
+        # removes exactly the conditional cards, nothing else.
+        for form in ("seneye", "compact", "grouped"):
+            default = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices
+            )
+            conditionals = [
+                card
+                for view in default["views"]
+                for card in view["cards"]
+                if card["type"] == "conditional"
+            ]
+            self.assertEqual(len(conditionals), 2, form)
+            no_banner = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices,
+                self._settings(dashboard_alert_banner="off"),
+            )
+            self.assertNotIn("conditional", str(no_banner), form)
+
+    def test_dashboard_graph_hours(self):
+        devices = self._full_devices()
+        for hours in (12, 48, 72):
+            config = dashboard_mod.build_dashboard_config(
+                "seneye", "entry-1", devices,
+                self._settings(dashboard_graph_hours=str(hours)),
+            )
+            graphs = [
+                card
+                for view in config["views"]
+                for card in view["cards"]
+                for card in (
+                    card["cards"]
+                    if card["type"] == "vertical-stack"
+                    else [card]
+                )
+                if card["type"] == "history-graph"
+            ]
+            self.assertTrue(graphs)
+            self.assertTrue(
+                all(g["hours_to_show"] == hours for g in graphs)
+            )
+        # Grouped statistics graphs keep 7 days whatever hours says.
+        grouped = dashboard_mod.build_dashboard_config(
+            "grouped", "entry-1", devices,
+            self._settings(dashboard_graph_hours=72),
+        )
+        stats = [
+            card
+            for view in grouped["views"]
+            for card in view["cards"]
+            if card["type"] == "statistics-graph"
+        ]
+        self.assertTrue(all(c["days_to_show"] == 7 for c in stats))
+
+    def test_dashboard_cards_show_hide(self):
+        devices = self._full_devices()
+        shown = [
+            key for key in const.DASHBOARD_CARD_KEYS
+            if key not in ("status", "spectrum", "par", "kelvin")
+        ]
+        for form in ("seneye", "compact", "grouped"):
+            config = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices,
+                self._settings(dashboard_cards=shown),
+            )
+            text = str(config)
+            self.assertNotIn("status", text.replace(
+                "seneye_managed", ""), form)
+            self.assertNotIn("_par", text, form)
+            self.assertNotIn("_kelvin", text, form)
+            self.assertNotIn("spectrum_curve", text, form)
+            self.assertIn("_temperature", text, form)
+        # Empty tick list honoured: no ticked cards, views still
+        # per tank. The banner is its own pick and still shows;
+        # banner off too means truly empty views.
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(dashboard_cards=[]),
+        )
+        self.assertEqual(
+            [len(v["cards"]) for v in config["views"]], [1, 1]
+        )
+        self.assertTrue(all(
+            v["cards"][0]["type"] == "conditional"
+            for v in config["views"]
+        ))
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(
+                dashboard_cards=[], dashboard_alert_banner="off"
+            ),
+        )
+        self.assertEqual(
+            [len(v["cards"]) for v in config["views"]], [0, 0]
+        )
+        self.assertEqual(const.validate_dashboard_cards([]), ())
+        self.assertEqual(
+            const.validate_dashboard_cards(["ph", "bogus", "status"]),
+            ("status", "ph"),
+        )
+
+    def test_dashboard_card_order(self):
+        devices = self._full_devices()
+        water = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(dashboard_card_order="water"),
+        )
+        # Banner always on top; the ordered blocks follow it.
+        self.assertEqual(
+            water["views"][0]["cards"][0]["type"], "conditional"
+        )
+        first = water["views"][0]["cards"][1]
+        self.assertIn(
+            "reef_temperature", str(first)
+        )
+        light = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(dashboard_card_order="light"),
+        )
+        self.assertEqual(
+            light["views"][0]["cards"][0]["type"], "conditional"
+        )
+        self.assertEqual(
+            light["views"][0]["cards"][1]["type"], "picture-entity"
+        )
+        grouped = dashboard_mod.build_dashboard_config(
+            "grouped", "entry-1", devices,
+            self._settings(dashboard_card_order="light"),
+        )
+        self.assertEqual(grouped["views"][0]["title"], "Reef 6 Foot light")
+        compact = dashboard_mod.build_dashboard_config(
+            "compact", "entry-1", devices,
+            self._settings(dashboard_card_order="light"),
+        )
+        self.assertEqual(
+            compact["views"][0]["cards"][0]["type"], "conditional"
+        )
+        grid = compact["views"][0]["cards"][1]
+        self.assertEqual(grid["title"], "Light")
+        self.assertTrue(
+            all("lux" in c["entity"] or "par" in c["entity"]
+                or "kelvin" in c["entity"] or "light" in c["entity"]
+                for c in grid["cards"])
+        )
+
+    def test_dashboard_header_off(self):
+        devices = self._full_devices()
+        for form in ("seneye", "grouped", "compact"):
+            config = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices,
+                self._settings(dashboard_header="off"),
+            )
+            graphs = [
+                card
+                for view in config["views"]
+                for card in view["cards"]
+                if card["type"] == "history-graph"
+            ]
+            self.assertTrue(graphs, form)
+            self.assertTrue(all("title" in g for g in graphs), form)
+            stacks = [
+                card
+                for view in config["views"]
+                for card in view["cards"]
+                if card["type"] == "vertical-stack"
+            ]
+            self.assertEqual(stacks, [], form)
+
+    def test_dashboard_range_lines_overlay(self):
+        devices = self._full_devices()
+        none = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(dashboard_range_lines="none"),
+        )
+        # Overlay lines gone from graphs. The banner still
+        # references the line entities as thresholds: hiding
+        # graph lines never hides the warning.
+        self.assertNotIn("Safe min", str(none))
+        graphs = [
+            card
+            for view in none["views"]
+            for card in view["cards"]
+            for card in (
+                card["cards"]
+                if card["type"] == "vertical-stack"
+                else [card]
+            )
+            if card["type"] == "history-graph"
+            and card.get("title") != "Light spectrum RGB"
+        ]
+        self.assertTrue(all(
+            len(g["entities"]) == 1 for g in graphs
+        ))
+        self.assertIn("reef_temperature_safe_min", str(none))
+        for pick in ("all", "water"):
+            config = dashboard_mod.build_dashboard_config(
+                "seneye", "entry-1", devices,
+                self._settings(dashboard_range_lines=pick),
+            )
+            self.assertIn("reef_temperature_safe_min", str(config))
+
+    def test_options_flow_saves_dashboard_settings(self):
+        entry = FakeEntry(options={})
+        flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
+        created = asyncio.run(flow.async_step_init({
+            "dashboard_graph_hours": "48",
+            "dashboard_cards": ["status", "temperature", "bogus"],
+            "dashboard_card_order": "water",
+            "dashboard_header": "off",
+            "dashboard_range_lines": "none",
+        }))
+        data = created["data"]
+        self.assertEqual(data["dashboard_graph_hours"], 48)
+        self.assertEqual(
+            data["dashboard_cards"], ["status", "temperature"]
+        )
+        self.assertEqual(data["dashboard_card_order"], "water")
+        self.assertEqual(data["dashboard_header"], "off")
+        self.assertEqual(data["dashboard_range_lines"], "none")
+        created = asyncio.run(flow.async_step_init({}))
+        data = created["data"]
+        self.assertEqual(data["dashboard_graph_hours"], 24)
+        self.assertEqual(
+            data["dashboard_cards"], list(const.DASHBOARD_CARD_KEYS)
+        )
+        self.assertEqual(data["dashboard_card_order"], "status")
+        self.assertEqual(data["dashboard_header"], "on")
+        self.assertEqual(data["dashboard_range_lines"], "all")
+
+    def _cards(self, config, view=0):
+        return config["views"][view]["cards"]
+
+    def test_dashboard_alert_banner(self):
+        devices = self._full_devices()
+        for form in ("seneye", "compact", "grouped"):
+            config = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices
+            )
+            banner = self._cards(config)[0]
+            self.assertEqual(banner["type"], "conditional", form)
+            conditions = banner["conditions"][0]["conditions"]
+            self.assertEqual(banner["conditions"][0]["condition"], "or")
+            # Live thresholds: reading vs its safe-line entity.
+            self.assertIn(
+                {
+                    "condition": "numeric_state",
+                    "entity_id": "sensor.reef_temperature",
+                    "below": "sensor.reef_temperature_safe_min",
+                },
+                conditions,
+            )
+            self.assertIn(
+                {
+                    "condition": "numeric_state",
+                    "entity_id": "sensor.reef_nh3",
+                    "above": "sensor.reef_nh3_safe_max",
+                },
+                conditions,
+            )
+            self.assertEqual(len(conditions), 6, form)
+            content = banner["card"]["content"]
+            self.assertIn("out of safe range", content)
+            self.assertIn("Temperature low", content)
+            self.assertIn("Oxygen (O2) low", content)
+        # Off: no conditional anywhere.
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(dashboard_alert_banner="off"),
+        )
+        self.assertNotIn("conditional", str(config))
+        # No line entities (Graph ranges Off): no banner, rest
+        # of the dashboard intact.
+        plain = [{
+            "name": "Reef",
+            "entities": {
+                key: f"sensor.reef_{key}"
+                for key in dashboard_mod.READING_TITLES
+            },
+        }]
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", plain
+        )
+        self.assertNotIn("conditional", str(config))
+        self.assertEqual(len(self._cards(config)), 9)
+
+    def test_dashboard_gauges_and_countdown(self):
+        devices = self._full_devices()
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(
+                dashboard_gauges="on",
+                dashboard_slide_countdown="on",
+            ),
+        )
+        gauges = [
+            c for c in self._cards(config) if c["type"] == "gauge"
+        ]
+        self.assertEqual(
+            [g["name"] for g in gauges],
+            ["Temperature", "pH", "Ammonia (NH3)", "Oxygen (O2)",
+             "Slide countdown"],
+        )
+        temp = gauges[0]
+        # Reef preset fallback segments: red/green/red at 24/27.
+        self.assertEqual(
+            [(seg["from"], seg["color"]) for seg in temp["segments"]
+             if seg["color"] == dashboard_mod._GAUGE_GREEN],
+            [(24.0, dashboard_mod._GAUGE_GREEN)],
+        )
+        self.assertEqual(temp["segments"][2]["from"], 27.0)
+        countdown = gauges[-1]
+        self.assertEqual(countdown["entity"], "sensor.reef_slide_days_left")
+        self.assertEqual(
+            [seg["from"] for seg in countdown["segments"]], [0, 7, 14]
+        )
+        self.assertEqual(
+            countdown["segments"][0]["color"],
+            dashboard_mod._GAUGE_RED,
+        )
+        # Tweaked range values move the segments.
+        devices[0]["range_values"] = {
+            "temperature_safe_min": 25.0,
+            "temperature_safe_max": 26.0,
+            "ph_safe_min": 7.8,
+            "ph_safe_max": 8.5,
+            "nh3_safe_max": 0.02,
+            "o2_safe_min": 6.5,
+        }
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(dashboard_gauges="on"),
+        )
+        temp = [
+            c for c in self._cards(config)
+            if c["type"] == "gauge" and c["name"] == "Temperature"
+        ][0]
+        self.assertEqual(temp["segments"][1]["from"], 25.0)
+        self.assertEqual(temp["segments"][2]["from"], 26.0)
+        # Hidden reading: no gauge for it. No line entities
+        # (ranges Off): no gauges at all.
+        shown = [
+            key for key in const.DASHBOARD_CARD_KEYS if key != "ph"
+        ]
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(
+                dashboard_gauges="on", dashboard_cards=shown
+            ),
+        )
+        names = [
+            c["name"] for c in self._cards(config)
+            if c["type"] == "gauge"
+        ]
+        self.assertNotIn("pH", names)
+        plain = [{
+            "name": "Reef",
+            "entities": {
+                key: f"sensor.reef_{key}"
+                for key in dashboard_mod.READING_TITLES
+            },
+        }]
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", plain,
+            self._settings(
+                dashboard_gauges="on",
+                dashboard_slide_countdown="on",
+            ),
+        )
+        self.assertNotIn("gauge", str(config))
+
+    def test_dashboard_gauges_zero_range_not_degenerate(self):
+        # Range numbers tweaked to 0 (or min == max) must not
+        # build a gauge with min == max, which HA cannot draw.
+        devices = self._full_devices()
+        devices[0]["range_values"] = {
+            "temperature_safe_min": 25.0,
+            "temperature_safe_max": 25.0,
+            "ph_safe_min": 8.0,
+            "ph_safe_max": 8.0,
+            "nh3_safe_max": 0.0,
+            "o2_safe_min": 0.0,
+        }
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(dashboard_gauges="on"),
+        )
+        gauges = [
+            c for c in self._cards(config) if c["type"] == "gauge"
+        ]
+        self.assertEqual(len(gauges), 4)
+        for gauge in gauges:
+            self.assertGreater(
+                gauge["max"], gauge["min"], gauge["name"]
+            )
+        by_name = {g["name"]: g for g in gauges}
+        self.assertGreater(by_name["Ammonia (NH3)"]["max"], 0)
+        self.assertGreater(by_name["Oxygen (O2)"]["max"], 0)
+
+    def test_dashboard_long_term_stats(self):
+        devices = self._full_devices()
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(dashboard_long_term_stats="on"),
+        )
+        stats = [
+            c for c in self._cards(config)
+            if c["type"] == "statistics-graph"
+        ]
+        self.assertEqual(len(stats), 9)
+        self.assertTrue(all(c["days_to_show"] == 30 for c in stats))
+        self.assertTrue(all(c["period"] == "day" for c in stats))
+        self.assertTrue(all(
+            c["stat_types"] == ["mean", "min", "max"] for c in stats
+        ))
+        # Under the readings: stats come after the last graph.
+        types = [c["type"] for c in self._cards(config)]
+        self.assertEqual(types[-9:], ["statistics-graph"] * 9)
+        # Grouped: 30-day replaces 7-day, no duplicates.
+        grouped = dashboard_mod.build_dashboard_config(
+            "grouped", "entry-1", devices,
+            self._settings(dashboard_long_term_stats="on"),
+        )
+        stats = [
+            c
+            for view in grouped["views"][:2]
+            for c in view["cards"]
+            if c["type"] == "statistics-graph"
+        ]
+        self.assertTrue(stats)
+        self.assertTrue(all(c["days_to_show"] == 30 for c in stats))
+        # Default off: no 30-day cards in seneye form.
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices
+        )
+        self.assertNotIn("30 days", str(config))
+
+    def test_dashboard_tank_compare(self):
+        devices = self._full_devices()
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(dashboard_tank_compare="on"),
+        )
+        self.assertEqual(
+            [v["title"] for v in config["views"]],
+            ["Reef 6 Foot", "Home", "Compare"],
+        )
+        compare = config["views"][-1]
+        self.assertEqual(
+            [c["title"] for c in compare["cards"]],
+            ["Temperature compare", "pH compare"],
+        )
+        self.assertEqual(
+            [e["name"] for e in compare["cards"][0]["entities"]],
+            ["Reef 6 Foot", "Home"],
+        )
+        # Single tank: no-op. Default off: no compare view.
+        single = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices[:1],
+            self._settings(dashboard_tank_compare="on"),
+        )
+        self.assertEqual(len(single["views"]), 1)
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices
+        )
+        self.assertNotIn("Compare", str(config["views"][-1]["title"]))
+
+    def test_dashboard_big_spectrum(self):
+        devices = self._full_devices()
+        for form in ("seneye", "compact", "grouped"):
+            config = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices,
+                self._settings(dashboard_big_spectrum="on"),
+            )
+            text = str(config)
+            self.assertIn("spectrum_curve", text, form)
+            self.assertIn("light_red", text, form)
+            stacks = [
+                c
+                for view in config["views"]
+                for c in view["cards"]
+                if c["type"] == "vertical-stack"
+                and any(
+                    sub["type"] == "horizontal-stack"
+                    for sub in c["cards"]
+                )
+            ]
+            self.assertTrue(stacks, form)
+            tiles = stacks[0]["cards"][1]["cards"]
+            self.assertEqual(
+                [t["name"] for t in tiles], ["Red", "Green", "Blue"]
+            )
+        # Compact without big spectrum: still no spectrum cards.
+        config = dashboard_mod.build_dashboard_config(
+            "compact", "entry-1", devices
+        )
+        self.assertNotIn("spectrum_curve", str(config))
+        # No spectrum entities: big pick adds nothing fake.
+        plain = [{
+            "name": "Reef",
+            "entities": {
+                key: f"sensor.reef_{key}"
+                for key in dashboard_mod.READING_TITLES
+            },
+        }]
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", plain,
+            self._settings(dashboard_big_spectrum="on"),
+        )
+        self.assertEqual(len(self._cards(config)), 9)
+
+    def test_options_flow_saves_dashboard_toggles(self):
+        entry = FakeEntry(options={})
+        flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
+        created = asyncio.run(flow.async_step_init({
+            "dashboard_alert_banner": "off",
+            "dashboard_gauges": "on",
+            "dashboard_slide_countdown": "on",
+            "dashboard_long_term_stats": "on",
+            "dashboard_tank_compare": "on",
+            "dashboard_big_spectrum": "on",
+        }))
+        data = created["data"]
+        self.assertEqual(data["dashboard_alert_banner"], "off")
+        for key in (
+            "dashboard_gauges",
+            "dashboard_slide_countdown",
+            "dashboard_long_term_stats",
+            "dashboard_tank_compare",
+            "dashboard_big_spectrum",
+        ):
+            self.assertEqual(data[key], "on", key)
+        created = asyncio.run(flow.async_step_init({}))
+        data = created["data"]
+        self.assertEqual(data["dashboard_alert_banner"], "on")
+        for key in (
+            "dashboard_gauges",
+            "dashboard_slide_countdown",
+            "dashboard_long_term_stats",
+            "dashboard_tank_compare",
+            "dashboard_big_spectrum",
+        ):
+            self.assertEqual(data[key], "off", key)
+        self.assertEqual(
+            const.validate_dashboard_toggle(
+                "dashboard_alert_banner", "junk"
+            ),
+            "on",
+        )
+        self.assertEqual(
+            const.validate_dashboard_toggle("dashboard_gauges", "junk"),
+            "off",
+        )
+
+    def test_sync_gauges_use_tweaked_range_values(self):
+        dashboards = {}
+        collection = _FakeCollection(dashboards)
+        hass = self._hass_with_lovelace(dashboards, collection)
+        entry = FakeEntry(options={"dashboard_gauges": "on"})
+        coordinator = self._coordinator()
+        coordinator.range_values = {("1", "temperature_safe_min"): 25.5}
+        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
+            hass, entry, coordinator
+        )))
+        saved = dashboards["seneye-entry-1"].config
+        gauges = [
+            c for c in saved["views"][0]["cards"]
+            if c["type"] == "gauge"
+        ]
+        self.assertEqual(len(gauges), 4)
+        temp = gauges[0]
+        self.assertEqual(temp["segments"][1]["from"], 25.5)
+        # A range tweak changes the sync signature, so the
+        # dashboard rebuilds and gauge colours follow.
+        before = dashboard_mod._device_signature(coordinator)
+        coordinator.range_values[("1", "temperature_safe_min")] = 26.0
+        self.assertNotEqual(
+            before, dashboard_mod._device_signature(coordinator)
+        )
 
     def test_sync_creates_then_updates_managed(self):
         dashboards = {}
