@@ -30,6 +30,7 @@ from .const import (
 )
 from .coordinator import SeneyeCoordinator
 from .dashboard import async_remove_dashboard, async_schedule_dashboard_sync
+from .frontend import async_register_card
 from .web import SeneyeWebClient
 
 _LOGGER = logging.getLogger(__name__)
@@ -44,8 +45,17 @@ PLATFORMS = [
 ]
 
 
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Register the custom card JS once for the whole run."""
+    await async_register_card(hass)
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Seneye from a config entry."""
+    # No-op after the first call; covers entry setups that run
+    # without async_setup having registered the card.
+    await async_register_card(hass)
     email = entry.data.get(CONF_EMAIL)
     password = entry.data.get(CONF_PASSWORD)
     if not isinstance(email, str) or not email.strip() or not isinstance(

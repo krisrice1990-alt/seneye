@@ -25,6 +25,10 @@ from homeassistant.config_entries import (
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    BooleanSelector,
+    ColorRGBSelector,
+    EntitySelector,
+    EntitySelectorConfig,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
@@ -49,38 +53,57 @@ from .api import (
 from .const import (
     CONCENTRATION_UNITS,
     CONF_CONCENTRATION_UNIT,
+    CONF_DASHBOARD_ACCENT,
+    CONF_DASHBOARD_BUTTONS,
+    CONF_DASHBOARD_CARD_SET,
     CONF_DASHBOARD_ALERT_BANNER,
     CONF_DASHBOARD_BIG_SPECTRUM,
     CONF_DASHBOARD_GAUGES,
     CONF_DASHBOARD_LONG_TERM_STATS,
     CONF_DASHBOARD_SLIDE_COUNTDOWN,
     CONF_DASHBOARD_TANK_COMPARE,
+    CONF_DASHBOARD_THEME,
+    CONF_DASHBOARD_TILE_SIZE,
     CONF_DASHBOARD_CARD_ORDER,
     CONF_DASHBOARD_CARDS,
+    CONF_DASHBOARD_FEED_ENTITY,
     CONF_DASHBOARD_FORM,
     CONF_DASHBOARD_GRAPH_HOURS,
     CONF_DASHBOARD_HEADER,
+    CONF_DASHBOARD_LANGUAGE,
+    CONF_DASHBOARD_LAYOUT,
+    CONF_DASHBOARD_PHOTO,
+    CONF_DASHBOARD_PRESET,
     CONF_DASHBOARD_RANGE_LINES,
+    CONF_DASHBOARD_READINGS,
     CONF_GRAPH_RANGES,
     CONF_SPECTRUM,
     DASHBOARD_CARD_KEYS,
     DASHBOARD_CARD_LABELS,
     DASHBOARD_CARD_ORDER_LABELS,
     DASHBOARD_CARD_ORDERS,
+    DASHBOARD_CARD_SET_LABELS,
+    DASHBOARD_CARD_SETS,
     DASHBOARD_FORM_LABELS,
+    DASHBOARD_LANGUAGE_LABELS,
+    DASHBOARD_LANGUAGES,
+    DASHBOARD_LAYOUT_LABELS,
+    DASHBOARD_LAYOUTS,
     DASHBOARD_FORMS,
     DASHBOARD_GRAPH_HOUR_CHOICES,
     DASHBOARD_GRAPH_HOUR_LABELS,
-    DASHBOARD_HEADER_CHOICES,
-    DASHBOARD_HEADER_LABELS,
     DASHBOARD_RANGE_LINE_CHOICES,
+    DASHBOARD_PRESET_LABELS,
+    DASHBOARD_PRESETS,
     DASHBOARD_RANGE_LINE_LABELS,
-    DASHBOARD_TOGGLE_CHOICES,
-    DASHBOARD_TOGGLE_LABELS,
+    DASHBOARD_READING_KEYS,
+    DASHBOARD_READING_LABELS,
+    DASHBOARD_THEME_LABELS,
+    DASHBOARD_THEMES,
+    DASHBOARD_TILE_SIZE_LABELS,
+    DASHBOARD_TILE_SIZES,
     GRAPH_RANGE_LABELS,
     GRAPH_RANGE_PRESETS,
-    SPECTRUM_CHOICES,
-    SPECTRUM_LABELS,
     CONF_EMAIL,
     CONF_NH4_DECIMALS,
     CONF_NH4_UNIT,
@@ -94,13 +117,25 @@ from .const import (
     MAX_POLL_INTERVAL_MINUTES,
     MIN_POLL_INTERVAL_MINUTES,
     REQUEST_TIMEOUT,
+    dashboard_accent_rgb,
     validate_concentration_unit,
+    validate_dashboard_accent,
+    validate_dashboard_buttons,
+    validate_dashboard_card_set,
     validate_dashboard_card_order,
     validate_dashboard_cards,
+    validate_dashboard_feed_entity,
     validate_dashboard_form,
     validate_dashboard_graph_hours,
     validate_dashboard_header,
+    validate_dashboard_language,
+    validate_dashboard_layout,
+    validate_dashboard_photo,
+    validate_dashboard_preset,
     validate_dashboard_range_lines,
+    validate_dashboard_readings,
+    validate_dashboard_theme,
+    validate_dashboard_tile_size,
     validate_dashboard_toggle,
     validate_graph_ranges,
     validate_nh4_decimals,
@@ -403,364 +438,437 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
         return SeneyeOptionsFlow(config_entry)
 
 
-class SeneyeOptionsFlow(OptionsFlow):
-    """Poll interval option.
+def _select(options, labels=None, *, multiple=False, mode=None):
+    """Dropdown (or tick list) selector with human labels."""
+    if labels is not None:
+        opts = [
+            {"value": value, "label": labels[value]} for value in options
+        ]
+    else:
+        opts = list(options)
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=opts,
+            multiple=multiple,
+            mode=mode or (
+                SelectSelectorMode.LIST
+                if multiple
+                else SelectSelectorMode.DROPDOWN
+            ),
+        )
+    )
 
-    The entry is stored privately rather than read from
-    ``self.config_entry`` so this works on HA 2024.11, before the
-    framework provided that property.
+
+class SeneyeOptionsFlow(OptionsFlow):
+    """Sectioned options, set up like Home Assistant itself.
+
+    A menu of sections (Dashboard / Card look / Readings /
+    Graphs / Safety ranges), each a short form with proper HA
+    selectors: colour picker, dropdowns, boolean toggles,
+    entity picker, text. Saving a section merges into the
+    stored options; other sections are untouched. The entry
+    is stored privately rather than read from
+    ``self.config_entry`` so this works on HA 2024.11, before
+    the framework provided that property.
     """
 
     def __init__(self, config_entry: ConfigEntry) -> None:
         self._seneye_entry = config_entry
 
+    @property
+    def _options(self) -> dict[str, Any]:
+        return dict(self._seneye_entry.options or {})
+
+    def _save(self, updates: dict[str, Any]) -> ConfigFlowResult:
+        return self.async_create_entry(
+            data={**self._options, **updates}
+        )
+
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        if user_input is not None:
-            return self.async_create_entry(
-                data={
-                    "poll_interval_minutes": validate_poll_interval(
-                        user_input.get("poll_interval_minutes")
-                    ),
-                    CONF_CONCENTRATION_UNIT: validate_concentration_unit(
-                        user_input.get(CONF_CONCENTRATION_UNIT)
-                    ),
-                    CONF_TEMPERATURE_UNIT: validate_temperature_unit(
-                        user_input.get(CONF_TEMPERATURE_UNIT)
-                    ),
-                    CONF_NH4_UNIT: validate_nh4_unit(
-                        user_input.get(CONF_NH4_UNIT)
-                    ),
-                    CONF_NH4_DECIMALS: validate_nh4_decimals(
-                        user_input.get(CONF_NH4_DECIMALS)
-                    ),
-                    CONF_DASHBOARD_FORM: validate_dashboard_form(
-                        user_input.get(CONF_DASHBOARD_FORM)
-                    ),
-                    CONF_GRAPH_RANGES: validate_graph_ranges(
-                        user_input.get(CONF_GRAPH_RANGES)
-                    ),
-                    CONF_SPECTRUM: validate_spectrum(
-                        user_input.get(CONF_SPECTRUM)
-                    ),
-                    CONF_DASHBOARD_GRAPH_HOURS: (
-                        validate_dashboard_graph_hours(
-                            user_input.get(CONF_DASHBOARD_GRAPH_HOURS)
-                        )
-                    ),
-                    CONF_DASHBOARD_CARDS: list(
-                        validate_dashboard_cards(
-                            user_input.get(CONF_DASHBOARD_CARDS)
-                        )
-                    ),
-                    CONF_DASHBOARD_CARD_ORDER: (
-                        validate_dashboard_card_order(
-                            user_input.get(CONF_DASHBOARD_CARD_ORDER)
-                        )
-                    ),
-                    CONF_DASHBOARD_HEADER: validate_dashboard_header(
-                        user_input.get(CONF_DASHBOARD_HEADER)
-                    ),
-                    CONF_DASHBOARD_RANGE_LINES: (
-                        validate_dashboard_range_lines(
-                            user_input.get(CONF_DASHBOARD_RANGE_LINES)
-                        )
-                    ),
-                    CONF_DASHBOARD_ALERT_BANNER: (
-                        validate_dashboard_toggle(
-                            CONF_DASHBOARD_ALERT_BANNER,
-                            user_input.get(CONF_DASHBOARD_ALERT_BANNER),
-                        )
-                    ),
-                    CONF_DASHBOARD_GAUGES: validate_dashboard_toggle(
-                        CONF_DASHBOARD_GAUGES,
-                        user_input.get(CONF_DASHBOARD_GAUGES),
-                    ),
-                    CONF_DASHBOARD_SLIDE_COUNTDOWN: (
-                        validate_dashboard_toggle(
-                            CONF_DASHBOARD_SLIDE_COUNTDOWN,
-                            user_input.get(
-                                CONF_DASHBOARD_SLIDE_COUNTDOWN
-                            ),
-                        )
-                    ),
-                    CONF_DASHBOARD_LONG_TERM_STATS: (
-                        validate_dashboard_toggle(
-                            CONF_DASHBOARD_LONG_TERM_STATS,
-                            user_input.get(
-                                CONF_DASHBOARD_LONG_TERM_STATS
-                            ),
-                        )
-                    ),
-                    CONF_DASHBOARD_TANK_COMPARE: (
-                        validate_dashboard_toggle(
-                            CONF_DASHBOARD_TANK_COMPARE,
-                            user_input.get(CONF_DASHBOARD_TANK_COMPARE),
-                        )
-                    ),
-                    CONF_DASHBOARD_BIG_SPECTRUM: (
-                        validate_dashboard_toggle(
-                            CONF_DASHBOARD_BIG_SPECTRUM,
-                            user_input.get(CONF_DASHBOARD_BIG_SPECTRUM),
-                        )
-                    ),
-                }
-            )
-        current = validate_poll_interval(
-            self._seneye_entry.options.get("poll_interval_minutes")
-        )
-        current_unit = validate_concentration_unit(
-            self._seneye_entry.options.get(CONF_CONCENTRATION_UNIT)
-        )
-        current_temp_unit = validate_temperature_unit(
-            self._seneye_entry.options.get(CONF_TEMPERATURE_UNIT)
-        )
-        current_nh4_unit = validate_nh4_unit(
-            self._seneye_entry.options.get(CONF_NH4_UNIT)
-        )
-        current_nh4_decimals = validate_nh4_decimals(
-            self._seneye_entry.options.get(CONF_NH4_DECIMALS)
-        )
-        current_dashboard_form = validate_dashboard_form(
-            self._seneye_entry.options.get(CONF_DASHBOARD_FORM)
-        )
-        current_graph_ranges = validate_graph_ranges(
-            self._seneye_entry.options.get(CONF_GRAPH_RANGES)
-        )
-        current_spectrum = validate_spectrum(
-            self._seneye_entry.options.get(CONF_SPECTRUM)
-        )
-        current_graph_hours = validate_dashboard_graph_hours(
-            self._seneye_entry.options.get(CONF_DASHBOARD_GRAPH_HOURS)
-        )
-        current_cards = list(
-            validate_dashboard_cards(
-                self._seneye_entry.options.get(CONF_DASHBOARD_CARDS)
-            )
-        )
-        current_card_order = validate_dashboard_card_order(
-            self._seneye_entry.options.get(CONF_DASHBOARD_CARD_ORDER)
-        )
-        current_header = validate_dashboard_header(
-            self._seneye_entry.options.get(CONF_DASHBOARD_HEADER)
-        )
-        current_range_lines = validate_dashboard_range_lines(
-            self._seneye_entry.options.get(CONF_DASHBOARD_RANGE_LINES)
-        )
-        current_toggles = {
-            key: validate_dashboard_toggle(
-                key, self._seneye_entry.options.get(key)
-            )
-            for key in (
-                CONF_DASHBOARD_ALERT_BANNER,
-                CONF_DASHBOARD_GAUGES,
-                CONF_DASHBOARD_SLIDE_COUNTDOWN,
-                CONF_DASHBOARD_LONG_TERM_STATS,
-                CONF_DASHBOARD_TANK_COMPARE,
-                CONF_DASHBOARD_BIG_SPECTRUM,
-            )
-        }
-        return self.async_show_form(
+        """Section menu."""
+        return self.async_show_menu(
             step_id="init",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        "poll_interval_minutes", default=current
-                    ): NumberSelector(
-                        NumberSelectorConfig(
-                            min=MIN_POLL_INTERVAL_MINUTES,
-                            max=MAX_POLL_INTERVAL_MINUTES,
-                            step=1,
-                            unit_of_measurement="min",
-                            mode=NumberSelectorMode.BOX,
-                        )
+            menu_options=[
+                "dashboard",
+                "card_look",
+                "readings",
+                "graphs",
+                "safety",
+            ],
+        )
+
+    async def async_step_dashboard(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Dashboard form, cards shown, order and extra cards."""
+        toggles = (
+            CONF_DASHBOARD_ALERT_BANNER,
+            CONF_DASHBOARD_GAUGES,
+            CONF_DASHBOARD_SLIDE_COUNTDOWN,
+            CONF_DASHBOARD_LONG_TERM_STATS,
+            CONF_DASHBOARD_TANK_COMPARE,
+            CONF_DASHBOARD_BIG_SPECTRUM,
+        )
+        if user_input is not None:
+            return self._save({
+                CONF_DASHBOARD_FORM: validate_dashboard_form(
+                    user_input.get(CONF_DASHBOARD_FORM)
+                ),
+                CONF_DASHBOARD_CARDS: list(
+                    validate_dashboard_cards(
+                        user_input.get(CONF_DASHBOARD_CARDS)
+                    )
+                ),
+                CONF_DASHBOARD_CARD_ORDER: (
+                    validate_dashboard_card_order(
+                        user_input.get(CONF_DASHBOARD_CARD_ORDER)
+                    )
+                ),
+                CONF_DASHBOARD_HEADER: validate_dashboard_header(
+                    user_input.get(CONF_DASHBOARD_HEADER)
+                ),
+                **{
+                    key: validate_dashboard_toggle(
+                        key, user_input.get(key)
+                    )
+                    for key in toggles
+                },
+            })
+        options = self._options
+        return self.async_show_form(
+            step_id="dashboard",
+            data_schema=vol.Schema({
+                vol.Required(
+                    CONF_DASHBOARD_FORM,
+                    default=validate_dashboard_form(
+                        options.get(CONF_DASHBOARD_FORM)
                     ),
-                    vol.Required(
-                        CONF_CONCENTRATION_UNIT, default=current_unit
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=list(CONCENTRATION_UNITS),
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
+                ): _select(DASHBOARD_FORMS, DASHBOARD_FORM_LABELS),
+                vol.Required(
+                    CONF_DASHBOARD_CARDS,
+                    default=list(validate_dashboard_cards(
+                        options.get(CONF_DASHBOARD_CARDS)
+                    )),
+                ): _select(
+                    DASHBOARD_CARD_KEYS,
+                    DASHBOARD_CARD_LABELS,
+                    multiple=True,
+                ),
+                vol.Required(
+                    CONF_DASHBOARD_CARD_ORDER,
+                    default=validate_dashboard_card_order(
+                        options.get(CONF_DASHBOARD_CARD_ORDER)
                     ),
+                ): _select(
+                    DASHBOARD_CARD_ORDERS, DASHBOARD_CARD_ORDER_LABELS
+                ),
+                vol.Required(
+                    CONF_DASHBOARD_HEADER,
+                    default=validate_dashboard_header(
+                        options.get(CONF_DASHBOARD_HEADER)
+                    ) == "on",
+                ): BooleanSelector(),
+                **{
                     vol.Required(
-                        CONF_TEMPERATURE_UNIT, default=current_temp_unit
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=list(TEMPERATURE_UNITS),
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
+                        key,
+                        default=validate_dashboard_toggle(
+                            key, options.get(key)
+                        ) == "on",
+                    ): BooleanSelector()
+                    for key in toggles
+                },
+            }),
+        )
+
+    async def async_step_card_look(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Seneye card appearance: colour, theme, preset, words."""
+        if user_input is not None:
+            return self._save({
+                CONF_DASHBOARD_CARD_SET: (
+                    validate_dashboard_card_set(
+                        user_input.get(CONF_DASHBOARD_CARD_SET)
+                    )
+                ),
+                CONF_DASHBOARD_ACCENT: validate_dashboard_accent(
+                    user_input.get(CONF_DASHBOARD_ACCENT)
+                ),
+                CONF_DASHBOARD_THEME: validate_dashboard_theme(
+                    user_input.get(CONF_DASHBOARD_THEME)
+                ),
+                CONF_DASHBOARD_PRESET: validate_dashboard_preset(
+                    user_input.get(CONF_DASHBOARD_PRESET)
+                ),
+                CONF_DASHBOARD_LANGUAGE: validate_dashboard_language(
+                    user_input.get(CONF_DASHBOARD_LANGUAGE)
+                ),
+                CONF_DASHBOARD_TILE_SIZE: (
+                    validate_dashboard_tile_size(
+                        user_input.get(CONF_DASHBOARD_TILE_SIZE)
+                    )
+                ),
+                CONF_DASHBOARD_LAYOUT: validate_dashboard_layout(
+                    user_input.get(CONF_DASHBOARD_LAYOUT)
+                ),
+                CONF_DASHBOARD_PHOTO: validate_dashboard_photo(
+                    user_input.get(CONF_DASHBOARD_PHOTO)
+                ),
+                CONF_DASHBOARD_BUTTONS: validate_dashboard_buttons(
+                    user_input.get(CONF_DASHBOARD_BUTTONS)
+                ),
+                CONF_DASHBOARD_FEED_ENTITY: (
+                    validate_dashboard_feed_entity(
+                        user_input.get(CONF_DASHBOARD_FEED_ENTITY)
+                    )
+                ),
+            })
+        options = self._options
+        photo = validate_dashboard_photo(
+            options.get(CONF_DASHBOARD_PHOTO)
+        )
+        feed = validate_dashboard_feed_entity(
+            options.get(CONF_DASHBOARD_FEED_ENTITY)
+        )
+        return self.async_show_form(
+            step_id="card_look",
+            data_schema=vol.Schema({
+                vol.Required(
+                    CONF_DASHBOARD_CARD_SET,
+                    default=validate_dashboard_card_set(
+                        options.get(CONF_DASHBOARD_CARD_SET)
                     ),
-                    vol.Required(
-                        CONF_NH4_UNIT, default=current_nh4_unit
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=list(NH4_UNITS),
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
+                ): _select(
+                    DASHBOARD_CARD_SETS, DASHBOARD_CARD_SET_LABELS
+                ),
+                vol.Required(
+                    CONF_DASHBOARD_ACCENT,
+                    default=dashboard_accent_rgb(
+                        options.get(CONF_DASHBOARD_ACCENT)
                     ),
-                    vol.Required(
-                        CONF_NH4_DECIMALS,
-                        default=str(current_nh4_decimals),
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=[
-                                {
-                                    "value": str(places),
-                                    "label": NH4_DECIMAL_LABELS[places],
-                                }
-                                for places in NH4_DECIMAL_CHOICES
-                            ],
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
+                ): ColorRGBSelector(),
+                vol.Required(
+                    CONF_DASHBOARD_THEME,
+                    default=validate_dashboard_theme(
+                        options.get(CONF_DASHBOARD_THEME)
                     ),
-                    vol.Required(
-                        CONF_DASHBOARD_FORM,
-                        default=current_dashboard_form,
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=[
-                                {
-                                    "value": form,
-                                    "label": DASHBOARD_FORM_LABELS[form],
-                                }
-                                for form in DASHBOARD_FORMS
-                            ],
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
+                ): _select(DASHBOARD_THEMES, DASHBOARD_THEME_LABELS),
+                vol.Required(
+                    CONF_DASHBOARD_PRESET,
+                    default=validate_dashboard_preset(
+                        options.get(CONF_DASHBOARD_PRESET)
                     ),
-                    vol.Required(
-                        CONF_GRAPH_RANGES,
-                        default=current_graph_ranges,
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=[
-                                {
-                                    "value": preset,
-                                    "label": GRAPH_RANGE_LABELS[preset],
-                                }
-                                for preset in GRAPH_RANGE_PRESETS
-                            ],
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
+                ): _select(DASHBOARD_PRESETS, DASHBOARD_PRESET_LABELS),
+                vol.Required(
+                    CONF_DASHBOARD_LANGUAGE,
+                    default=validate_dashboard_language(
+                        options.get(CONF_DASHBOARD_LANGUAGE)
                     ),
-                    vol.Required(
-                        CONF_SPECTRUM,
-                        default=current_spectrum,
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=[
-                                {
-                                    "value": choice,
-                                    "label": SPECTRUM_LABELS[choice],
-                                }
-                                for choice in SPECTRUM_CHOICES
-                            ],
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
+                ): _select(
+                    DASHBOARD_LANGUAGES, DASHBOARD_LANGUAGE_LABELS
+                ),
+                vol.Required(
+                    CONF_DASHBOARD_TILE_SIZE,
+                    default=validate_dashboard_tile_size(
+                        options.get(CONF_DASHBOARD_TILE_SIZE)
                     ),
-                    vol.Required(
-                        CONF_DASHBOARD_GRAPH_HOURS,
-                        default=str(current_graph_hours),
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=[
-                                {
-                                    "value": str(hours),
-                                    "label": DASHBOARD_GRAPH_HOUR_LABELS[
-                                        hours
-                                    ],
-                                }
-                                for hours in DASHBOARD_GRAPH_HOUR_CHOICES
-                            ],
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
+                ): _select(
+                    DASHBOARD_TILE_SIZES, DASHBOARD_TILE_SIZE_LABELS
+                ),
+                vol.Required(
+                    CONF_DASHBOARD_LAYOUT,
+                    default=validate_dashboard_layout(
+                        options.get(CONF_DASHBOARD_LAYOUT)
                     ),
-                    vol.Required(
-                        CONF_DASHBOARD_CARDS,
-                        default=current_cards,
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=[
-                                {
-                                    "value": key,
-                                    "label": DASHBOARD_CARD_LABELS[key],
-                                }
-                                for key in DASHBOARD_CARD_KEYS
-                            ],
-                            multiple=True,
-                            mode=SelectSelectorMode.LIST,
-                        )
+                ): _select(DASHBOARD_LAYOUTS, DASHBOARD_LAYOUT_LABELS),
+                vol.Optional(
+                    CONF_DASHBOARD_PHOTO,
+                    description={"suggested_value": photo},
+                ): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.URL)
+                ),
+                vol.Required(
+                    CONF_DASHBOARD_BUTTONS,
+                    default=validate_dashboard_buttons(
+                        options.get(CONF_DASHBOARD_BUTTONS)
+                    ) == "on",
+                ): BooleanSelector(),
+                vol.Optional(
+                    CONF_DASHBOARD_FEED_ENTITY,
+                    description={"suggested_value": feed or None},
+                ): EntitySelector(
+                    EntitySelectorConfig(
+                        domain=[
+                            "button",
+                            "switch",
+                            "timer",
+                            "input_boolean",
+                            "script",
+                        ]
+                    )
+                ),
+            }),
+        )
+
+    async def async_step_readings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Units, rounding, spectrum fetch and card tiles."""
+        if user_input is not None:
+            return self._save({
+                "poll_interval_minutes": validate_poll_interval(
+                    user_input.get("poll_interval_minutes")
+                ),
+                CONF_CONCENTRATION_UNIT: validate_concentration_unit(
+                    user_input.get(CONF_CONCENTRATION_UNIT)
+                ),
+                CONF_TEMPERATURE_UNIT: validate_temperature_unit(
+                    user_input.get(CONF_TEMPERATURE_UNIT)
+                ),
+                CONF_NH4_UNIT: validate_nh4_unit(
+                    user_input.get(CONF_NH4_UNIT)
+                ),
+                CONF_NH4_DECIMALS: validate_nh4_decimals(
+                    user_input.get(CONF_NH4_DECIMALS)
+                ),
+                CONF_SPECTRUM: validate_spectrum(
+                    user_input.get(CONF_SPECTRUM)
+                ),
+                CONF_DASHBOARD_READINGS: list(
+                    validate_dashboard_readings(
+                        user_input.get(CONF_DASHBOARD_READINGS)
+                    )
+                ),
+            })
+        options = self._options
+        return self.async_show_form(
+            step_id="readings",
+            data_schema=vol.Schema({
+                vol.Required(
+                    "poll_interval_minutes",
+                    default=validate_poll_interval(
+                        options.get("poll_interval_minutes")
                     ),
-                    vol.Required(
-                        CONF_DASHBOARD_CARD_ORDER,
-                        default=current_card_order,
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=[
-                                {
-                                    "value": order,
-                                    "label": DASHBOARD_CARD_ORDER_LABELS[
-                                        order
-                                    ],
-                                }
-                                for order in DASHBOARD_CARD_ORDERS
-                            ],
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=MIN_POLL_INTERVAL_MINUTES,
+                        max=MAX_POLL_INTERVAL_MINUTES,
+                        step=1,
+                        unit_of_measurement="min",
+                        mode=NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_CONCENTRATION_UNIT,
+                    default=validate_concentration_unit(
+                        options.get(CONF_CONCENTRATION_UNIT)
                     ),
-                    vol.Required(
-                        CONF_DASHBOARD_HEADER,
-                        default=current_header,
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=[
-                                {
-                                    "value": choice,
-                                    "label": DASHBOARD_HEADER_LABELS[choice],
-                                }
-                                for choice in DASHBOARD_HEADER_CHOICES
-                            ],
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
+                ): _select(CONCENTRATION_UNITS),
+                vol.Required(
+                    CONF_TEMPERATURE_UNIT,
+                    default=validate_temperature_unit(
+                        options.get(CONF_TEMPERATURE_UNIT)
                     ),
-                    vol.Required(
-                        CONF_DASHBOARD_RANGE_LINES,
-                        default=current_range_lines,
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=[
-                                {
-                                    "value": choice,
-                                    "label": DASHBOARD_RANGE_LINE_LABELS[
-                                        choice
-                                    ],
-                                }
-                                for choice in DASHBOARD_RANGE_LINE_CHOICES
-                            ],
-                            mode=SelectSelectorMode.DROPDOWN,
-                        )
+                ): _select(TEMPERATURE_UNITS),
+                vol.Required(
+                    CONF_NH4_UNIT,
+                    default=validate_nh4_unit(
+                        options.get(CONF_NH4_UNIT)
                     ),
-                    **{
-                        vol.Required(
-                            key, default=current_toggles[key]
-                        ): SelectSelector(
-                            SelectSelectorConfig(
-                                options=[
-                                    {
-                                        "value": choice,
-                                        "label": DASHBOARD_TOGGLE_LABELS[
-                                            choice
-                                        ],
-                                    }
-                                    for choice in DASHBOARD_TOGGLE_CHOICES
-                                ],
-                                mode=SelectSelectorMode.DROPDOWN,
-                            )
-                        )
-                        for key in current_toggles
-                    },
-                }
-            ),
+                ): _select(NH4_UNITS),
+                vol.Required(
+                    CONF_NH4_DECIMALS,
+                    default=str(validate_nh4_decimals(
+                        options.get(CONF_NH4_DECIMALS)
+                    )),
+                ): _select(
+                    [str(p) for p in NH4_DECIMAL_CHOICES],
+                    {str(p): NH4_DECIMAL_LABELS[p]
+                     for p in NH4_DECIMAL_CHOICES},
+                ),
+                vol.Required(
+                    CONF_SPECTRUM,
+                    default=validate_spectrum(
+                        options.get(CONF_SPECTRUM)
+                    ) == "on",
+                ): BooleanSelector(),
+                vol.Required(
+                    CONF_DASHBOARD_READINGS,
+                    default=list(validate_dashboard_readings(
+                        options.get(CONF_DASHBOARD_READINGS)
+                    )),
+                ): _select(
+                    DASHBOARD_READING_KEYS,
+                    DASHBOARD_READING_LABELS,
+                    multiple=True,
+                ),
+            }),
+        )
+
+    async def async_step_graphs(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """History graph window and safe-line overlay."""
+        if user_input is not None:
+            return self._save({
+                CONF_DASHBOARD_GRAPH_HOURS: (
+                    validate_dashboard_graph_hours(
+                        user_input.get(CONF_DASHBOARD_GRAPH_HOURS)
+                    )
+                ),
+                CONF_DASHBOARD_RANGE_LINES: (
+                    validate_dashboard_range_lines(
+                        user_input.get(CONF_DASHBOARD_RANGE_LINES)
+                    )
+                ),
+            })
+        options = self._options
+        return self.async_show_form(
+            step_id="graphs",
+            data_schema=vol.Schema({
+                vol.Required(
+                    CONF_DASHBOARD_GRAPH_HOURS,
+                    default=str(validate_dashboard_graph_hours(
+                        options.get(CONF_DASHBOARD_GRAPH_HOURS)
+                    )),
+                ): _select(
+                    [str(h) for h in DASHBOARD_GRAPH_HOUR_CHOICES],
+                    {str(h): DASHBOARD_GRAPH_HOUR_LABELS[h]
+                     for h in DASHBOARD_GRAPH_HOUR_CHOICES},
+                ),
+                vol.Required(
+                    CONF_DASHBOARD_RANGE_LINES,
+                    default=validate_dashboard_range_lines(
+                        options.get(CONF_DASHBOARD_RANGE_LINES)
+                    ),
+                ): _select(
+                    DASHBOARD_RANGE_LINE_CHOICES,
+                    DASHBOARD_RANGE_LINE_LABELS,
+                ),
+            }),
+        )
+
+    async def async_step_safety(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Safe-range preset; numbers tweaked on the device page."""
+        if user_input is not None:
+            return self._save({
+                CONF_GRAPH_RANGES: validate_graph_ranges(
+                    user_input.get(CONF_GRAPH_RANGES)
+                ),
+            })
+        options = self._options
+        return self.async_show_form(
+            step_id="safety",
+            data_schema=vol.Schema({
+                vol.Required(
+                    CONF_GRAPH_RANGES,
+                    default=validate_graph_ranges(
+                        options.get(CONF_GRAPH_RANGES)
+                    ),
+                ): _select(GRAPH_RANGE_PRESETS, GRAPH_RANGE_LABELS),
+            }),
         )

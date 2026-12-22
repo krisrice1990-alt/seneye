@@ -27,35 +27,65 @@ import hashlib
 import inspect
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .const import (
+    CONF_DASHBOARD_ACCENT,
     CONF_DASHBOARD_ALERT_BANNER,
+    CONF_DASHBOARD_BUTTONS,
+    CONF_DASHBOARD_CARD_SET,
     CONF_DASHBOARD_BIG_SPECTRUM,
     CONF_DASHBOARD_CARD_ORDER,
     CONF_DASHBOARD_CARDS,
     CONF_DASHBOARD_FORM,
     CONF_DASHBOARD_GRAPH_HOURS,
     CONF_DASHBOARD_GAUGES,
+    CONF_DASHBOARD_FEED_ENTITY,
     CONF_DASHBOARD_HEADER,
+    CONF_DASHBOARD_LANGUAGE,
+    CONF_DASHBOARD_LAYOUT,
     CONF_DASHBOARD_LONG_TERM_STATS,
+    CONF_DASHBOARD_PHOTO,
+    CONF_DASHBOARD_PRESET,
+    CONF_DASHBOARD_READINGS,
     CONF_DASHBOARD_RANGE_LINES,
     CONF_DASHBOARD_SLIDE_COUNTDOWN,
     CONF_DASHBOARD_TANK_COMPARE,
+    CONF_DASHBOARD_THEME,
+    CONF_DASHBOARD_TILE_SIZE,
     CONF_GRAPH_RANGES,
     CONF_SPECTRUM,
     CONF_TEMPERATURE_UNIT,
+    DEFAULT_DASHBOARD_ACCENT,
     DEFAULT_DASHBOARD_CARDS,
+    DEFAULT_DASHBOARD_CARD_SET,
+    DEFAULT_DASHBOARD_LANGUAGE,
+    DEFAULT_DASHBOARD_LAYOUT,
+    DEFAULT_DASHBOARD_PRESET,
+    DEFAULT_DASHBOARD_READINGS,
+    DEFAULT_DASHBOARD_THEME,
+    DEFAULT_DASHBOARD_TILE_SIZE,
     DOMAIN,
     RANGE_LINES,
     RANGE_PRESET_VALUES,
+    validate_dashboard_accent,
+    validate_dashboard_buttons,
+    validate_dashboard_card_set,
     validate_dashboard_card_order,
     validate_dashboard_cards,
     validate_dashboard_form,
     validate_dashboard_graph_hours,
+    validate_dashboard_feed_entity,
     validate_dashboard_header,
+    validate_dashboard_language,
+    validate_dashboard_layout,
+    validate_dashboard_photo,
+    validate_dashboard_preset,
     validate_dashboard_range_lines,
+    validate_dashboard_readings,
+    validate_dashboard_theme,
+    validate_dashboard_tile_size,
     validate_dashboard_toggle,
     validate_graph_ranges,
     validate_spectrum,
@@ -135,6 +165,7 @@ class DashboardSettings:
     the v0.3.9 one plus the invisible banner).
     """
 
+    form: str = "card"
     hours: int = 24
     cards: tuple[str, ...] = field(
         default_factory=lambda: DEFAULT_DASHBOARD_CARDS
@@ -148,11 +179,31 @@ class DashboardSettings:
     long_term_stats: bool = False
     tank_compare: bool = False
     big_spectrum: bool = False
+    # Card appearance picks (v0.5.0): every card editor option
+    # is also an integration setting, so the generated
+    # dashboard can be changed without editing the card.
+    # Defaults: English, dark, reef, medium tiles, full
+    # layout, all readings, buttons on, no photo/feed.
+    accent: str = DEFAULT_DASHBOARD_ACCENT
+    theme: str = DEFAULT_DASHBOARD_THEME
+    preset: str = DEFAULT_DASHBOARD_PRESET
+    language: str = DEFAULT_DASHBOARD_LANGUAGE
+    tile_size: str = DEFAULT_DASHBOARD_TILE_SIZE
+    layout: str = DEFAULT_DASHBOARD_LAYOUT
+    photo: str = ""
+    readings: tuple[str, ...] = field(
+        default_factory=lambda: DEFAULT_DASHBOARD_READINGS
+    )
+    buttons: bool = True
+    feed_entity: str = ""
+    # Card set pick: full (default) / set / compact.
+    card_set: str = DEFAULT_DASHBOARD_CARD_SET
 
     @classmethod
     def from_options(cls, options: dict | None) -> "DashboardSettings":
         options = options or {}
         return cls(
+            form=validate_dashboard_form(options.get(CONF_DASHBOARD_FORM)),
             hours=validate_dashboard_graph_hours(
                 options.get(CONF_DASHBOARD_GRAPH_HOURS)
             ),
@@ -198,6 +249,40 @@ class DashboardSettings:
                 options.get(CONF_DASHBOARD_BIG_SPECTRUM),
             )
             == "on",
+            accent=validate_dashboard_accent(
+                options.get(CONF_DASHBOARD_ACCENT)
+            ),
+            theme=validate_dashboard_theme(
+                options.get(CONF_DASHBOARD_THEME)
+            ),
+            preset=validate_dashboard_preset(
+                options.get(CONF_DASHBOARD_PRESET)
+            ),
+            language=validate_dashboard_language(
+                options.get(CONF_DASHBOARD_LANGUAGE)
+            ),
+            tile_size=validate_dashboard_tile_size(
+                options.get(CONF_DASHBOARD_TILE_SIZE)
+            ),
+            layout=validate_dashboard_layout(
+                options.get(CONF_DASHBOARD_LAYOUT)
+            ),
+            photo=validate_dashboard_photo(
+                options.get(CONF_DASHBOARD_PHOTO)
+            ),
+            readings=validate_dashboard_readings(
+                options.get(CONF_DASHBOARD_READINGS)
+            ),
+            buttons=validate_dashboard_buttons(
+                options.get(CONF_DASHBOARD_BUTTONS)
+            )
+            == "on",
+            feed_entity=validate_dashboard_feed_entity(
+                options.get(CONF_DASHBOARD_FEED_ENTITY)
+            ),
+            card_set=validate_dashboard_card_set(
+                options.get(CONF_DASHBOARD_CARD_SET)
+            ),
         )
 
     def shows(self, key: str) -> bool:
@@ -949,7 +1034,255 @@ def _grouped_views(
     return views
 
 
+def _custom_card(
+    device: dict,
+    settings: DashboardSettings,
+    card_type: str = "custom:seneye-card",
+    readings: tuple[str, ...] | None = None,
+    show_alert: bool | None = None,
+    layout: str | None = None,
+    extra: dict | None = None,
+) -> dict:
+    """One shipped card's config with the real entity map filled in.
+
+    Settings respected: unticked readings/status/spectrum are
+    left out of the map (the card renders only what it is
+    given), the out-of-range strip follows the banner pick,
+    and safe-range lines are only handed over when the banner
+    or the graph overlay wants them. The card-set cards share
+    this config; ``readings`` narrows the tile pick per card
+    (water for readings, light for light), ``extra`` carries
+    card-specific keys such as the graph card's reading.
+    """
+    entities = device["entities"]
+    card_entities: dict[str, str] = {}
+    for key in WATER_KEYS + LIGHT_KEYS:
+        if key in entities and settings.shows(key):
+            card_entities[key] = entities[key]
+    if settings.shows("status"):
+        for key in STATUS_KEYS + PROBLEM_KEYS:
+            if key in entities:
+                card_entities[key] = entities[key]
+    if settings.shows("spectrum"):
+        for key in SPECTRUM_KEYS + LUX_SPECTRUM_KEYS:
+            if key in entities:
+                card_entities[key] = entities[key]
+    # Card action buttons: maintenance toggle + activate slide.
+    for key in ("maintenance_switch", "activate_slide"):
+        if key in entities:
+            card_entities[key] = entities[key]
+    for reading_key, line_keys in RANGE_LINES.items():
+        if not (
+            settings.banner or settings.overlays_lines(reading_key)
+        ):
+            continue
+        for line_key in line_keys:
+            if line_key in entities:
+                card_entities[line_key] = entities[line_key]
+    card = {
+        "type": card_type,
+        "name": device["name"],
+        "language": settings.language,
+        "theme": settings.theme,
+        "preset": settings.preset,
+        "accent": settings.accent,
+        "tile_size": settings.tile_size,
+        "layout": layout or settings.layout,
+        "entities": card_entities,
+        "show_alert": (
+            settings.banner if show_alert is None else show_alert
+        ),
+        "show_buttons": settings.buttons,
+    }
+    # Readings pick + order: omitted at the default (every
+    # reading, seneye.me order) so the card keeps its water
+    # tiles + light row grouping. A custom pick is passed
+    # exactly, filtered to readings whose card is shown.
+    if readings is not None:
+        card["readings"] = [
+            key for key in readings if settings.shows(key)
+        ]
+    elif settings.readings != DEFAULT_DASHBOARD_READINGS:
+        card["readings"] = [
+            key for key in settings.readings if settings.shows(key)
+        ]
+    if settings.photo:
+        card["photo"] = settings.photo
+    if settings.feed_entity:
+        card["feed_entity"] = settings.feed_entity
+    if extra:
+        card.update(extra)
+    return card
+
+
+def _card_set_cards(
+    device: dict, settings: DashboardSettings
+) -> list[dict]:
+    """Top cards per tank for the card-set pick.
+
+    full: the one all-in-one card (default). set: readings,
+    light, status and graph cards stacked, each only when
+    its content is shown. compact: the one-line strip.
+    History graphs below are added by the caller either way.
+    """
+    if settings.card_set == "compact":
+        return [
+            _custom_card(
+                device,
+                settings,
+                card_type="custom:seneye-compact-card",
+                layout="compact",
+            )
+        ]
+    if settings.card_set != "set":
+        return [_custom_card(device, settings)]
+    entities = device["entities"]
+    picked = settings.readings
+    cards: list[dict] = []
+    water = tuple(key for key in picked if key in WATER_KEYS)
+    if any(key in entities and settings.shows(key) for key in water):
+        cards.append(
+            _custom_card(
+                device,
+                settings,
+                card_type="custom:seneye-readings-card",
+                readings=water,
+            )
+        )
+    light = tuple(key for key in picked if key in LIGHT_KEYS)
+    if any(
+        key in entities and settings.shows(key)
+        for key in light + SPECTRUM_KEYS
+    ) and (light or settings.shows("spectrum")):
+        cards.append(
+            _custom_card(
+                device,
+                settings,
+                card_type="custom:seneye-light-card",
+                readings=light,
+                show_alert=False,
+            )
+        )
+    if settings.shows("status") or settings.buttons:
+        cards.append(
+            _custom_card(
+                device,
+                settings,
+                card_type="custom:seneye-status-card",
+            )
+        )
+    graph_reading = next(
+        (
+            key
+            for key in picked
+            if key in entities and settings.shows(key)
+        ),
+        None,
+    )
+    if graph_reading is not None:
+        cards.append(
+            _custom_card(
+                device,
+                settings,
+                card_type="custom:seneye-graph-card",
+                show_alert=False,
+                extra={"reading": graph_reading},
+            )
+        )
+    # Nothing shown at all: fall back to the full card so the
+    # tank tab is never just history graphs.
+    return cards or [_custom_card(device, settings)]
+
+
+def _card_views(
+    devices: list[dict], settings: DashboardSettings
+) -> list[dict]:
+    """Modern card form (default): custom cards + history graphs.
+
+    The card-set pick decides the top cards: the full card,
+    the separate readings/light/status/graph cards stacked,
+    or the compact strip. Built-in history graphs stay below for the shown
+    readings (plain titled graphs — the card already shows the
+    current values, so no header tile) plus the spectrum RGB
+    history. Gauges/countdown extras still sit on top when
+    picked; the conditional banner card is not duplicated, the
+    card has its own alert strip. Card order picks the graph
+    order below the card.
+    """
+    views = []
+    for index, device in enumerate(devices):
+        entities = device["entities"]
+
+        def graphs(keys):
+            return [
+                _history_card(
+                    READING_TITLES[key],
+                    entities[key],
+                    settings.hours,
+                    _range_entities(device, key)
+                    if settings.overlays_lines(key)
+                    else (),
+                )
+                for key in keys
+                if key in entities and settings.shows(key)
+            ]
+
+        spectrum_history = []
+        if settings.shows("spectrum"):
+            for keys, title in (
+                (SPECTRUM_KEYS, "Light spectrum RGB"),
+                (LUX_SPECTRUM_KEYS, "Lux spectrum RGB"),
+            ):
+                rgb = [key for key in keys if key in entities]
+                if rgb:
+                    spectrum_history.append(
+                        {
+                            "type": "history-graph",
+                            "title": title,
+                            "hours_to_show": settings.hours,
+                            "refresh_interval": 300,
+                            "entities": [
+                                {
+                                    "entity": entities[key],
+                                    "name": _SPECTRUM_NAMES[key],
+                                    "color": _SPECTRUM_COLORS[key],
+                                }
+                                for key in rgb
+                            ],
+                        }
+                    )
+        if settings.order == "water":
+            below = graphs(WATER_KEYS) + spectrum_history + graphs(LIGHT_KEYS)
+        elif settings.order == "light":
+            below = spectrum_history + graphs(LIGHT_KEYS) + graphs(WATER_KEYS)
+        else:
+            below = (
+                graphs(READING_TITLES) + spectrum_history
+            )
+        extras = _gauge_cards(device, settings)
+        countdown = _slide_countdown_card(device, settings)
+        if countdown is not None:
+            extras.append(countdown)
+        cards = (
+            extras
+            + _card_set_cards(device, settings)
+            + below
+            + _long_term_stats_cards(device, READING_TITLES, settings)
+        )
+        views.append(
+            {
+                "title": device["name"],
+                "path": f"tank-{index}",
+                "icon": DASHBOARD_ICON,
+                "cards": cards,
+            }
+        )
+    return views
+
+
 _BUILDERS = {
+    "card": _card_views,
+    "card_set": _card_views,
     "seneye": _seneye_style_views,
     "compact": _compact_views,
     "grouped": _grouped_views,
@@ -977,6 +1310,15 @@ def build_dashboard_config(
     out-of-range banner conditional (invisible in range).
     """
     settings = settings or DashboardSettings()
+    # The dashboard form is the master pick for the shipped
+    # cards: "card_set" stacks the separate cards, "card" is
+    # the full card (the Card look pick can still swap it for
+    # the compact strip). Seneye style and the HA built-in
+    # compact/grouped forms are untouched by the card pick.
+    if form == "card_set":
+        settings = replace(settings, card_set="set")
+    elif form == "card" and settings.card_set == "set":
+        settings = replace(settings, card_set="full")
     views = _BUILDERS[form](devices, settings)
     compare = _compare_view(devices, settings)
     if compare is not None:
@@ -1222,6 +1564,17 @@ def _devices_with_entities(
                 hass,
                 "binary_sensor",
                 f"{entry.unique_id}_{device_id}_{key}",
+            )
+            if entity_id is not None:
+                entities[key] = entity_id
+        # Card buttons (only created when the tank reports the
+        # state / always for activate); missing = no button.
+        for domain, key in (
+            ("switch", "maintenance_switch"),
+            ("text", "activate_slide"),
+        ):
+            entity_id = _entity_id(
+                hass, domain, f"{entry.unique_id}_{device_id}_{key}"
             )
             if entity_id is not None:
                 entities[key] = entity_id

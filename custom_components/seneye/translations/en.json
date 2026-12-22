@@ -40,20 +40,24 @@
   "options": {
     "step": {
       "init": {
+        "title": "Seneye settings",
+        "description": "Pick a section. Each section saves on its own; changing one rebuilds the generated dashboard. A dashboard you edited yourself is never touched. If option names ever show as raw keys after an update, restart Home Assistant once so it reloads the new labels.",
+        "menu_options": {
+          "dashboard": "Dashboard",
+          "card_look": "Card look",
+          "readings": "Readings",
+          "graphs": "Graphs",
+          "safety": "Safety ranges"
+        }
+      },
+      "dashboard": {
+        "title": "Dashboard",
+        "description": "Layout, cards shown and extra cards for the generated dashboard.",
         "data": {
-          "poll_interval_minutes": "Poll interval",
-          "concentration_unit": "NH3 and O2 unit",
-          "temperature_unit": "Temperature unit",
-          "nh4_unit": "NH4 unit",
-          "nh4_decimals": "NH4 rounding (decimal places)",
           "dashboard_form": "Dashboard",
-          "graph_ranges": "Graph ranges",
-          "spectrum": "Light spectrum",
-          "dashboard_graph_hours": "Dashboard graph hours",
           "dashboard_cards": "Dashboard cards shown",
           "dashboard_card_order": "Dashboard card order",
           "dashboard_header": "Dashboard header reading",
-          "dashboard_range_lines": "Dashboard range lines",
           "dashboard_alert_banner": "Dashboard out-of-range warning",
           "dashboard_gauges": "Dashboard gauges",
           "dashboard_slide_countdown": "Dashboard slide countdown",
@@ -61,28 +65,89 @@
           "dashboard_tank_compare": "Dashboard tank compare",
           "dashboard_big_spectrum": "Dashboard big spectrum"
         },
-        "description": "Units, NH4 rounding, graph ranges, light spectrum, poll interval, the dashboard layout and dashboard settings (graph hours, cards shown, card order, header reading, range lines, and extra cards: out-of-range warning, gauges, slide countdown, 30-day trends, tank compare, big spectrum). If option names ever show as raw keys after an update, restart Home Assistant once so it reloads the new labels.",
-        "title": "Seneye options",
         "data_description": {
-          "poll_interval_minutes": "How often to ask the Seneye cloud for readings. Readings only change every 30 minutes on the device, and the API is rate-limited, so 5 minutes is a good default. One request covers every tank.",
-          "concentration_unit": "Unit for ammonia (NH3) and oxygen (O2). ppm and mg/L are the same number in water; seneye.me shows ppm.",
-          "temperature_unit": "Unit for the temperature reading. Seneye reports Celsius; Fahrenheit converts the value.",
-          "nh4_unit": "Unit for ammonium (NH4). Seneye sends ppb; pick ppm to divide by 1000 so NH4 reads 1:1 with NH3.",
-          "nh4_decimals": "Decimal places for the NH4 reading in ppb, for example 2 shows 52.12 ppb. In ppm mode three more places are added, so 2 shows 0.05212 ppm. The reading itself is rounded, so cards show the same number.",
-          "dashboard_form": "The integration builds the dashboard itself and puts it in the sidebar — pick a form, nothing to set up in Home Assistant. Pick None to remove the generated dashboard.",
-          "graph_ranges": "Safe-zone lines across the dashboard graphs for temperature, pH, ammonia (NH3) and oxygen (O2). Reef is the default. Each line can be tweaked on the tank's device page; picking a different preset resets the tweaks to that preset. Pick Off for no lines.",
-          "spectrum": "Red/green/blue light spectrum and the spectrum curve, from the seneye.me website (the official API sends no colour data). On by default for tanks reporting PAR or lux. This uses the website login and may break if Seneye changes the site; your other readings are never affected. Pick Off to never log in to the website.",
-          "dashboard_graph_hours": "How many hours the dashboard graphs show: 12, 24 (default), 48 or 72. Applies to reading graphs and the spectrum RGB graph in every layout. The Grouped 7-day trend graphs do not change.",
+          "dashboard_form": "The integration builds the dashboard itself and puts it in the sidebar — pick a form, nothing to set up in Home Assistant. Full card and Card set use the shipped Seneye cards; Seneye style is stacked 24h graphs like seneye.me; HA built-in compact/grouped use Home Assistant's own cards. Pick None to remove the generated dashboard.",
           "dashboard_cards": "Tick the cards the dashboard shows, per tank. Unticking a reading hides its card only — the sensor still exists and records history. Unticking Light spectrum hides its cards only; the Light spectrum option above still controls the website fetch. Compact has no spectrum cards, so that tick does nothing there.",
           "dashboard_card_order": "What comes first: Status (default), Water readings, or Light readings and spectrum. In Grouped it picks which view opens first. In Compact, Water/Light split the tiles into water and light grids.",
           "dashboard_header": "Current reading shown over each graph (default), or plain graph titles. Compact tiles always show current values; this only affects the graph header.",
-          "dashboard_range_lines": "Which graphs draw the safe-zone lines: all graphs (default), water graphs only, or none. This hides lines on the dashboard only — your range settings and tweaked numbers stay. Only water readings have lines today, so All and Water draw the same lines for now.",
           "dashboard_alert_banner": "Warning card at the top of each tank, only visible while temperature, pH, ammonia (NH3) or oxygen (O2) is outside its safe range (on by default; invisible when everything is fine). It follows your tweaked range numbers. Needs Graph ranges on — with ranges Off there is nothing to judge against, so no warning shows.",
           "dashboard_gauges": "Dial gauges for temperature, pH, ammonia (NH3) and oxygen (O2), green inside the safe range, red outside (off by default). Colours follow your range numbers; changing a number rebuilds the dashboard. Needs Graph ranges on. No NH4 gauge: its safety depends on pH and temperature, which the NH3 gauge covers.",
           "dashboard_slide_countdown": "Big slide days-left dial at the top of each tank, red under 7 days (off by default).",
           "dashboard_long_term_stats": "30-day trend graphs under the readings (off by default). In Grouped they replace the 7-day trends instead of duplicating them.",
           "dashboard_tank_compare": "Extra Compare tab with every tank's temperature and pH on shared graphs (off by default). Only appears with more than one tank.",
           "dashboard_big_spectrum": "Spectrum curve with the red/green/blue numbers as tiles under it (off by default). Only shows once spectrum data exists, needs the Light spectrum card ticked under Dashboard cards, and brings the spectrum into the Compact layout too."
+        }
+      },
+      "card_look": {
+        "title": "Card look",
+        "description": "Which Seneye cards the generated dashboard stacks, and how they look: colour, theme, preset, language, tiles, photo and buttons. Applies to every tank.",
+        "data": {
+          "dashboard_card_set": "Card set",
+          "dashboard_accent": "Card accent colour",
+          "dashboard_theme": "Card theme",
+          "dashboard_preset": "Card preset",
+          "dashboard_language": "Card language",
+          "dashboard_tile_size": "Card tile size",
+          "dashboard_layout": "Card layout",
+          "dashboard_photo": "Tank photo URL",
+          "dashboard_buttons": "Card buttons",
+          "dashboard_feed_entity": "Feed shortcut entity"
+        },
+        "data_description": {
+          "dashboard_card_set": "What the Seneye cards stack per tank: Full card (default) is everything in one card, Card set stacks the separate readings, light, status and graph cards, Compact is the one-line strip card. The Dashboard form pick wins for Full card vs Card set; Compact applies under the Full card form. Every card shares the look settings below, and on your own dashboards you can add any of the six Seneye cards by hand.",
+          "dashboard_accent": "Colour for the card header line, buttons and graph lines. Pick any colour; it wins over the preset colour. Reef teal is the default.",
+          "dashboard_theme": "Dark is the default. Light for bright dashboards, or Auto to follow your Home Assistant theme.",
+          "dashboard_preset": "Reef (default), Freshwater or Pond: the card icon and label. Your accent colour above still wins for colour.",
+          "dashboard_language": "Language for the card labels. English is the default; Auto follows your Home Assistant language. Integration settings stay English.",
+          "dashboard_tile_size": "Size of the reading tiles on the card: small, medium (default) or large.",
+          "dashboard_layout": "Full (default) shows spectrum curves and slide life. Compact shows tiles and buttons only, good for a wall tablet.",
+          "dashboard_photo": "Optional photo shown behind the tank name on the card. Paste an image link (http or https); leave empty for no photo.",
+          "dashboard_buttons": "Maintenance toggle, Activate slide and feed shortcut buttons on the card (on by default).",
+          "dashboard_feed_entity": "Optional feeder, timer or button entity shown as a Feed button on the card. Leave empty for no feed button."
+        }
+      },
+      "readings": {
+        "title": "Readings",
+        "description": "Units, rounding, how often readings are fetched, light spectrum, and which reading tiles the card shows.",
+        "data": {
+          "poll_interval_minutes": "Poll interval",
+          "concentration_unit": "NH3 and O2 unit",
+          "temperature_unit": "Temperature unit",
+          "nh4_unit": "NH4 unit",
+          "nh4_decimals": "NH4 rounding (decimal places)",
+          "spectrum": "Light spectrum",
+          "dashboard_readings": "Card readings shown"
+        },
+        "data_description": {
+          "poll_interval_minutes": "How often to ask the Seneye cloud for readings. Readings only change every 30 minutes on the device, and the API is rate-limited, so 5 minutes is a good default. One request covers every tank.",
+          "concentration_unit": "Unit for ammonia (NH3) and oxygen (O2). ppm and mg/L are the same number in water; seneye.me shows ppm.",
+          "temperature_unit": "Unit for the temperature reading. Seneye reports Celsius; Fahrenheit converts the value.",
+          "nh4_unit": "Unit for ammonium (NH4). Seneye sends ppb; pick ppm to divide by 1000 so NH4 reads 1:1 with NH3.",
+          "nh4_decimals": "Decimal places for the NH4 reading in ppb, for example 2 shows 52.12 ppb. In ppm mode three more places are added, so 2 shows 0.05212 ppm. The reading itself is rounded, so cards show the same number.",
+          "spectrum": "Red/green/blue light spectrum and the spectrum curve, from the seneye.me website (the official API sends no colour data). On by default for tanks reporting PAR or lux. This uses the website login and may break if Seneye changes the site; your other readings are never affected. Pick Off to never log in to the website.",
+          "dashboard_readings": "Tick the reading tiles the card shows, in the order you tick them. Unticking hides the tile only; the sensor and its history graph below the card stay. Spectrum curves follow the Light spectrum card tick in Dashboard."
+        }
+      },
+      "graphs": {
+        "title": "Graphs",
+        "description": "History graphs under the card: how many hours they show and which draw the safe-zone lines.",
+        "data": {
+          "dashboard_graph_hours": "Dashboard graph hours",
+          "dashboard_range_lines": "Dashboard range lines"
+        },
+        "data_description": {
+          "dashboard_graph_hours": "How many hours the dashboard graphs show: 12, 24 (default), 48 or 72. Applies to reading graphs and the spectrum RGB graph in every layout. The Grouped 7-day trend graphs do not change.",
+          "dashboard_range_lines": "Which graphs draw the safe-zone lines: all graphs (default), water graphs only, or none. This hides lines on the dashboard only — your range settings and tweaked numbers stay. Only water readings have lines today, so All and Water draw the same lines for now."
+        }
+      },
+      "safety": {
+        "title": "Safety ranges",
+        "description": "Safe-zone preset for temperature, pH, ammonia (NH3) and oxygen (O2). Each number can be tweaked on the tank's device page; picking a different preset resets the tweaks.",
+        "data": {
+          "graph_ranges": "Graph ranges"
+        },
+        "data_description": {
+          "graph_ranges": "Safe-zone lines across the dashboard graphs for temperature, pH, ammonia (NH3) and oxygen (O2). Reef is the default. Each line can be tweaked on the tank's device page; picking a different preset resets the tweaks to that preset. Pick Off for no lines."
         }
       }
     }

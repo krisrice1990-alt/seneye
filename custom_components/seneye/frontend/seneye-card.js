@@ -1,0 +1,1242 @@
+/*
+ * Seneye cards — custom Lovelace card set shipped with the
+ * Seneye integration. Vanilla custom elements, no build step,
+ * no external requests. One file, six cards sharing the same
+ * config, customization, language, theme, accent and preset:
+ *   custom:seneye-card           full card (everything)
+ *   custom:seneye-readings-card  reading tiles only
+ *   custom:seneye-light-card     PAR/Lux/Kelvin + spectrum curves
+ *   custom:seneye-status-card    status, slide, problems, buttons
+ *   custom:seneye-compact-card   one-line strip
+ *   custom:seneye-graph-card     24h graph, reading picker
+ * Each has its own visual editor and demo stub config.
+ *
+ * Config (the generated dashboard fills this in for you):
+ *   type: custom:seneye-card
+ *   name: Reef Tank            (optional)
+ *   entities:                  (key -> entity_id map)
+ *     temperature: sensor.reef_temperature
+ *     ph: sensor.reef_ph
+ *     nh3 / nh4 / o2 / light / lux / par / kelvin
+ *     status / slide_days_left / slide_expires / last_reading
+ *     disconnected / out_of_water / wrong_slide /
+ *       slide_expired / stale_readings   (problem sensors)
+ *     temperature_safe_min / temperature_safe_max /
+ *       ph_safe_min / ph_safe_max / nh3_safe_max / o2_safe_min
+ *     light_red / light_green / light_blue        (PAR spectrum)
+ *     lux_light_red / lux_light_green / lux_light_blue
+ *   show_alert: true           (out-of-range strip, default on)
+ *   demo: true                 (sample data, no entities needed)
+ *   Customization (all optional, defaults clean):
+ *   readings: [temperature, ph, o2]  pick + order of tiles
+ *   tile_size: small|medium|large    (default medium)
+ *   accent: "#26a69a"                (default: preset colour)
+ *   theme: auto|dark|light           (default auto = HA theme)
+ *   preset: reef|freshwater|pond     (default reef)
+ *   photo: https://.../tank.jpg      (header photo URL)
+ *   layout: full|compact             (default full)
+ *   feed_entity: button.feeder       (optional shortcut button)
+ *   feed_label: Feed                 (optional)
+ *   show_buttons: true               (maintenance/activate/feed)
+ *   language: en|auto|es|fr|de|it|pt|nl|pl|ja|zh
+ *                                     (default en; auto = HA language,
+ *                                      English fallback)
+ *   entities may also carry maintenance_switch + activate_slide.
+ *   reading: temperature   (graph card: which reading to graph)
+ *   Tap a tile for its 24h graph in-card (safe-range lines).
+ *
+ * Spectrum curves are drawn in-card from the R/G/B entities
+ * with the same documented approximation as the integration's
+ * spectrum image: PAR is the two-peak photosynthesis shape,
+ * LUX the single human-eye bell. The R/G/B percentages are
+ * Seneye's real numbers; the curve shape is an approximation,
+ * not Seneye's own maths.
+ */
+
+const WATER = [
+  ["temperature", "Temperature", "🌡"],
+  ["ph", "pH", "🧪"],
+  ["nh3", "Ammonia NH3", "☣"],
+  ["nh4", "Ammonium NH4", "⚗"],
+  ["o2", "Oxygen O2", "🫧"],
+];
+const LIGHT = [
+  ["par", "PAR", "☀"],
+  ["lux", "Lux", "💡"],
+  ["kelvin", "Kelvin", "🎨"],
+  ["light", "Light", "🔆"],
+];
+const PROBLEMS = [
+  ["disconnected", "Disconnected"],
+  ["out_of_water", "Out of water"],
+  ["wrong_slide", "Wrong slide"],
+  ["slide_expired", "Slide expired"],
+  ["stale_readings", "Stale readings"],
+];
+// Reading -> [safe-min key, safe-max key] in the entities map.
+const RANGES = {
+  temperature: ["temperature_safe_min", "temperature_safe_max"],
+  ph: ["ph_safe_min", "ph_safe_max"],
+  nh3: [null, "nh3_safe_max"],
+  o2: ["o2_safe_min", null],
+};
+const ALL_READINGS = [...WATER, ...LIGHT];
+const PRESETS = {
+  reef: { label: "Reef", icon: "🐠", accent: "#26a69a" },
+  freshwater: { label: "Freshwater", icon: "🐟", accent: "#66bb6a" },
+  pond: { label: "Pond", icon: "🦆", accent: "#42a5f5" },
+};
+const TITLES = Object.fromEntries(
+  [...WATER, ...LIGHT].map(([key, title]) => [key, title])
+);
+
+// Spectrum curve model, kept in step with web.py
+// _CURVE_CHANNELS: [centre nm, channel, gain, sigma nm].
+const CURVE_CHANNELS = {
+  par: [
+    [450, "blue", 1.2, 30],
+    [550, "green", 0.04, 32],
+    [660, "red", 1.8, 30],
+  ],
+  lux: [
+    [465, "blue", 0.073, 42],
+    [545, "green", 0.95, 42],
+    [620, "red", 0.381, 42],
+  ],
+};
+
+// Card labels. English is the fallback for anything missing;
+// reading names use the terms aquarists use in each language.
+const I18N = {
+  en: { temperature: "Temperature", ph: "pH", nh3: "Ammonia NH3",
+    nh4: "Ammonium NH4", o2: "Oxygen O2", par: "PAR", lux: "Lux",
+    kelvin: "Kelvin", light: "Light", reef: "Reef",
+    freshwater: "Freshwater", pond: "Pond",
+    out_of_range: "Out of safe range", low: "low", high: "high",
+    safe_min: "safe min", safe_max: "safe max",
+    par_spectrum: "PAR spectrum", lux_spectrum: "Lux spectrum",
+    slide_life: "Slide life", days_left: "days left",
+    day_left: "day left", maintenance: "Maintenance", on: "on",
+    off: "off", activate_slide: "Activate slide",
+    slide_code: "Slide code", feed: "Feed",
+    last_reading: "Last reading", last_24h: "last 24 hours",
+    loading: "Loading 24h graph…",
+    no_history: "No history in the last 24 hours yet.",
+    history_error: "History could not be loaded.",
+    more_info: "More info", connected: "Connected",
+    disconnected: "Disconnected", out_of_water: "Out of water",
+    wrong_slide: "Wrong slide", slide_expired: "Slide expired",
+    stale_readings: "Stale readings" },
+  es: { temperature: "Temperatura", nh3: "Amoníaco NH3",
+    nh4: "Amonio NH4", o2: "Oxígeno O2", light: "Luz",
+    reef: "Arrecife", freshwater: "Agua dulce", pond: "Estanque",
+    out_of_range: "Fuera del rango seguro", low: "bajo", high: "alto",
+    safe_min: "mín. seguro", safe_max: "máx. seguro",
+    par_spectrum: "Espectro PAR", lux_spectrum: "Espectro Lux",
+    slide_life: "Vida de la lámina", days_left: "días restantes",
+    day_left: "día restante", maintenance: "Mantenimiento",
+    on: "activado", off: "desactivado",
+    activate_slide: "Activar lámina", slide_code: "Código",
+    feed: "Alimentar", last_reading: "Última lectura",
+    last_24h: "últimas 24 horas", loading: "Cargando gráfico…",
+    no_history: "Aún no hay historial de 24 horas.",
+    history_error: "No se pudo cargar el historial.",
+    more_info: "Más información", connected: "Conectado",
+    disconnected: "Desconectado", out_of_water: "Fuera del agua",
+    wrong_slide: "Lámina incorrecta", slide_expired: "Lámina caducada",
+    stale_readings: "Lecturas antiguas" },
+  fr: { temperature: "Température", nh3: "Ammoniac NH3",
+    nh4: "Ammonium NH4", o2: "Oxygène O2", light: "Lumière",
+    reef: "Récifal", freshwater: "Eau douce", pond: "Bassin",
+    out_of_range: "Hors plage de sécurité", low: "bas", high: "haut",
+    safe_min: "min sûr", safe_max: "max sûr",
+    par_spectrum: "Spectre PAR", lux_spectrum: "Spectre Lux",
+    slide_life: "Durée de la lame", days_left: "jours restants",
+    day_left: "jour restant", maintenance: "Maintenance",
+    on: "activée", off: "désactivée",
+    activate_slide: "Activer la lame", slide_code: "Code",
+    feed: "Nourrir", last_reading: "Dernière mesure",
+    last_24h: "dernières 24 heures", loading: "Chargement du graphique…",
+    no_history: "Pas encore d'historique sur 24 heures.",
+    history_error: "Historique impossible à charger.",
+    more_info: "Plus d'infos", connected: "Connecté",
+    disconnected: "Déconnecté", out_of_water: "Hors de l'eau",
+    wrong_slide: "Mauvaise lame", slide_expired: "Lame expirée",
+    stale_readings: "Mesures anciennes" },
+  de: { temperature: "Temperatur", nh3: "Ammoniak NH3",
+    nh4: "Ammonium NH4", o2: "Sauerstoff O2", light: "Licht",
+    reef: "Riff", freshwater: "Süßwasser", pond: "Teich",
+    out_of_range: "Außerhalb des sicheren Bereichs",
+    low: "niedrig", high: "hoch",
+    safe_min: "sicheres Min.", safe_max: "sicheres Max.",
+    par_spectrum: "PAR-Spektrum", lux_spectrum: "Lux-Spektrum",
+    slide_life: "Slide-Lebensdauer", days_left: "Tage übrig",
+    day_left: "Tag übrig", maintenance: "Wartung",
+    on: "an", off: "aus", activate_slide: "Slide aktivieren",
+    slide_code: "Slide-Code", feed: "Füttern",
+    last_reading: "Letzte Messung", last_24h: "letzte 24 Stunden",
+    loading: "24h-Diagramm wird geladen…",
+    no_history: "Noch kein Verlauf der letzten 24 Stunden.",
+    history_error: "Verlauf konnte nicht geladen werden.",
+    more_info: "Mehr Infos", connected: "Verbunden",
+    disconnected: "Getrennt", out_of_water: "Außerhalb des Wassers",
+    wrong_slide: "Falscher Slide", slide_expired: "Slide abgelaufen",
+    stale_readings: "Veraltete Messungen" },
+  it: { temperature: "Temperatura", nh3: "Ammoniaca NH3",
+    nh4: "Ammonio NH4", o2: "Ossigeno O2", light: "Luce",
+    reef: "Barriera", freshwater: "Acqua dolce", pond: "Laghetto",
+    out_of_range: "Fuori dall'intervallo sicuro",
+    low: "basso", high: "alto",
+    safe_min: "min sicuro", safe_max: "max sicuro",
+    par_spectrum: "Spettro PAR", lux_spectrum: "Spettro Lux",
+    slide_life: "Durata lamina", days_left: "giorni rimasti",
+    day_left: "giorno rimasto", maintenance: "Manutenzione",
+    on: "attiva", off: "disattiva",
+    activate_slide: "Attiva lamina", slide_code: "Codice",
+    feed: "Nutri", last_reading: "Ultima lettura",
+    last_24h: "ultime 24 ore", loading: "Caricamento grafico…",
+    no_history: "Nessuno storico nelle ultime 24 ore.",
+    history_error: "Impossibile caricare lo storico.",
+    more_info: "Altre info", connected: "Connesso",
+    disconnected: "Disconnesso", out_of_water: "Fuori dall'acqua",
+    wrong_slide: "Lamina errata", slide_expired: "Lamina scaduta",
+    stale_readings: "Letture vecchie" },
+  pt: { temperature: "Temperatura", nh3: "Amônia NH3",
+    nh4: "Amônio NH4", o2: "Oxigênio O2", light: "Luz",
+    reef: "Recife", freshwater: "Água doce", pond: "Lago",
+    out_of_range: "Fora da faixa segura", low: "baixo", high: "alto",
+    safe_min: "mín. seguro", safe_max: "máx. seguro",
+    par_spectrum: "Espectro PAR", lux_spectrum: "Espectro Lux",
+    slide_life: "Vida da lâmina", days_left: "dias restantes",
+    day_left: "dia restante", maintenance: "Manutenção",
+    on: "ligado", off: "desligado",
+    activate_slide: "Ativar lâmina", slide_code: "Código",
+    feed: "Alimentar", last_reading: "Última leitura",
+    last_24h: "últimas 24 horas", loading: "Carregando gráfico…",
+    no_history: "Ainda sem histórico de 24 horas.",
+    history_error: "Não foi possível carregar o histórico.",
+    more_info: "Mais informações", connected: "Conectado",
+    disconnected: "Desconectado", out_of_water: "Fora da água",
+    wrong_slide: "Lâmina errada", slide_expired: "Lâmina vencida",
+    stale_readings: "Leituras antigas" },
+  nl: { temperature: "Temperatuur", nh3: "Ammoniak NH3",
+    nh4: "Ammonium NH4", o2: "Zuurstof O2", light: "Licht",
+    reef: "Rif", freshwater: "Zoetwater", pond: "Vijver",
+    out_of_range: "Buiten veilig bereik", low: "laag", high: "hoog",
+    safe_min: "veilig min.", safe_max: "veilig max.",
+    par_spectrum: "PAR-spectrum", lux_spectrum: "Lux-spectrum",
+    slide_life: "Slide-levensduur", days_left: "dagen over",
+    day_left: "dag over", maintenance: "Onderhoud",
+    on: "aan", off: "uit", activate_slide: "Slide activeren",
+    slide_code: "Slidecode", feed: "Voeren",
+    last_reading: "Laatste meting", last_24h: "laatste 24 uur",
+    loading: "24u-grafiek laden…",
+    no_history: "Nog geen geschiedenis van 24 uur.",
+    history_error: "Geschiedenis kon niet worden geladen.",
+    more_info: "Meer info", connected: "Verbonden",
+    disconnected: "Niet verbonden", out_of_water: "Buiten het water",
+    wrong_slide: "Verkeerde slide", slide_expired: "Slide verlopen",
+    stale_readings: "Verouderde metingen" },
+  pl: { temperature: "Temperatura", nh3: "Amoniak NH3",
+    nh4: "Amon NH4", o2: "Tlen O2", light: "Światło",
+    reef: "Rafa", freshwater: "Słodkowodne", pond: "Staw",
+    out_of_range: "Poza bezpiecznym zakresem",
+    low: "niski", high: "wysoki",
+    safe_min: "bezp. min.", safe_max: "bezp. maks.",
+    par_spectrum: "Widmo PAR", lux_spectrum: "Widmo Lux",
+    slide_life: "Żywotność płytki", days_left: "dni pozostało",
+    day_left: "dzień pozostał", maintenance: "Konserwacja",
+    on: "wł.", off: "wył.", activate_slide: "Aktywuj płytkę",
+    slide_code: "Kod płytki", feed: "Karmienie",
+    last_reading: "Ostatni odczyt", last_24h: "ostatnie 24 godziny",
+    loading: "Ładowanie wykresu…",
+    no_history: "Brak historii z ostatnich 24 godzin.",
+    history_error: "Nie udało się wczytać historii.",
+    more_info: "Więcej informacji", connected: "Połączono",
+    disconnected: "Rozłączono", out_of_water: "Poza wodą",
+    wrong_slide: "Zła płytka", slide_expired: "Płytka wygasła",
+    stale_readings: "Nieaktualne odczyty" },
+  ja: { temperature: "水温", nh3: "アンモニア NH3",
+    nh4: "アンモニウム NH4", o2: "酸素 O2", light: "ライト",
+    reef: "リーフ", freshwater: "淡水", pond: "池",
+    out_of_range: "安全範囲外", low: "低い", high: "高い",
+    safe_min: "安全最小", safe_max: "安全最大",
+    par_spectrum: "PARスペクトル", lux_spectrum: "Luxスペクトル",
+    slide_life: "スライド寿命", days_left: "日残り",
+    day_left: "日残り", maintenance: "メンテナンス",
+    on: "オン", off: "オフ", activate_slide: "スライドを有効化",
+    slide_code: "スライドコード", feed: "給餌",
+    last_reading: "最終測定", last_24h: "過去24時間",
+    loading: "24時間グラフを読み込み中…",
+    no_history: "過去24時間の履歴はまだありません。",
+    history_error: "履歴を読み込めませんでした。",
+    more_info: "詳細", connected: "接続中",
+    disconnected: "切断", out_of_water: "水外",
+    wrong_slide: "スライド違い", slide_expired: "スライド期限切れ",
+    stale_readings: "古い測定値" },
+  zh: { temperature: "温度", nh3: "氨 NH3",
+    nh4: "铵 NH4", o2: "氧气 O2", light: "光照",
+    reef: "珊瑚礁", freshwater: "淡水", pond: "池塘",
+    out_of_range: "超出安全范围", low: "过低", high: "过高",
+    safe_min: "安全最小", safe_max: "安全最大",
+    par_spectrum: "PAR 光谱", lux_spectrum: "Lux 光谱",
+    slide_life: "测试片寿命", days_left: "天剩余",
+    day_left: "天剩余", maintenance: "维护",
+    on: "开", off: "关", activate_slide: "激活测试片",
+    slide_code: "测试片代码", feed: "喂食",
+    last_reading: "上次读数", last_24h: "过去24小时",
+    loading: "正在加载24小时图表…",
+    no_history: "过去24小时暂无历史记录。",
+    history_error: "无法加载历史记录。",
+    more_info: "更多信息", connected: "已连接",
+    disconnected: "已断开", out_of_water: "离开水面",
+    wrong_slide: "测试片错误", slide_expired: "测试片已过期",
+    stale_readings: "读数过期" },
+};
+const LANGUAGES = ["auto", ...Object.keys(I18N)];
+
+const DEMO = {
+  name: "Reef Tank",
+  values: {
+    temperature: [28.4, "°C"], ph: [7.45, "pH"], nh3: [0.024, "ppm"],
+    nh4: [52.1, "ppb"], o2: [7.7, "ppm"], par: [182, "µmol"],
+    lux: [12400, "lx"], kelvin: [16500, "K"], light: [72, "%"],
+    temperature_safe_min: [24], temperature_safe_max: [27],
+    ph_safe_min: [7.8], ph_safe_max: [8.5],
+    nh3_safe_max: [0.02], o2_safe_min: [6.5],
+    light_red: [60, "%"], light_green: [100, "%"], light_blue: [100, "%"],
+    lux_light_red: [60, "%"], lux_light_green: [100, "%"],
+    lux_light_blue: [100, "%"], slide_days_left: [23, "d"],
+  },
+  states: { status: "Connected", maintenance_switch: "off" },
+  problems: {},
+};
+
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+
+function curvePoints(rgb, kind) {
+  const points = [];
+  for (let nm = 400; nm <= 700; nm += 5) {
+    let total = 0;
+    for (const [centre, channel, gain, sigma] of CURVE_CHANNELS[kind]) {
+      total += rgb[channel] * gain *
+        Math.exp(-((nm - centre) ** 2) / (2 * sigma * sigma));
+    }
+    const edge = Math.min(1, (nm - 400) / 30, (700 - nm) / 30);
+    const taper = edge * edge * (3 - 2 * edge);
+    points.push([nm, Math.min(100, total * taper)]);
+  }
+  return points;
+}
+
+function curveSvg(rgb, kind, title) {
+  const w = 320, h = 150, left = 30, right = 8, top = 18, bottom = 22;
+  const pw = w - left - right, ph = h - top - bottom;
+  const px = (nm) => left + ((nm - 400) / 300) * pw;
+  const py = (pct) => top + ((100 - Math.max(0, Math.min(100, pct))) / 100) * ph;
+  const pts = curvePoints(rgb, kind);
+  const line = pts.map(([nm, pct], i) =>
+    `${i ? "L" : "M"}${px(nm).toFixed(1)} ${py(pct).toFixed(1)}`).join(" ");
+  const fill = `${line} L${px(700).toFixed(1)} ${py(0)} L${px(400).toFixed(1)} ${py(0)} Z`;
+  const byNm = Object.fromEntries(pts);
+  const colours = { blue: "#42a5f5", green: "#66bb6a", red: "#ef5350" };
+  const markers = CURVE_CHANNELS[kind].map(([centre, channel]) => {
+    const y = py(byNm[centre] || 0);
+    return `<circle cx="${px(centre)}" cy="${y}" r="4" fill="${colours[channel]}"/>
+      <text x="${px(centre)}" y="${Math.max(y - 8, 11)}" fill="${colours[channel]}"
+        font-size="11" font-weight="700" text-anchor="middle">
+        ${channel[0].toUpperCase()} ${Math.round(rgb[channel])}%</text>`;
+  }).join("");
+  const ticks = (kind === "par" ? [400, 450, 550, 660, 700]
+    : [400, 465, 545, 620, 700])
+    .map((nm) => `<text x="${px(nm)}" y="${h - 6}" class="tick"
+      text-anchor="middle">${nm}</text>`).join("");
+  const grid = [0, 50, 100].map((pct) =>
+    `<line x1="${left}" y1="${py(pct)}" x2="${w - right}" y2="${py(pct)}" class="grid"/>
+     <text x="${left - 4}" y="${py(pct) + 4}" class="tick" text-anchor="end">${pct}</text>`
+  ).join("");
+  const grad = `seneye-grad-${kind}`;
+  return `<figure class="curve">
+    <figcaption>${esc(title)}</figcaption>
+    <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(title)} spectrum curve">
+      <defs><linearGradient id="${grad}" x1="0" x2="1">
+        <stop offset="0" stop-color="#7e57c2"/><stop offset=".35" stop-color="#42a5f5"/>
+        <stop offset=".55" stop-color="#66bb6a"/><stop offset=".8" stop-color="#ffa726"/>
+        <stop offset="1" stop-color="#ef5350"/></linearGradient></defs>
+      ${grid}
+      <path d="${fill}" fill="url(#${grad})" opacity=".28"/>
+      <path d="${line}" fill="none" stroke="url(#${grad})" stroke-width="2.5"/>
+      ${markers}${ticks}
+    </svg></figure>`;
+}
+
+function historySvg(points, min, max, accent) {
+  const w = 640, h = 190, left = 46, right = 10, top = 14, bottom = 24;
+  const pw = w - left - right, ph = h - top - bottom;
+  const values = points.map((point) => point[1]);
+  const lo = Math.min(...values, ...(min !== null ? [min] : []));
+  const hi = Math.max(...values, ...(max !== null ? [max] : []));
+  const span = hi - lo || 1;
+  const pad = span * 0.12;
+  const y0 = lo - pad, y1 = hi + pad;
+  const t0 = points[0][0], t1 = points[points.length - 1][0];
+  const px = (t) => left + ((t - t0) / Math.max(1, t1 - t0)) * pw;
+  const py = (v) => top + ((y1 - v) / (y1 - y0)) * ph;
+  const line = points.map(([t, v], i) =>
+    `${i ? "L" : "M"}${px(t).toFixed(1)} ${py(v).toFixed(1)}`).join(" ");
+  const rangeLine = (v, label) => v === null ? "" :
+    `<line x1="${left}" y1="${py(v)}" x2="${w - right}" y2="${py(v)}"
+       stroke="#43a047" stroke-width="1.6" stroke-dasharray="6 4"/>
+     <text x="${w - right}" y="${py(v) - 4}" fill="#66bb6a" font-size="11"
+       text-anchor="end">Safe ${label} ${v}</text>`;
+  const fmt = (v) => Math.abs(v) >= 100 ? Math.round(v)
+    : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+  return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="24 hour history graph">
+    <text x="${left - 5}" y="${py(y1) + 10}" class="tick" text-anchor="end">${fmt(y1)}</text>
+    <text x="${left - 5}" y="${py(y0)}" class="tick" text-anchor="end">${fmt(y0)}</text>
+    ${rangeLine(min, "min")}${rangeLine(max, "max")}
+    <path d="${line}" fill="none" stroke="${esc(accent)}" stroke-width="2.5"/>
+    <text x="${left}" y="${h - 6}" class="tick">24h ago</text>
+    <text x="${w - right}" y="${h - 6}" class="tick" text-anchor="end">now</text>
+  </svg>`;
+}
+
+class SeneyeBaseCard extends HTMLElement {
+  kind = "full";
+  setConfig(config) {
+    if (!config || typeof config !== "object") {
+      throw new Error("seneye-card: config must be a map");
+    }
+    this._config = config;
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._render();
+  }
+
+  getCardSize() {
+    return { full: 8, readings: 4, light: 6, status: 4,
+      compact: 2, graph: 5 }[this.kind] || 8;
+  }
+
+  getGridOptions() {
+    return { columns: this.kind === "compact" ? 12 : 6,
+      min_columns: 3 };
+  }
+
+  static getStubConfig() {
+    return { demo: true, name: "Reef Tank", language: "en" };
+  }
+
+  static getConfigElement() {
+    return document.createElement("seneye-card-editor");
+  }
+
+  // Which readings this card shows by default (no pick made).
+  _defaultRows() {
+    if (this.kind === "readings") return WATER;
+    if (this.kind === "light") return LIGHT;
+    if (this.kind === "compact") {
+      return ["temperature", "ph", "nh3", "o2"]
+        .map((key) => ALL_READINGS.find(([k]) => k === key));
+    }
+    return [];
+  }
+
+  _graphReading() {
+    if (this._graphPick) return this._graphPick;
+    const picked = this._config?.reading;
+    if (TITLES[picked] && this._state(picked)) return picked;
+    const first = ALL_READINGS.find(([key]) => this._state(key));
+    return first ? first[0] : "temperature";
+  }
+
+  _state(key) {
+    if (this._config?.demo) {
+      if (key in DEMO.values) {
+        const [value, unit] = DEMO.values[key];
+        return { value, unit: unit || "", raw: String(value) };
+      }
+      if (key in DEMO.states) return { value: null, unit: "", raw: DEMO.states[key] };
+      if (PROBLEMS.some(([k]) => k === key)) {
+        return { value: null, unit: "", raw: DEMO.problems[key] ? "on" : "off" };
+      }
+      return null;
+    }
+    const entityId = this._config?.entities?.[key];
+    if (!entityId || !this._hass) return null;
+    const state = this._hass.states[entityId];
+    if (!state || ["unavailable", "unknown"].includes(state.state)) {
+      return state ? { value: null, unit: "", raw: state.state } : null;
+    }
+    const value = Number(state.state);
+    return {
+      value: Number.isFinite(value) ? value : null,
+      unit: state.attributes?.unit_of_measurement || "",
+      raw: state.state,
+    };
+  }
+
+  _rangeState(key) {
+    // Range judgement needs a real number; unavailable range
+    // entities mean "no judgement", never a false alarm.
+    const state = this._state(key);
+    return state && state.value !== null ? state.value : null;
+  }
+
+  _judge(key, value) {
+    if (value === null || !RANGES[key]) return "";
+    const [minKey, maxKey] = RANGES[key];
+    const min = minKey ? this._rangeState(minKey) : null;
+    const max = maxKey ? this._rangeState(maxKey) : null;
+    if (min === null && max === null) return "";
+    if ((min !== null && value < min) || (max !== null && value > max)) {
+      return "bad";
+    }
+    return "good";
+  }
+
+  _alerts() {
+    const alerts = [];
+    for (const key of Object.keys(RANGES)) {
+      const state = this._state(key);
+      if (!state || state.value === null) continue;
+      const [minKey, maxKey] = RANGES[key];
+      const min = minKey ? this._rangeState(minKey) : null;
+      const max = maxKey ? this._rangeState(maxKey) : null;
+      if (min !== null && state.value < min) {
+        alerts.push(`${this._title(key)} ${this._t("low")}: ${state.raw} ${state.unit} (${this._t("safe_min")} ${min})`);
+      } else if (max !== null && state.value > max) {
+        alerts.push(`${this._title(key)} ${this._t("high")}: ${state.raw} ${state.unit} (${this._t("safe_max")} ${max})`);
+      }
+    }
+    return alerts;
+  }
+
+  _tile([key, title, icon]) {
+    const state = this._state(key);
+    if (!state) return "";
+    const judgement = this._judge(key, state.value);
+    const shown = state.value === null ? esc(state.raw)
+      : esc(state.raw);
+    return `<button class="tile ${judgement}" data-key="${key}"
+        aria-label="${esc(this._title(key))} ${shown} ${esc(state.unit)}">
+      <span class="tile-icon" aria-hidden="true">${icon}</span>
+      <span class="tile-value">${shown}<small>${esc(state.unit)}</small></span>
+      <span class="tile-title">${esc(this._title(key))}</span>
+    </button>`;
+  }
+
+  _spectrum(prefix, kind, title) {
+    const rgb = {};
+    for (const channel of ["red", "green", "blue"]) {
+      const state = this._state(`${prefix}${channel}`);
+      if (!state || state.value === null) return "";
+      rgb[channel] = state.value;
+    }
+    return curveSvg(rgb, kind, title);
+  }
+
+  _language() {
+    const picked = this._config?.language;
+    if (picked && picked !== "auto" && I18N[picked]) return picked;
+    if (picked !== "auto") return "en";
+    const ha = this._hass?.language || this._hass?.locale?.language || "en";
+    const base = String(ha).toLowerCase().split("-")[0];
+    return I18N[base] ? base : "en";
+  }
+
+  _t(key) {
+    return I18N[this._language()]?.[key] || I18N.en[key] || key;
+  }
+
+  _title(key) {
+    return this._t(key) !== key ? this._t(key) : (TITLES[key] || key);
+  }
+
+  _preset() {
+    return PRESETS[this._config.preset] || PRESETS.reef;
+  }
+
+  _accent() {
+    const accent = this._config.accent;
+    return /^#[0-9a-f]{6}$/i.test(accent || "")
+      ? accent : this._preset().accent;
+  }
+
+  async _toggleHistory(key) {
+    if (this._historyKey === key && this.kind !== "graph") {
+      this._historyKey = null;
+      this._history = null;
+      this._render();
+      return;
+    }
+    return this._loadHistory(key);
+  }
+
+  async _loadHistory(key) {
+    this._historyKey = key;
+    this._history = { loading: true };
+    this._render();
+    try {
+      let points;
+      if (this._config.demo) {
+        const base = this._state(key)?.value ?? 0;
+        const now = Date.now();
+        points = Array.from({ length: 49 }, (_, i) => [
+          now - (48 - i) * 1800000,
+          base + Math.sin(i / 6) * Math.abs(base || 1) * 0.04,
+        ]);
+      } else {
+        const entityId = this._config.entities?.[key];
+        const start = new Date(Date.now() - 86400000).toISOString();
+        const result = await this._hass.callApi(
+          "GET",
+          `history/period/${start}?filter_entity_id=${entityId}` +
+            "&minimal_response&no_attributes"
+        );
+        points = (result?.[0] || [])
+          .map((row) => [
+            Date.parse(row.last_changed || row.last_updated),
+            Number(row.state),
+          ])
+          .filter(([t, v]) => Number.isFinite(t) && Number.isFinite(v));
+      }
+      if (this._historyKey === key) {
+        this._history = points.length > 1
+          ? { points } : { error: this._t("no_history") };
+      }
+    } catch (err) {
+      if (this._historyKey === key) {
+        this._history = { error: this._t("history_error") };
+      }
+    }
+    this._render();
+  }
+
+  _historyPanel() {
+    const key = this._historyKey;
+    if (!key) return "";
+    const [minKey, maxKey] = RANGES[key] || [null, null];
+    const min = minKey ? this._rangeState(minKey) : null;
+    const max = maxKey ? this._rangeState(maxKey) : null;
+    let body;
+    if (this._history?.loading) body = `<p>${esc(this._t("loading"))}</p>`;
+    else if (this._history?.error) body = `<p>${esc(this._history.error)}</p>`;
+    else if (this._history?.points) {
+      body = historySvg(this._history.points, min, max, this._accent());
+    } else body = "";
+    const entityId = this._config.entities?.[key];
+    return `<div class="history">
+      <div class="history-head"><strong>${esc(this._title(key))} — ${esc(this._t("last_24h"))}</strong>
+        <span>
+          ${entityId ? `<button class="action" data-more-info="${esc(entityId)}">${esc(this._t("more_info"))}</button>` : ""}
+          ${this.kind === "graph" ? "" :
+            `<button class="action" data-close-history aria-label="Close graph">✕</button>`}
+        </span></div>
+      ${body}</div>`;
+  }
+
+  _buttons() {
+    if (this._config.show_buttons === false) return "";
+    const buttons = [];
+    const maintenance = this._state("maintenance_switch");
+    if (maintenance || this._config.entities?.maintenance_switch) {
+      const on = maintenance?.raw === "on";
+      buttons.push(`<button class="action big ${on ? "active" : ""}"
+        data-maintenance aria-pressed="${on}">
+        🔧 ${esc(this._t("maintenance"))} ${esc(this._t(on ? "on" : "off"))}</button>`);
+    }
+    if (this._config.entities?.activate_slide || this._config.demo) {
+      buttons.push(`<span class="activate">
+        <input id="slide-code" type="text" placeholder="${esc(this._t("slide_code"))}"
+          aria-label="${esc(this._t("slide_code"))}" autocomplete="off">
+        <button class="action big" data-activate>${esc(this._t("activate_slide"))}</button>
+      </span>`);
+    }
+    if (this._config.feed_entity) {
+      buttons.push(`<button class="action big" data-feed>
+        🍽 ${esc(this._config.feed_label || this._t("feed"))}</button>`);
+    }
+    return buttons.length
+      ? `<div class="buttons">${buttons.join("")}</div>` : "";
+  }
+
+  _render() {
+    if (!this._config) return;
+    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    const config = this._config;
+    const kind = this.kind || "full";
+    const preset = this._preset();
+    const accent = this._accent();
+    const theme = ["dark", "light"].includes(config.theme)
+      ? config.theme : "auto";
+    const layout = config.layout === "compact" ? "compact" : "full";
+    const tileSize = ["small", "large"].includes(config.tile_size)
+      ? config.tile_size : "medium";
+    const name = config.name || (config.demo ? DEMO.name : "Seneye");
+    const status = this._state("status");
+    const connected = status && !/disconnect|offline|unavailable/i
+      .test(status.raw);
+    const alerts = config.show_alert === false ||
+      ["light", "graph"].includes(kind) ? [] : this._alerts();
+    const problems = PROBLEMS.filter(([key]) => {
+      const state = this._state(key);
+      return state && state.raw === "on";
+    });
+    const slide = this._state("slide_days_left");
+    const slideDays = slide && slide.value !== null
+      ? Math.max(0, Math.round(slide.value)) : null;
+    const slidePct = slideDays === null ? 0
+      : Math.min(100, (slideDays / 30) * 100);
+    const slideClass = slideDays === null ? ""
+      : slideDays < 7 ? "bad" : slideDays < 14 ? "warn" : "good";
+    // Picked readings + order. Defaults per card: full = water
+    // tiles then light row, readings = water, light = light
+    // row, compact = temp/pH/NH3/O2 strip. Status/graph show
+    // no tiles (graph has its own reading picker).
+    const picked = Array.isArray(config.readings)
+      ? config.readings
+          .map((key) => ALL_READINGS.find(([k]) => k === key))
+          .filter(Boolean)
+      : null;
+    const tileRows = picked || this._defaultRows();
+    const showTiles = ["full", "readings", "light"].includes(kind);
+    const pickedTiles = showTiles && picked
+      ? picked.map((row) => this._tile(row)).join("") : "";
+    const waterTiles = kind === "full" && !picked
+      ? WATER.map((row) => this._tile(row)).join("")
+      : kind === "readings" && !picked
+        ? tileRows.map((row) => this._tile(row)).join("") : "";
+    const lightTiles = (kind === "full" || kind === "light") && !picked
+      ? LIGHT.map((row) => this._tile(row)).join("") : "";
+    const curves = kind === "light" ||
+        (kind === "full" && layout !== "compact")
+      ? this._spectrum("light_", "par", this._t("par_spectrum")) +
+        this._spectrum("lux_light_", "lux", this._t("lux_spectrum"))
+      : "";
+    const last = this._state("last_reading");
+    const photo = ["full", "status", "compact"].includes(kind) &&
+      typeof config.photo === "string" &&
+      /^https?:\/\//.test(config.photo) ? config.photo : "";
+    const showStatusPill =
+      ["full", "status", "compact"].includes(kind) && status;
+    const showSlide = slideDays !== null &&
+      (kind === "status" || (kind === "full" && layout !== "compact"));
+    const showProblems = ["full", "status"].includes(kind);
+    const strip = kind === "compact" ? tileRows.map(([key]) => {
+      const state = this._state(key);
+      if (!state) return "";
+      return `<button class="strip-item ${this._judge(key, state.value)}"
+          data-key="${key}" aria-label="${esc(this._title(key))}">
+        <span class="strip-title">${esc(this._title(key))}</span>
+        <span class="strip-value">${esc(state.raw)}<small>${esc(state.unit)}</small></span>
+      </button>`;
+    }).join("") : "";
+    const graphKey = kind === "graph" ? this._graphReading() : null;
+    const graphChips = kind === "graph" ? ALL_READINGS
+      .filter(([key]) => this._state(key))
+      .map(([key]) => `<button class="chip ${key === graphKey ? "active" : ""}"
+          data-graph-reading="${key}">${esc(this._title(key))}</button>`)
+      .join("") : "";
+    const graphState = graphKey ? this._state(graphKey) : null;
+
+    this.shadowRoot.innerHTML = `
+    <style>
+      :host { display: block; --accent: ${accent}; }
+      .card {
+        background: var(--ha-card-background, var(--card-background-color, #161b26));
+        color: var(--primary-text-color, #e8edf5);
+        border-radius: var(--ha-card-border-radius, 18px);
+        border: 1px solid var(--divider-color, rgba(127,127,127,.25));
+        border-top: 4px solid var(--accent);
+        padding: 18px; font-family: var(--paper-font-body1_-_font-family, system-ui, sans-serif);
+        box-shadow: var(--ha-card-box-shadow, 0 8px 28px rgba(0,0,0,.35));
+      }
+      .card.dark { background: #141a26; color: #e8edf5; }
+      .card.light { background: #f7fafc; color: #16202e; }
+      .card.compact { padding: 12px; }
+      .photo { margin: -18px -18px 14px; min-height: 150px;
+        border-radius: 14px 14px 0 0; background-size: cover;
+        background-position: center; display: flex; align-items: flex-end;
+        padding: 14px 18px; color: #fff;
+        background-image: linear-gradient(transparent 30%, rgba(0,0,0,.72)),
+          url("${esc(photo)}"); }
+      .card.compact .photo { margin: -12px -12px 10px; min-height: 90px; }
+      header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; width: 100%; }
+      h2 { margin: 0; font-size: 1.45rem; letter-spacing: .01em; flex: 1; min-width: 8rem; }
+      .preset { font-size: .78rem; font-weight: 800; letter-spacing: .08em;
+        text-transform: uppercase; color: var(--accent); }
+      .pill { padding: 7px 14px; border-radius: 999px; font-weight: 700;
+        font-size: .85rem; min-height: 34px; display: inline-flex; align-items: center; }
+      .pill.good { background: rgba(67,160,71,.22); color: #81c784; }
+      .card.light .pill.good { color: #2e7d32; }
+      .pill.bad { background: rgba(219,68,55,.22); color: #e57373; }
+      .card.light .pill.bad { color: #c62828; }
+      .pill.warn { background: rgba(244,180,0,.2); color: #ffd54f; }
+      .alert { margin-top: 14px; padding: 14px 16px; border-radius: 14px;
+        background: rgba(219,68,55,.16); border: 1px solid rgba(229,115,115,.55);
+        font-weight: 650; line-height: 1.55; }
+      .grid { display: grid; gap: 12px; margin-top: 16px;
+        grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
+      .grid.small { grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; }
+      .grid.large { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+      .tile { appearance: none; border: 1px solid rgba(127,127,127,.3);
+        background: rgba(127,127,127,.08); color: inherit; border-radius: 16px;
+        padding: 16px 12px; min-height: 104px; cursor: pointer; text-align: center;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; }
+      .grid.small .tile { min-height: 78px; padding: 10px 6px; }
+      .grid.large .tile { min-height: 132px; }
+      .tile:active { transform: scale(.98); }
+      .tile.selected { outline: 3px solid var(--accent); }
+      .tile.good { border-color: rgba(102,187,106,.65);
+        box-shadow: inset 0 -4px 0 rgba(102,187,106,.75); }
+      .tile.bad { border-color: rgba(239,83,80,.8);
+        box-shadow: inset 0 -4px 0 rgba(239,83,80,.9);
+        background: rgba(219,68,55,.13); }
+      .tile-icon { font-size: 1.35rem; line-height: 1; }
+      .tile-value { font-size: 1.55rem; font-weight: 800; line-height: 1.1;
+        overflow-wrap: anywhere; }
+      .grid.small .tile-value { font-size: 1.15rem; }
+      .grid.large .tile-value { font-size: 1.9rem; }
+      .tile-value small { font-size: .8rem; font-weight: 650; opacity: .72;
+        margin-left: 3px; }
+      .tile-title { font-size: .82rem; opacity: .78; font-weight: 650; }
+      .section { margin-top: 20px; font-size: .82rem; font-weight: 800;
+        letter-spacing: .12em; text-transform: uppercase; opacity: .68; }
+      .history { margin-top: 16px; padding: 14px; border-radius: 16px;
+        border: 1px solid var(--accent); background: rgba(127,127,127,.07); }
+      .history-head { display: flex; justify-content: space-between;
+        align-items: center; gap: 10px; flex-wrap: wrap; }
+      .curves { display: grid; gap: 12px; margin-top: 10px;
+        grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+      figure.curve { margin: 0; padding: 10px 8px 2px; border-radius: 16px;
+        background: rgba(8,12,22,.55); border: 1px solid rgba(255,255,255,.08);
+        color: #e8edf5; }
+      .card.light figure.curve { background: #101826; }
+      figcaption { font-weight: 750; padding: 0 8px 2px; }
+      svg { width: 100%; height: auto; display: block; }
+      svg .grid { stroke: rgba(127,127,127,.35); stroke-width: 1; }
+      svg .tick { fill: #9aa3b2; font-size: 10px; }
+      .slide { margin-top: 18px; }
+      .slide-row { display: flex; justify-content: space-between; gap: 12px;
+        font-weight: 700; margin-bottom: 8px; }
+      .bar { height: 14px; border-radius: 999px; overflow: hidden;
+        background: rgba(127,127,127,.25); }
+      .bar > div { height: 100%; border-radius: inherit; transition: width .4s; }
+      .bar .good { background: #43a047; } .bar .warn { background: #f4b400; }
+      .bar .bad { background: #db4437; }
+      .problems { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+      .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px;
+        align-items: center; }
+      .action { appearance: none; cursor: pointer; color: inherit;
+        border: 1px solid var(--accent); background: transparent;
+        border-radius: 999px; padding: 9px 16px; font-weight: 750;
+        font-size: .92rem; }
+      .action.big { min-height: 48px; padding: 12px 20px; }
+      .action.active { background: var(--accent); color: #fff; }
+      .activate { display: inline-flex; gap: 8px; flex-wrap: wrap; }
+      .activate input { min-height: 48px; box-sizing: border-box;
+        border-radius: 999px; padding: 10px 16px; font-size: 1rem;
+        border: 1px solid rgba(127,127,127,.45);
+        background: transparent; color: inherit; width: 150px; }
+      footer { margin-top: 14px; font-size: .82rem; opacity: .65; }
+      .card.kind-compact { padding: 12px 16px; }
+      .card.kind-compact h2 { font-size: 1.1rem; }
+      .strip { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+      .strip-item { appearance: none; cursor: pointer; color: inherit;
+        border: 1px solid rgba(127,127,127,.3);
+        background: rgba(127,127,127,.08); border-radius: 12px;
+        padding: 8px 14px; min-height: 48px; display: flex;
+        flex-direction: column; align-items: center; gap: 1px; }
+      .strip-item.good { border-color: rgba(102,187,106,.65); }
+      .strip-item.bad { border-color: rgba(239,83,80,.8);
+        background: rgba(219,68,55,.13); }
+      .strip-item.selected { outline: 3px solid var(--accent); }
+      .strip-title { font-size: .72rem; font-weight: 700; opacity: .72;
+        text-transform: uppercase; letter-spacing: .06em; }
+      .strip-value { font-size: 1.15rem; font-weight: 800; }
+      .strip-value small { font-size: .72rem; opacity: .72; margin-left: 2px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+      .chip { appearance: none; cursor: pointer; color: inherit;
+        border: 1px solid rgba(127,127,127,.4); background: transparent;
+        border-radius: 999px; padding: 9px 15px; min-height: 44px;
+        font-weight: 700; font-size: .9rem; }
+      .chip.active { background: var(--accent); border-color: var(--accent);
+        color: #fff; }
+      .graph-now { font-size: 1.6rem; font-weight: 800; }
+      .graph-now small { font-size: .85rem; opacity: .72; margin-left: 3px; }
+    </style>
+    <div class="card ${theme} ${layout} kind-${kind}">
+      ${photo ? `<div class="photo"><header>
+          <h2>${preset.icon} ${esc(name)}</h2>
+          <span class="preset">${esc(this._t(this._config.preset in PRESETS ? this._config.preset : "reef"))}</span>
+          ${showStatusPill ? `<span class="pill ${connected ? "good" : "bad"}">
+            ${connected ? "●" : "○"} ${esc(/connect/i.test(status.raw) && connected ? this._t("connected") : status.raw)}</span>` : ""}
+        </header></div>`
+      : `<header>
+          <h2>${preset.icon} ${esc(name)}</h2>
+          <span class="preset">${esc(this._t(this._config.preset in PRESETS ? this._config.preset : "reef"))}</span>
+          ${showStatusPill ? `<span class="pill ${connected ? "good" : "bad"}">
+            ${connected ? "●" : "○"} ${esc(/connect/i.test(status.raw) && connected ? this._t("connected") : status.raw)}</span>` : ""}
+        </header>`}
+      ${alerts.length ? `<div class="alert" role="alert">⚠️ ${esc(this._t("out_of_range"))}<br>
+        ${alerts.map(esc).join("<br>")}</div>` : ""}
+      ${pickedTiles ? `<div class="grid ${tileSize}">${pickedTiles}</div>` : ""}
+      ${waterTiles ? `<div class="grid ${tileSize}">${waterTiles}</div>` : ""}
+      ${lightTiles ? `${kind === "full" ? `<div class="section">${esc(this._t("light"))}</div>` : ""}
+        <div class="grid ${tileSize}">${lightTiles}</div>` : ""}
+      ${strip ? `<div class="strip">${strip}</div>` : ""}
+      ${kind === "graph" ? `<div class="chips">${graphChips}</div>
+        ${graphState ? `<div class="graph-now">${esc(graphState.raw)}<small>${esc(graphState.unit)}</small></div>` : ""}` : ""}
+      ${this._historyPanel()}
+      ${curves ? `<div class="curves">${curves}</div>` : ""}
+      ${showSlide ? `<div class="slide">
+        <div class="slide-row"><span>${esc(this._t("slide_life"))}</span>
+          <span>${slideDays} ${esc(this._t(slideDays === 1 ? "day_left" : "days_left"))}</span></div>
+        <div class="bar" role="progressbar" aria-valuenow="${slideDays}"
+          aria-valuemin="0" aria-valuemax="30">
+          <div class="${slideClass}" style="width:${slidePct}%"></div>
+        </div></div>` : ""}
+      ${showProblems && problems.length ? `<div class="problems">${problems.map(
+        ([key]) => `<span class="pill bad">⚠️ ${esc(this._t(key))}</span>`
+      ).join("")}</div>` : ""}
+      ${["full", "status"].includes(kind) ? this._buttons() : ""}
+      ${last && ["full", "status"].includes(kind) ? `<footer>${esc(this._t("last_reading"))}: ${esc(last.raw)}</footer>` : ""}
+    </div>`;
+
+    // Tap a tile (or strip item): its 24h graph opens in-card.
+    this.shadowRoot.querySelectorAll(".tile, .strip-item")
+      .forEach((tile) => {
+      if (tile.dataset.key === this._historyKey) {
+        tile.classList.add("selected");
+      }
+      tile.addEventListener("click", () =>
+        this._toggleHistory(tile.dataset.key));
+    });
+    this.shadowRoot.querySelectorAll("[data-graph-reading]")
+      .forEach((chip) => chip.addEventListener("click", () => {
+        this._graphPick = chip.dataset.graphReading;
+        this._loadHistory(this._graphPick);
+      }));
+    if (kind === "graph" && graphKey &&
+        this._historyKey !== graphKey) {
+      queueMicrotask(() => {
+        if (this._historyKey !== graphKey) this._loadHistory(graphKey);
+      });
+    }
+    const close = this.shadowRoot.querySelector("[data-close-history]");
+    if (close) close.addEventListener("click", () => {
+      this._historyKey = null;
+      this._history = null;
+      this._render();
+    });
+    const more = this.shadowRoot.querySelector("[data-more-info]");
+    if (more) more.addEventListener("click", () => {
+      this.dispatchEvent(new CustomEvent("hass-more-info", {
+        bubbles: true, composed: true,
+        detail: { entityId: more.dataset.moreInfo },
+      }));
+    });
+    const maintenanceBtn =
+      this.shadowRoot.querySelector("[data-maintenance]");
+    if (maintenanceBtn) maintenanceBtn.addEventListener("click", () => {
+      const entityId = this._config.entities?.maintenance_switch;
+      if (entityId && this._hass) {
+        this._hass.callService("switch", "toggle", { entity_id: entityId });
+      }
+    });
+    const activateBtn = this.shadowRoot.querySelector("[data-activate]");
+    if (activateBtn) activateBtn.addEventListener("click", () => {
+      const code = this.shadowRoot.querySelector("#slide-code")?.value.trim();
+      const entityId = this._config.entities?.activate_slide;
+      if (!code) return;
+      if (!window.confirm(
+        "Activate this slide? This uses the code on the packet."
+      )) return;
+      if (entityId && this._hass) {
+        this._hass.callService("text", "set_value", {
+          entity_id: entityId, value: code,
+        });
+      }
+    });
+    const feedBtn = this.shadowRoot.querySelector("[data-feed]");
+    if (feedBtn) feedBtn.addEventListener("click", () => {
+      const entityId = this._config.feed_entity;
+      if (!entityId || !this._hass) return;
+      const domain = entityId.split(".")[0];
+      const service = domain === "button" ? "press"
+        : domain === "timer" ? "start" : "toggle";
+      this._hass.callService(domain, service, { entity_id: entityId });
+    });
+  }
+}
+
+class SeneyeCardEditor extends HTMLElement {
+  kind = "full";
+
+  setConfig(config) {
+    this._config = { ...config };
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+  }
+
+  _changed(patch) {
+    this._config = { ...this._config, ...patch };
+    // Clean defaults: drop keys back at their default so the
+    // saved config stays small.
+    const defaults = {
+      tile_size: "medium", theme: "auto", preset: "reef",
+      layout: "full", show_alert: true, show_buttons: true,
+      language: "en", reading: "temperature",
+      demo: false,
+    };
+    for (const [key, value] of Object.entries(defaults)) {
+      if (this._config[key] === value) delete this._config[key];
+    }
+    for (const key of ["name", "photo", "accent", "feed_entity",
+      "feed_label"]) {
+      if (!this._config[key]) delete this._config[key];
+    }
+    this.dispatchEvent(new CustomEvent("config-changed", {
+      bubbles: true, composed: true, detail: { config: this._config },
+    }));
+    this._render();
+  }
+
+  _readings() {
+    // Defaults match each card: readings = water tiles,
+    // light = light row, compact = temp/pH/NH3/O2 strip.
+    const defaults = {
+      readings: WATER.map(([key]) => key),
+      light: LIGHT.map(([key]) => key),
+      compact: ["temperature", "ph", "nh3", "o2"],
+    }[this.kind] || ALL_READINGS.map(([key]) => key);
+    const picked = Array.isArray(this._config.readings)
+      ? this._config.readings.filter((key) => TITLES[key])
+      : defaults;
+    const rest = ALL_READINGS.map(([key]) => key)
+      .filter((key) => !picked.includes(key));
+    return { picked, rest };
+  }
+
+  _render() {
+    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    const c = this._config || {};
+    const kind = this.kind || "full";
+    const { picked, rest } = this._readings();
+    const showPhoto = ["full", "status", "compact"].includes(kind);
+    const showLayout = kind === "full";
+    const showTileSize = ["full", "readings", "light"].includes(kind);
+    const showReadings =
+      ["full", "readings", "light", "compact"].includes(kind);
+    const showFeed = ["full", "status"].includes(kind);
+    const showAlert = ["full", "readings", "status", "compact"]
+      .includes(kind);
+    const select = (id, label, options, value) => `
+      <label for="${id}">${label}</label>
+      <select id="${id}">${options.map(([v, text]) =>
+        `<option value="${v}" ${v === value ? "selected" : ""}>${text}</option>`
+      ).join("")}</select>`;
+    const readingRow = (key, index, shown) => `
+      <div class="row">
+        <label class="grow"><input type="checkbox" data-reading="${key}"
+          ${shown ? "checked" : ""}> ${esc(TITLES[key])}</label>
+        ${shown ? `<button data-move="${key}:-1" ${index === 0 ? "disabled" : ""}
+            aria-label="Move up">↑</button>
+          <button data-move="${key}:1"
+            ${index === picked.length - 1 ? "disabled" : ""}
+            aria-label="Move down">↓</button>` : ""}
+      </div>`;
+    this.shadowRoot.innerHTML = `
+      <style>
+        label { display: block; margin: 14px 0 6px; font-weight: 650; }
+        input[type="text"], select { width: 100%; box-sizing: border-box;
+          padding: 12px; border-radius: 10px; font-size: 1rem;
+          border: 1px solid var(--divider-color, #444);
+          background: var(--card-background-color, #1c1c1c); color: inherit; }
+        input[type="color"] { width: 64px; height: 44px; border: none;
+          background: none; padding: 0; }
+        .row { display: flex; align-items: center; gap: 8px; }
+        .row label { margin: 6px 0; }
+        .grow { flex: 1; }
+        .row button { min-width: 44px; min-height: 44px; border-radius: 10px;
+          border: 1px solid var(--divider-color, #444);
+          background: transparent; color: inherit; font-size: 1.05rem; }
+        p { opacity: .75; line-height: 1.5; }
+      </style>
+      <label for="name">Tank name</label>
+      <input id="name" type="text" value="${esc(c.name || "")}">
+      ${showPhoto ? `<label for="photo">Tank photo URL (header)</label>
+      <input id="photo" type="text" placeholder="https://…/tank.jpg"
+        value="${esc(c.photo || "")}">` : ""}
+      ${select("preset", "Preset", [
+        ["reef", "Reef"], ["freshwater", "Freshwater"], ["pond", "Pond"],
+      ], c.preset || "reef")}
+      ${select("language", "Language", [
+        ["en", "English (default)"],
+        ["auto", "Auto (Home Assistant language)"],
+        ["es", "Español"], ["fr", "Français"],
+        ["de", "Deutsch"], ["it", "Italiano"], ["pt", "Português"],
+        ["nl", "Nederlands"], ["pl", "Polski"], ["ja", "日本語"],
+        ["zh", "中文"],
+      ], c.language || "en")}
+      ${select("theme", "Theme", [
+        ["auto", "Auto (Home Assistant theme)"],
+        ["dark", "Dark"], ["light", "Light"],
+      ], c.theme || "auto")}
+      ${showLayout ? select("layout", "Layout", [
+        ["full", "Full"], ["compact", "Compact"],
+      ], c.layout || "full") : ""}
+      ${showTileSize ? select("tile_size", "Tile size", [
+        ["small", "Small"], ["medium", "Medium"], ["large", "Large"],
+      ], c.tile_size || "medium") : ""}
+      ${kind === "graph" ? select("reading", "Reading to graph",
+        ALL_READINGS.map(([key]) => [key, TITLES[key]]),
+        TITLES[c.reading] ? c.reading : "temperature") : ""}
+      <label for="accent">Accent colour</label>
+      <div class="row">
+        <input id="accent" type="color"
+          value="${esc(/^#[0-9a-f]{6}$/i.test(c.accent || "")
+            ? c.accent : PRESETS[c.preset]?.accent || PRESETS.reef.accent)}">
+        <button id="accent-reset">Use preset colour</button>
+      </div>
+      ${showReadings ? `<label>Readings shown (tick + arrows set order)</label>
+      ${picked.map((key, i) => readingRow(key, i, true)).join("")}
+      ${rest.map((key) => readingRow(key, -1, false)).join("")}` : ""}
+      ${showFeed ? `<label for="feed_entity">Feed timer / feeder shortcut entity (optional)</label>
+      <input id="feed_entity" type="text" placeholder="button.feeder"
+        value="${esc(c.feed_entity || "")}">
+      <label for="feed_label">Feed button label</label>
+      <input id="feed_label" type="text" placeholder="Feed"
+        value="${esc(c.feed_label || "")}">` : ""}
+      ${showAlert ? `<label><input id="show_alert" type="checkbox"
+        ${c.show_alert !== false ? "checked" : ""}>
+        Out-of-range alert strip</label>` : ""}
+      ${showFeed ? `<label><input id="show_buttons" type="checkbox"
+        ${c.show_buttons !== false ? "checked" : ""}>
+        Maintenance / activate slide / feed buttons</label>` : ""}
+      <label><input id="demo" type="checkbox"
+        ${c.demo ? "checked" : ""}> Demo data</label>
+      <p>The generated Seneye dashboard fills in the entity map for
+      you. Tap a tile on the card for its 24-hour graph. For a
+      hand-made card, set <code>entities:</code> in YAML — see the
+      integration README.</p>`;
+    const on = (id, event, fn) => {
+      const el = this.shadowRoot.querySelector(`#${id}`);
+      if (el) el.addEventListener(event, fn);
+    };
+    on("name", "change", (e) => this._changed({ name: e.target.value }));
+    on("photo", "change", (e) => this._changed({ photo: e.target.value.trim() }));
+    on("preset", "change", (e) => this._changed({ preset: e.target.value }));
+    on("language", "change", (e) =>
+      this._changed({ language: e.target.value }));
+    on("theme", "change", (e) => this._changed({ theme: e.target.value }));
+    on("layout", "change", (e) => this._changed({ layout: e.target.value }));
+    on("tile_size", "change", (e) =>
+      this._changed({ tile_size: e.target.value }));
+    on("reading", "change", (e) =>
+      this._changed({ reading: e.target.value }));
+    on("accent", "change", (e) => this._changed({ accent: e.target.value }));
+    on("accent-reset", "click", () => this._changed({ accent: "" }));
+    on("feed_entity", "change", (e) =>
+      this._changed({ feed_entity: e.target.value.trim() }));
+    on("feed_label", "change", (e) =>
+      this._changed({ feed_label: e.target.value.trim() }));
+    on("show_alert", "change", (e) =>
+      this._changed({ show_alert: e.target.checked }));
+    on("show_buttons", "change", (e) =>
+      this._changed({ show_buttons: e.target.checked }));
+    on("demo", "change", (e) => this._changed({ demo: e.target.checked }));
+    this.shadowRoot.querySelectorAll("[data-reading]").forEach((box) => {
+      box.addEventListener("change", () => {
+        const key = box.dataset.reading;
+        const next = box.checked
+          ? [...picked, key]
+          : picked.filter((k) => k !== key);
+        this._changed({ readings: next.length ? next : undefined });
+      });
+    });
+    this.shadowRoot.querySelectorAll("[data-move]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const [key, delta] = button.dataset.move.split(":");
+        const next = [...picked];
+        const index = next.indexOf(key);
+        const target = index + Number(delta);
+        if (target < 0 || target >= next.length) return;
+        [next[index], next[target]] = [next[target], next[index]];
+        this._changed({ readings: next });
+      });
+    });
+  }
+}
+
+// The card set: one shared base, six kinds. Each card gets
+// its own editor element (kind-matched fields) and stub
+// config with demo data for the card picker preview.
+function seneyeCardClass(kind, editorTag, stubExtra) {
+  return class extends SeneyeBaseCard {
+    kind = kind;
+    static getStubConfig() {
+      return { demo: true, name: "Reef Tank", language: "en",
+        ...(stubExtra || {}) };
+    }
+    static getConfigElement() {
+      return document.createElement(editorTag);
+    }
+  };
+}
+
+function seneyeEditorClass(kind) {
+  return class extends SeneyeCardEditor {
+    kind = kind;
+  };
+}
+
+const SENEYE_CARDS = [
+  ["seneye-card", "full", "Seneye card",
+    "Everything: readings, safe ranges, spectrum curves, slide life and buttons."],
+  ["seneye-readings-card", "readings", "Seneye readings card",
+    "Reading tiles only, coloured against your safe ranges. Tap a tile for its 24h graph."],
+  ["seneye-light-card", "light", "Seneye light card",
+    "PAR, Lux and Kelvin tiles with PAR and Lux spectrum curves."],
+  ["seneye-status-card", "status", "Seneye status card",
+    "Status, slide life, problem pills and maintenance / activate slide buttons."],
+  ["seneye-compact-card", "compact", "Seneye compact card",
+    "One-line strip: tank name, status and the key readings."],
+  ["seneye-graph-card", "graph", "Seneye graph card",
+    "24-hour graph with a reading picker and safe-range lines.",
+    { reading: "temperature" }],
+];
+
+for (const [tag, kind, , , stubExtra] of SENEYE_CARDS) {
+  const editorTag = `${tag}-editor`;
+  if (!customElements.get(tag)) {
+    customElements.define(tag,
+      seneyeCardClass(kind, editorTag, stubExtra));
+  }
+  if (!customElements.get(editorTag)) {
+    customElements.define(editorTag, seneyeEditorClass(kind));
+  }
+}
+window.customCards = window.customCards || [];
+for (const [tag, , name, description] of SENEYE_CARDS) {
+  if (!window.customCards.some((card) => card.type === tag)) {
+    window.customCards.push({
+      type: tag,
+      name,
+      description,
+      preview: true,
+      documentationURL: "https://github.com/krisrice1990-alt/seneye",
+    });
+  }
+}

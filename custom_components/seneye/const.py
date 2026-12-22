@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.4.3"
+VERSION = "0.5.0"
 
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"  # noqa: S105 - config key name, not a secret
@@ -101,12 +101,20 @@ def validate_temperature_unit(value: object) -> str:
 # puts it in the sidebar; the user just picks the layout here.
 # "none" removes the generated dashboard (only while untouched).
 CONF_DASHBOARD_FORM = "dashboard_form"
-DASHBOARD_FORMS = ("seneye", "compact", "grouped", "none")
-DEFAULT_DASHBOARD_FORM = "seneye"
+# Every form stays available (Kris): the shipped cards (full
+# card or the separate card set), Seneye style, the HA
+# built-in compact/grouped layouts, or no dashboard.
+# "card" keeps its stored value for existing picks.
+DASHBOARD_FORMS = (
+    "card", "card_set", "seneye", "compact", "grouped", "none",
+)
+DEFAULT_DASHBOARD_FORM = "card"
 DASHBOARD_FORM_LABELS = {
-    "seneye": "Seneye style (stacked 24h graphs)",
-    "compact": "Compact (tiles, phone friendly)",
-    "grouped": "Grouped (water and light views)",
+    "card": "Full card (Seneye card, everything in one)",
+    "card_set": "Card set (readings, light, status, graph cards)",
+    "seneye": "Seneye style (stacked 24h graphs, like seneye.me)",
+    "compact": "HA built-in compact (tiles, phone friendly)",
+    "grouped": "HA built-in grouped (water and light views)",
     "none": "None (no dashboard)",
 }
 
@@ -225,7 +233,13 @@ SPECTRUM_LABELS = {
 
 
 def validate_spectrum(value: object) -> str:
-    """Return a safe spectrum pick from stored options."""
+    """Return a safe spectrum pick from stored options.
+
+    The options toggle sends a boolean; stored data keeps
+    the on/off string older versions wrote.
+    """
+    if isinstance(value, bool):
+        return "on" if value else "off"
     return value if value in SPECTRUM_CHOICES else DEFAULT_SPECTRUM
 
 # Dashboard settings (v0.4.0). Every default reproduces the
@@ -338,7 +352,13 @@ DASHBOARD_HEADER_LABELS = {
 
 
 def validate_dashboard_header(value: object) -> str:
-    """Return a safe header pick from stored options."""
+    """Return a safe header pick from stored options.
+
+    The options toggle sends a boolean; stored data keeps
+    the on/off string older versions wrote.
+    """
+    if isinstance(value, bool):
+        return "on" if value else "off"
     return (
         value
         if value in DASHBOARD_HEADER_CHOICES
@@ -398,7 +418,278 @@ DASHBOARD_TOGGLE_DEFAULTS = {
 
 
 def validate_dashboard_toggle(key: str, value: object) -> str:
-    """Return a safe on/off pick for one dashboard extra card."""
+    """Return a safe on/off pick for one dashboard extra card.
+
+    The options toggle sends a boolean; stored data keeps
+    the on/off string older versions wrote.
+    """
+    if isinstance(value, bool):
+        return "on" if value else "off"
     if value in DASHBOARD_TOGGLE_CHOICES:
         return value
     return DASHBOARD_TOGGLE_DEFAULTS[key]
+
+
+# Card appearance picks (v0.5.0). Kris: the user must be able
+# to change everything about the dashboard in the integration
+# settings, not only in the card editor. These feed the
+# generated custom:seneye-card config; the card editor still
+# works for hand-made cards. Defaults are clean: English,
+# dark theme, reef preset, medium tiles, full layout, every
+# reading shown in seneye.me order, buttons on, no photo, no
+# feed shortcut. Spectrum on/off is the existing
+# dashboard_cards "spectrum" tick plus the spectrum fetch
+# option above.
+CONF_DASHBOARD_ACCENT = "dashboard_accent"
+# Reef preset teal, matching the card's reef accent. The
+# accent pick wins over the preset colour in the generated
+# dashboard (the preset still sets icon and label), so what
+# the colour picker shows is what the card draws.
+DEFAULT_DASHBOARD_ACCENT = "#26a69a"
+
+
+def validate_dashboard_accent(value: object) -> str:
+    """Return a safe accent colour as #rrggbb.
+
+    The options colour picker sends [r, g, b]; stored options
+    keep the hex string the card config wants. A hex string
+    (with or without #) is also accepted so hand-edited
+    storage works. Anything else falls back to reef teal.
+    """
+    if isinstance(value, (list, tuple)) and len(value) == 3:
+        parts = []
+        for part in value:
+            if isinstance(part, bool) or not isinstance(part, (int, float)):
+                return DEFAULT_DASHBOARD_ACCENT
+            parts.append(max(0, min(255, int(part))))
+        return "#{:02x}{:02x}{:02x}".format(*parts)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text.startswith("#"):
+            text = text[1:]
+        if len(text) == 6 and all(c in "0123456789abcdef" for c in text):
+            return f"#{text}"
+    return DEFAULT_DASHBOARD_ACCENT
+
+
+def dashboard_accent_rgb(value: object) -> list[int]:
+    """Accent colour as [r, g, b] for the options colour picker."""
+    hex_value = validate_dashboard_accent(value)
+    return [int(hex_value[i:i + 2], 16) for i in (1, 3, 5)]
+
+
+CONF_DASHBOARD_THEME = "dashboard_theme"
+DASHBOARD_THEMES = ("auto", "dark", "light")
+DEFAULT_DASHBOARD_THEME = "dark"
+DASHBOARD_THEME_LABELS = {
+    "auto": "Auto (Home Assistant theme)",
+    "dark": "Dark",
+    "light": "Light",
+}
+
+
+def validate_dashboard_theme(value: object) -> str:
+    """Return a safe card theme pick from stored options."""
+    return value if value in DASHBOARD_THEMES else DEFAULT_DASHBOARD_THEME
+
+
+CONF_DASHBOARD_PRESET = "dashboard_preset"
+DASHBOARD_PRESETS = ("reef", "freshwater", "pond")
+DEFAULT_DASHBOARD_PRESET = "reef"
+DASHBOARD_PRESET_LABELS = {
+    "reef": "Reef",
+    "freshwater": "Freshwater",
+    "pond": "Pond",
+}
+
+
+def validate_dashboard_preset(value: object) -> str:
+    """Return a safe card preset pick from stored options."""
+    return value if value in DASHBOARD_PRESETS else DEFAULT_DASHBOARD_PRESET
+
+
+# Card label language. English is the default (Kris, explicit);
+# Auto follows the Home Assistant language only when picked.
+CONF_DASHBOARD_LANGUAGE = "dashboard_language"
+DASHBOARD_LANGUAGES = (
+    "en", "auto", "es", "fr", "de", "it", "pt", "nl", "pl", "ja", "zh",
+)
+DEFAULT_DASHBOARD_LANGUAGE = "en"
+DASHBOARD_LANGUAGE_LABELS = {
+    "en": "English (default)",
+    "auto": "Auto (Home Assistant language)",
+    "es": "Español",
+    "fr": "Français",
+    "de": "Deutsch",
+    "it": "Italiano",
+    "pt": "Português",
+    "nl": "Nederlands",
+    "pl": "Polski",
+    "ja": "日本語",
+    "zh": "中文",
+}
+
+
+def validate_dashboard_language(value: object) -> str:
+    """Return a safe card language pick from stored options."""
+    return (
+        value
+        if value in DASHBOARD_LANGUAGES
+        else DEFAULT_DASHBOARD_LANGUAGE
+    )
+
+
+CONF_DASHBOARD_TILE_SIZE = "dashboard_tile_size"
+DASHBOARD_TILE_SIZES = ("small", "medium", "large")
+DEFAULT_DASHBOARD_TILE_SIZE = "medium"
+DASHBOARD_TILE_SIZE_LABELS = {
+    "small": "Small",
+    "medium": "Medium",
+    "large": "Large",
+}
+
+
+def validate_dashboard_tile_size(value: object) -> str:
+    """Return a safe tile-size pick from stored options."""
+    return (
+        value
+        if value in DASHBOARD_TILE_SIZES
+        else DEFAULT_DASHBOARD_TILE_SIZE
+    )
+
+
+CONF_DASHBOARD_LAYOUT = "dashboard_layout"
+DASHBOARD_LAYOUTS = ("full", "compact")
+DEFAULT_DASHBOARD_LAYOUT = "full"
+DASHBOARD_LAYOUT_LABELS = {
+    "full": "Full (spectrum curves and slide life)",
+    "compact": "Compact (tiles and buttons only)",
+}
+
+
+def validate_dashboard_layout(value: object) -> str:
+    """Return a safe card layout pick from stored options."""
+    return value if value in DASHBOARD_LAYOUTS else DEFAULT_DASHBOARD_LAYOUT
+
+
+# Card set pick: which of the shipped cards the generated
+# dashboard stacks per tank (dashboard form "card" only).
+# "full" is the one all-in-one card (default, unchanged);
+# "set" stacks the separate readings / light / status /
+# graph cards; "compact" is the one-line strip card. Every
+# card shares the Card look settings above.
+CONF_DASHBOARD_CARD_SET = "dashboard_card_set"
+DASHBOARD_CARD_SETS = ("full", "set", "compact")
+DEFAULT_DASHBOARD_CARD_SET = "full"
+DASHBOARD_CARD_SET_LABELS = {
+    "full": "Full card (everything in one card)",
+    "set": "Card set (readings, light, status and graph cards)",
+    "compact": "Compact strip card",
+}
+
+
+def validate_dashboard_card_set(value: object) -> str:
+    """Return a safe card-set pick from stored options."""
+    return (
+        value
+        if value in DASHBOARD_CARD_SETS
+        else DEFAULT_DASHBOARD_CARD_SET
+    )
+
+
+# Tank photo header URL. Empty = no photo. Only http(s) URLs
+# are kept, matching what the card will actually load.
+CONF_DASHBOARD_PHOTO = "dashboard_photo"
+DEFAULT_DASHBOARD_PHOTO = ""
+
+
+def validate_dashboard_photo(value: object) -> str:
+    """Return a safe tank photo URL from stored options."""
+    if not isinstance(value, str):
+        return DEFAULT_DASHBOARD_PHOTO
+    text = value.strip()
+    if text.lower().startswith(("http://", "https://")) and " " not in text:
+        return text
+    return DEFAULT_DASHBOARD_PHOTO
+
+
+# Reading tiles shown on the card, in the user's order. The
+# options multi-select returns picks in the order they were
+# ticked; that order is kept (unlike dashboard_cards, which is
+# canonical). Unticking a reading here hides its tile only;
+# its history graph below the card follows dashboard_cards.
+CONF_DASHBOARD_READINGS = "dashboard_readings"
+DASHBOARD_READING_KEYS = (
+    "temperature",
+    "ph",
+    "nh3",
+    "nh4",
+    "o2",
+    "par",
+    "lux",
+    "kelvin",
+    "light",
+)
+DEFAULT_DASHBOARD_READINGS = DASHBOARD_READING_KEYS
+DASHBOARD_READING_LABELS = {
+    "temperature": "Temperature",
+    "ph": "pH",
+    "nh3": "Ammonia (NH3)",
+    "nh4": "Ammonium (NH4)",
+    "o2": "Oxygen (O2)",
+    "par": "PAR",
+    "lux": "Lux",
+    "kelvin": "Kelvin",
+    "light": "Light",
+}
+
+
+def validate_dashboard_readings(value: object) -> tuple[str, ...]:
+    """Return shown reading keys in picked order, from options.
+
+    Missing/corrupt stored data shows every reading (the
+    default). An explicitly empty list is honoured: no tiles.
+    Unknown keys and repeats are dropped, order kept.
+    """
+    if not isinstance(value, (list, tuple)):
+        return DEFAULT_DASHBOARD_READINGS
+    picked: list[str] = []
+    for item in value:
+        if item in DASHBOARD_READING_KEYS and item not in picked:
+            picked.append(item)
+    return tuple(picked)
+
+
+# Card buttons (maintenance toggle, activate slide, feed
+# shortcut). On by default, as the card shipped.
+CONF_DASHBOARD_BUTTONS = "dashboard_buttons"
+DEFAULT_DASHBOARD_BUTTONS = "on"
+
+
+def validate_dashboard_buttons(value: object) -> str:
+    """Return a safe buttons on/off pick from stored options."""
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    return value if value in DASHBOARD_TOGGLE_CHOICES else DEFAULT_DASHBOARD_BUTTONS
+
+
+# Optional feed shortcut entity (feeder/timer/button/switch)
+# shown as a button on the card. Empty = no feed button.
+CONF_DASHBOARD_FEED_ENTITY = "dashboard_feed_entity"
+DEFAULT_DASHBOARD_FEED_ENTITY = ""
+
+
+def validate_dashboard_feed_entity(value: object) -> str:
+    """Return a safe feed entity ID from stored options."""
+    if not isinstance(value, str):
+        return DEFAULT_DASHBOARD_FEED_ENTITY
+    text = value.strip().lower()
+    domain, dot, object_id = text.partition(".")
+    if (
+        dot
+        and domain.replace("_", "").isalnum()
+        and object_id
+        and all(c.isalnum() or c == "_" for c in object_id)
+    ):
+        return text
+    return DEFAULT_DASHBOARD_FEED_ENTITY

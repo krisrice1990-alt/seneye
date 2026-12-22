@@ -20,7 +20,8 @@ account. No YAML, no Node-RED, no copying templates.
 A tester has confirmed readings, the automatic dashboard, the
 graph range lines and the light spectrum curve working on a
 real Reef tank (Home Assistant 2026.12.3). The separate Lux
-spectrum, safety blueprints and device triggers have not been
+spectrum, safety blueprints, device triggers and the v0.5.0
+custom card have not been
 confirmed on real hardware yet, and neither have the
 Maintenance switch and Activate slide controls.
 
@@ -187,27 +188,113 @@ sidebar by itself, with your tanks and readings already in it.
 Pick the layout in **Settings → Devices & services → Seneye →
 Configure → Dashboard**:
 
-- **Seneye style** (default) — stacked full-width graphs, one per
+- **Full card** (default) — the Seneye card (below), everything
+  in one card, with the built-in 24-hour history graphs under
+  it. One tab per tank.
+- **Card set** — the separate Seneye readings, light, status
+  and graph cards stacked, history graphs under them.
+- **Seneye style** — stacked full-width graphs, one per
   reading, last 24 hours, like seneye.me, with status and problem
   sensors at the top. One tab per tank.
-- **Compact** — big tiles with the current values, phone friendly,
-  plus status and a temperature graph.
-- **Grouped** — a water view (temperature, pH, NH3, NH4, O2) and
-  a light view (light, lux, PAR, Kelvin), each with 24-hour graphs
-  and 7-day trend graphs.
+- **HA built-in compact** — big tiles with the current values,
+  phone friendly, plus status and a temperature graph, using
+  Home Assistant's own cards.
+- **HA built-in grouped** — a water view (temperature, pH, NH3,
+  NH4, O2) and a light view (light, lux, PAR, Kelvin), each with
+  24-hour graphs and 7-day trend graphs, Home Assistant's own
+  cards.
 - **None** — no dashboard. Picking this removes the generated one.
+
+Nothing is removed: every form stays pickable, and the compact
+strip card is under **Configure → Card look → Card set**.
 
 Changing the pick rebuilds the dashboard in the new layout. A tank
 added to your Seneye account gets its own tab automatically.
 
+### Seneye cards
+
+The cards are custom Lovelace cards shipped inside the
+integration and loaded automatically — no resource to add by
+hand. There are six, all sharing the same look settings:
+
+- **Seneye card** — everything in one card: tank name and
+  status, out-of-range alert strip, big reading tiles coloured
+  green/red against your safe ranges, the light row
+  (PAR/Lux/Kelvin), PAR and Lux spectrum curves drawn in-card,
+  slide life, problem pills, and buttons for Maintenance and
+  Activate slide (activate asks first).
+- **Seneye readings card** — reading tiles only.
+- **Seneye light card** — PAR/Lux/Kelvin/Light tiles with both
+  spectrum curves.
+- **Seneye status card** — status, slide life, problem pills
+  and the buttons.
+- **Seneye compact card** — one-line strip: name, status and
+  the key readings, good for a wall tablet.
+- **Seneye graph card** — 24-hour graph with a reading picker
+  and safe-range lines.
+
+**Tap a tile** for its 24-hour graph in the card, safe-range
+lines included. The Dashboard form pick above chooses **Full
+card** vs **Card set**; **Configure → Card look → Card set**
+has the same pick plus the **Compact strip card**.
+
+Use them on your own dashboard too: add a card, pick any
+**Seneye … card**, and either turn on Demo data to see it, or
+set the `entities:` map in YAML (the generated dashboard fills
+that map in for you). For the generated dashboard you do not
+need the card editor at all: **every card option is also in
+Settings → Devices & services → Seneye → Configure**, in
+sections like Home Assistant's own settings — Dashboard, Card
+look, Readings, Graphs and Safety ranges, with a colour
+picker, dropdowns and toggles. Each card's visual editor
+covers the same options for hand-made cards:
+
+- **Readings** — tick which tiles show and arrow them into order.
+- **Tile size** — small, medium (default) or large.
+- **Preset** — Reef (default), Freshwater or Pond: accent colour
+  and icon.
+- **Accent colour** — overrides the preset colour.
+- **Theme** — Dark (default in Configure), Light, or Auto (your
+  Home Assistant theme).
+- **Tank photo URL** — photo header behind the tank name.
+- **Layout** — Full (default) or Compact (tiles and buttons, no
+  spectrum curves or slide bar).
+- **Feed shortcut** — optional feeder/timer/button entity shown
+  as a button on the card.
+- Alert strip and buttons can each be turned off.
+- **Language** — English (default), Auto (your Home Assistant
+  language), Spanish, French, German, Italian, Portuguese, Dutch,
+  Polish, Japanese or Chinese for the card labels, English
+  fallback. Integration settings stay English for now.
+
+The cards are new in v0.5.0 and not yet confirmed on a real
+Home Assistant — if they do not render, pick Seneye style
+above and report it with logs.
+
 ### Dashboard settings
 
-More picks in **Settings → Devices & services → Seneye →
-Configure**. Every default below is the dashboard as it was
-before these settings existed, except the out-of-range warning,
-which is on by default and invisible while readings are in
-range; changing one rebuilds the generated dashboard for every
-tank. A dashboard you edited yourself is still never touched.
+**Settings → Devices & services → Seneye → Configure** is
+sectioned like Home Assistant's own settings. Pick a section;
+each saves on its own and rebuilds the generated dashboard for
+every tank. A dashboard you edited yourself is still never
+touched.
+
+| Section | Settings |
+| --- | --- |
+| **Dashboard** | Layout form, cards shown (status, spectrum, each reading), card order, header reading, extra cards: out-of-range warning, gauges, slide countdown, 30-day trends, tank compare, big spectrum |
+| **Card look** | Card set (full card / card set / compact strip), accent colour (colour picker), theme, preset, language, tile size, layout, tank photo, buttons, feed shortcut entity |
+| **Readings** | Poll interval, NH3/O2 unit, temperature unit, NH4 unit and rounding, light spectrum fetch, card reading tiles shown and their order |
+| **Graphs** | Graph hours, safe-line overlay |
+| **Safety ranges** | Reef / Freshwater / Off preset (numbers tweaked on the tank's device page) |
+
+Card look defaults are clean: full card, English, dark theme,
+reef preset with reef-teal accent, medium tiles, full layout,
+every reading shown, buttons on, no photo, no feed shortcut.
+Spectrum curves on/off is the Light spectrum card tick in
+**Dashboard** (the website fetch itself is the Light spectrum
+toggle in **Readings**).
+
+More detail on the Dashboard and Graphs picks:
 
 - **Dashboard graph hours** — 12, 24 (default), 48 or 72 hours
   on the reading graphs and the spectrum RGB graph, in every
@@ -270,7 +357,7 @@ dashboard the way you want:
 The water graphs can show safe-zone lines across them, so you can
 see at a glance whether a reading is inside its safe range. Pick
 the preset in **Settings → Devices & services → Seneye →
-Configure → Graph ranges**:
+Configure → Safety ranges**:
 
 - **Reef** (default) — temperature 24–27 °C, pH 7.8–8.5,
   ammonia (NH3) under 0.02 ppm, oxygen (O2) over 6.5 ppm.
@@ -353,7 +440,7 @@ record — there is no past colour history to backfill, so a
 brand-new graph fills in over the first hours.
 
 Pick it in **Settings → Devices & services → Seneye → Configure
-→ Light spectrum**. It is **on by default**, but only tanks
+→ Readings → Light spectrum**. It is **on by default**, but only tanks
 reporting PAR or lux ever use it, and it is fetched at most
 every 30 minutes in the background.
 

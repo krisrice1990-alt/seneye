@@ -32,9 +32,10 @@ def _install_stubs():
     vol = _module("voluptuous")
 
     class _Key:
-        def __init__(self, key, default=None):
+        def __init__(self, key, default=None, description=None):
             self.key = key
             self.default = default
+            self.description = description
 
         def __hash__(self):
             return hash(self.key)
@@ -89,7 +90,19 @@ def _install_stubs():
             return {"type": "create_entry", "data": data}
 
         def async_show_form(self, step_id=None, data_schema=None, errors=None):
-            return {"type": "form", "step_id": step_id, "errors": errors or {}}
+            return {
+                "type": "form",
+                "step_id": step_id,
+                "data_schema": data_schema,
+                "errors": errors or {},
+            }
+
+        def async_show_menu(self, step_id=None, menu_options=None):
+            return {
+                "type": "menu",
+                "step_id": step_id,
+                "menu_options": menu_options,
+            }
 
     _module(
         "homeassistant.config_entries",
@@ -149,8 +162,13 @@ def _install_stubs():
     )
 
     class _Selector:
+        selector_name = "selector"
+
         def __init__(self, config=None):
             self.config = config
+
+    def _selector_class(name):
+        return type(name, (_Selector,), {"selector_name": name})
 
     class _SelectorConfig:
         def __init__(self, **kwargs):
@@ -165,17 +183,22 @@ def _install_stubs():
 
     class TextSelectorType(enum.Enum):
         EMAIL = "email"
+        URL = "url"
         PASSWORD = "password"
 
     _module(
         "homeassistant.helpers.selector",
-        NumberSelector=_Selector,
+        BooleanSelector=_selector_class("BooleanSelector"),
+        ColorRGBSelector=_selector_class("ColorRGBSelector"),
+        EntitySelector=_selector_class("EntitySelector"),
+        EntitySelectorConfig=_SelectorConfig,
+        NumberSelector=_selector_class("NumberSelector"),
         NumberSelectorConfig=_SelectorConfig,
         NumberSelectorMode=NumberSelectorMode,
-        SelectSelector=_Selector,
+        SelectSelector=_selector_class("SelectSelector"),
         SelectSelectorConfig=_SelectorConfig,
         SelectSelectorMode=SelectSelectorMode,
-        TextSelector=_Selector,
+        TextSelector=_selector_class("TextSelector"),
         TextSelectorConfig=_SelectorConfig,
         TextSelectorType=TextSelectorType,
     )
@@ -312,6 +335,21 @@ def _install_stubs():
         ImageEntity=ImageEntity,
     )
 
+    @dataclass(frozen=True)
+    class StaticPathConfig:
+        url_path: str
+        path: str
+        cache_headers: bool = True
+
+    _module(
+        "homeassistant.components.http",
+        StaticPathConfig=StaticPathConfig,
+    )
+    _module(
+        "homeassistant.components.frontend",
+        add_extra_js_url=lambda hass, url: hass.extra_js.append(url),
+    )
+
     class NumberMode(enum.Enum):
         BOX = "box"
         SLIDER = "slider"
@@ -363,6 +401,7 @@ config_flow = importlib.import_module("seneye_pkg.config_flow")
 const = importlib.import_module("seneye_pkg.const")
 coordinator_mod = importlib.import_module("seneye_pkg.coordinator")
 dashboard_mod = importlib.import_module("seneye_pkg.dashboard")
+frontend_mod = importlib.import_module("seneye_pkg.frontend")
 number_mod = importlib.import_module("seneye_pkg.number")
 image_mod = importlib.import_module("seneye_pkg.image")
 web_mod = importlib.import_module("seneye_pkg.web")
@@ -678,11 +717,11 @@ class WiringTests(unittest.TestCase):
         entry = FakeEntry(options={"nh4_unit": "ppm"})
         flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
         created = asyncio.run(
-            flow.async_step_init({"nh4_unit": "ppm"})
+            flow.async_step_readings({"nh4_unit": "ppm"})
         )
         self.assertEqual(created["data"]["nh4_unit"], "ppm")
         created = asyncio.run(
-            flow.async_step_init({"nh4_unit": "bad"})
+            flow.async_step_readings({"nh4_unit": "bad"})
         )
         self.assertEqual(created["data"]["nh4_unit"], "ppb")
 
@@ -758,49 +797,190 @@ class WiringTests(unittest.TestCase):
         # Options flow saves the pick as an int through the validator.
         entry = FakeEntry(options={})
         flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
-        created = asyncio.run(flow.async_step_init({"nh4_decimals": "3"}))
+        created = asyncio.run(flow.async_step_readings({"nh4_decimals": "3"}))
         self.assertEqual(created["data"]["nh4_decimals"], 3)
-        created = asyncio.run(flow.async_step_init({"nh4_decimals": "bad"}))
+        created = asyncio.run(flow.async_step_readings({"nh4_decimals": "bad"}))
         self.assertEqual(created["data"]["nh4_decimals"], 2)
 
     def test_options_labels_and_descriptions_present(self):
-        # Every options field needs a human label and description in
-        # both strings files (identical), or HA shows the raw key.
+        # Sectioned HA-native options: menu + five sections,
+        # every field labelled + described in both strings
+        # files (identical), or HA shows the raw key.
         import json
 
-        fields = {
-            "poll_interval_minutes",
-            "concentration_unit",
-            "temperature_unit",
-            "nh4_unit",
-            "nh4_decimals",
-            "dashboard_form",
-            "graph_ranges",
-            "spectrum",
-            "dashboard_graph_hours",
-            "dashboard_cards",
-            "dashboard_card_order",
-            "dashboard_header",
-            "dashboard_range_lines",
-            "dashboard_alert_banner",
-            "dashboard_gauges",
-            "dashboard_slide_countdown",
-            "dashboard_long_term_stats",
-            "dashboard_tank_compare",
-            "dashboard_big_spectrum",
+        sections = {
+            "dashboard": {
+                "dashboard_form", "dashboard_cards",
+                "dashboard_card_order", "dashboard_header",
+                "dashboard_alert_banner", "dashboard_gauges",
+                "dashboard_slide_countdown",
+                "dashboard_long_term_stats", "dashboard_tank_compare",
+                "dashboard_big_spectrum",
+            },
+            "card_look": {
+                "dashboard_card_set",
+                "dashboard_accent", "dashboard_theme",
+                "dashboard_preset", "dashboard_language",
+                "dashboard_tile_size", "dashboard_layout",
+                "dashboard_photo", "dashboard_buttons",
+                "dashboard_feed_entity",
+            },
+            "readings": {
+                "poll_interval_minutes", "concentration_unit",
+                "temperature_unit", "nh4_unit", "nh4_decimals",
+                "spectrum", "dashboard_readings",
+            },
+            "graphs": {
+                "dashboard_graph_hours", "dashboard_range_lines",
+            },
+            "safety": {"graph_ranges"},
         }
         texts = []
         for name in ("strings.json", "translations/en.json"):
             text = (COMPONENT / name).read_text()
             texts.append(text)
-            init = json.loads(text)["options"]["step"]["init"]
-            self.assertEqual(set(init["data"]), fields, name)
-            self.assertEqual(set(init["data_description"]), fields, name)
-            for section in ("data", "data_description"):
-                for field, label in init[section].items():
-                    self.assertTrue(label.strip(), (name, section, field))
-                    self.assertNotEqual(label, field, (name, section, field))
+            steps = json.loads(text)["options"]["step"]
+            self.assertEqual(
+                set(steps), {"init", *sections}, name
+            )
+            self.assertEqual(
+                set(steps["init"]["menu_options"]),
+                set(sections),
+                name,
+            )
+            for step, fields in sections.items():
+                self.assertTrue(steps[step]["title"].strip())
+                self.assertTrue(steps[step]["description"].strip())
+                self.assertEqual(
+                    set(steps[step]["data"]), fields, (name, step)
+                )
+                self.assertEqual(
+                    set(steps[step]["data_description"]),
+                    fields,
+                    (name, step),
+                )
+                for part in ("data", "data_description"):
+                    for field, label in steps[step][part].items():
+                        self.assertTrue(
+                            label.strip(), (name, step, part, field)
+                        )
+                        self.assertNotEqual(
+                            label, field, (name, step, part, field)
+                        )
         self.assertEqual(texts[0], texts[1])
+
+    def test_options_flow_sections_and_selectors(self):
+        # Proper HA selectors per field, no hex/YAML typing
+        # where HA has a picker: colour, dropdowns, toggles,
+        # entity picker, URL text.
+        entry = FakeEntry(options={})
+        flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
+        menu = asyncio.run(flow.async_step_init())
+        self.assertEqual(menu["type"], "menu")
+        self.assertEqual(
+            menu["menu_options"],
+            ["dashboard", "card_look", "readings", "graphs", "safety"],
+        )
+        expected = {
+            "dashboard": {
+                "dashboard_form": "SelectSelector",
+                "dashboard_cards": "SelectSelector",
+                "dashboard_header": "BooleanSelector",
+                "dashboard_gauges": "BooleanSelector",
+            },
+            "card_look": {
+                "dashboard_card_set": "SelectSelector",
+                "dashboard_accent": "ColorRGBSelector",
+                "dashboard_theme": "SelectSelector",
+                "dashboard_language": "SelectSelector",
+                "dashboard_photo": "TextSelector",
+                "dashboard_buttons": "BooleanSelector",
+                "dashboard_feed_entity": "EntitySelector",
+            },
+            "readings": {
+                "poll_interval_minutes": "NumberSelector",
+                "spectrum": "BooleanSelector",
+                "dashboard_readings": "SelectSelector",
+            },
+            "graphs": {"dashboard_graph_hours": "SelectSelector"},
+            "safety": {"graph_ranges": "SelectSelector"},
+        }
+        for step, fields in expected.items():
+            result = asyncio.run(getattr(flow, f"async_step_{step}")())
+            self.assertEqual(result["type"], "form", step)
+            self.assertEqual(result["step_id"], step)
+            raw = result["data_schema"]
+            raw = getattr(raw, "schema", raw)
+            schema = {key.key: value for key, value in raw.items()}
+            for field, selector in fields.items():
+                self.assertEqual(
+                    schema[field].selector_name, selector, (step, field)
+                )
+        # Saving one section keeps the other sections' options.
+        entry = FakeEntry(options={"dashboard_theme": "light"})
+        flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
+        created = asyncio.run(
+            flow.async_step_graphs({"dashboard_graph_hours": "12"})
+        )
+        self.assertEqual(created["data"]["dashboard_theme"], "light")
+        self.assertEqual(created["data"]["dashboard_graph_hours"], 12)
+
+    def test_options_flow_saves_card_look(self):
+        entry = FakeEntry(options={})
+        flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
+        created = asyncio.run(flow.async_step_card_look({
+            "dashboard_card_set": "set",
+            "dashboard_accent": [255, 0, 128],
+            "dashboard_theme": "light",
+            "dashboard_preset": "pond",
+            "dashboard_language": "fr",
+            "dashboard_tile_size": "large",
+            "dashboard_layout": "compact",
+            "dashboard_photo": "https://example.com/tank.jpg",
+            "dashboard_buttons": False,
+            "dashboard_feed_entity": "button.feeder",
+        }))
+        data = created["data"]
+        self.assertEqual(data["dashboard_card_set"], "set")
+        self.assertEqual(data["dashboard_accent"], "#ff0080")
+        self.assertEqual(data["dashboard_theme"], "light")
+        self.assertEqual(data["dashboard_preset"], "pond")
+        self.assertEqual(data["dashboard_language"], "fr")
+        self.assertEqual(data["dashboard_tile_size"], "large")
+        self.assertEqual(data["dashboard_layout"], "compact")
+        self.assertEqual(
+            data["dashboard_photo"], "https://example.com/tank.jpg"
+        )
+        self.assertEqual(data["dashboard_buttons"], "off")
+        self.assertEqual(data["dashboard_feed_entity"], "button.feeder")
+        # Defaults clean: full card, English, dark, reef,
+        # medium, full layout.
+        created = asyncio.run(flow.async_step_card_look({}))
+        data = created["data"]
+        self.assertEqual(data["dashboard_card_set"], "full")
+        self.assertEqual(data["dashboard_accent"], "#26a69a")
+        self.assertEqual(data["dashboard_theme"], "dark")
+        self.assertEqual(data["dashboard_preset"], "reef")
+        self.assertEqual(data["dashboard_language"], "en")
+        self.assertEqual(data["dashboard_tile_size"], "medium")
+        self.assertEqual(data["dashboard_layout"], "full")
+        self.assertEqual(data["dashboard_photo"], "")
+        self.assertEqual(data["dashboard_buttons"], "on")
+        self.assertEqual(data["dashboard_feed_entity"], "")
+        # Corrupt picks fall back, never crash.
+        created = asyncio.run(flow.async_step_card_look({
+            "dashboard_card_set": "everything",
+            "dashboard_accent": "red-ish",
+            "dashboard_theme": "neon",
+            "dashboard_photo": "javascript:alert(1)",
+            "dashboard_feed_entity": "not an entity",
+        }))
+        data = created["data"]
+        self.assertEqual(data["dashboard_card_set"], "full")
+        self.assertEqual(data["dashboard_accent"], "#26a69a")
+        self.assertEqual(data["dashboard_theme"], "dark")
+        self.assertEqual(data["dashboard_photo"], "")
+        self.assertEqual(data["dashboard_feed_entity"], "")
 
     def test_coordinator_no_devices_backs_off(self):
         class EmptyClient:
@@ -877,9 +1057,13 @@ class WiringTests(unittest.TestCase):
         entry = FakeEntry(options={"poll_interval_minutes": 999})
         flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
         result = asyncio.run(flow.async_step_init())
-        self.assertEqual(result["type"], "form")
+        self.assertEqual(result["type"], "menu")
+        self.assertEqual(
+            result["menu_options"],
+            ["dashboard", "card_look", "readings", "graphs", "safety"],
+        )
         created = asyncio.run(
-            flow.async_step_init({"poll_interval_minutes": 999})
+            flow.async_step_readings({"poll_interval_minutes": 999})
         )
         self.assertEqual(created["data"]["poll_interval_minutes"], 30)
 
@@ -1174,18 +1358,334 @@ class DashboardTests(unittest.TestCase):
             {"vertical-stack", "statistics-graph"},
         )
 
+    def test_card_form_custom_card_plus_history(self):
+        devices = self._full_devices()[:1]
+        devices[0]["entities"]["maintenance_switch"] = (
+            "switch.reef_maintenance"
+        )
+        devices[0]["entities"]["activate_slide"] = (
+            "text.reef_activate_slide"
+        )
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", devices,
+            dashboard_mod.DashboardSettings.from_options(
+                {"dashboard_form": "card"}
+            ),
+        )
+        cards = config["views"][0]["cards"]
+        card = cards[0]
+        self.assertEqual(card["type"], "custom:seneye-card")
+        self.assertEqual(card["name"], "Reef 6 Foot")
+        self.assertEqual(card["language"], "en")
+        self.assertTrue(card["show_alert"])
+        entities = card["entities"]
+        for key in (
+            "temperature", "ph", "nh3", "nh4", "o2", "par", "lux",
+            "kelvin", "status", "slide_days_left", "disconnected",
+            "temperature_safe_min", "nh3_safe_max",
+            "light_red", "light_green", "light_blue",
+            "maintenance_switch", "activate_slide",
+        ):
+            self.assertIn(key, entities)
+        self.assertNotIn("spectrum_curve", entities)
+        # History graphs stay below the card, plain titled.
+        graphs = cards[1:]
+        self.assertTrue(
+            all(c["type"] == "history-graph" for c in graphs)
+        )
+        self.assertEqual(graphs[0]["title"], "Temperature")
+        self.assertEqual(graphs[-1]["title"], "Light spectrum RGB")
+        self.assertTrue(dashboard_mod._is_managed(config, "entry-1"))
+
+    def test_card_form_respects_settings(self):
+        devices = self._full_devices()[:1]
+        settings = dashboard_mod.DashboardSettings.from_options({
+            "dashboard_form": "card",
+            "dashboard_cards": ["temperature", "ph"],
+            "dashboard_alert_banner": "off",
+            "dashboard_range_lines": "none",
+            "dashboard_graph_hours": 48,
+        })
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", devices, settings
+        )
+        cards = config["views"][0]["cards"]
+        card = cards[0]
+        self.assertFalse(card["show_alert"])
+        self.assertEqual(
+            set(card["entities"]), {"temperature", "ph"}
+        )
+        graphs = cards[1:]
+        self.assertEqual(
+            [c["title"] for c in graphs], ["Temperature", "pH"]
+        )
+        self.assertTrue(
+            all(c["hours_to_show"] == 48 for c in graphs)
+        )
+        # No range lines overlaid when overlay is none.
+        self.assertTrue(
+            all(len(c["entities"]) == 1 for c in graphs)
+        )
+
+    def test_card_form_appearance_settings(self):
+        # Every card-look setting in Configure reaches the
+        # generated card config; defaults English/dark/reef.
+        devices = self._full_devices()[:1]
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", devices,
+            dashboard_mod.DashboardSettings.from_options({}),
+        )
+        card = config["views"][0]["cards"][0]
+        self.assertEqual(card["language"], "en")
+        self.assertEqual(card["theme"], "dark")
+        self.assertEqual(card["preset"], "reef")
+        self.assertEqual(card["accent"], "#26a69a")
+        self.assertEqual(card["tile_size"], "medium")
+        self.assertEqual(card["layout"], "full")
+        self.assertTrue(card["show_buttons"])
+        self.assertNotIn("readings", card)
+        self.assertNotIn("photo", card)
+        self.assertNotIn("feed_entity", card)
+
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", devices,
+            dashboard_mod.DashboardSettings.from_options({
+                "dashboard_accent": [255, 0, 128],
+                "dashboard_theme": "light",
+                "dashboard_preset": "pond",
+                "dashboard_language": "auto",
+                "dashboard_tile_size": "small",
+                "dashboard_layout": "compact",
+                "dashboard_photo": "https://example.com/tank.jpg",
+                "dashboard_buttons": "off",
+                "dashboard_feed_entity": "button.feeder",
+                "dashboard_readings": ["o2", "temperature", "par"],
+            }),
+        )
+        card = config["views"][0]["cards"][0]
+        self.assertEqual(card["accent"], "#ff0080")
+        self.assertEqual(card["theme"], "light")
+        self.assertEqual(card["preset"], "pond")
+        self.assertEqual(card["language"], "auto")
+        self.assertEqual(card["tile_size"], "small")
+        self.assertEqual(card["layout"], "compact")
+        self.assertEqual(card["photo"], "https://example.com/tank.jpg")
+        self.assertFalse(card["show_buttons"])
+        self.assertEqual(card["feed_entity"], "button.feeder")
+        # Picked order kept exactly.
+        self.assertEqual(
+            card["readings"], ["o2", "temperature", "par"]
+        )
+        # Unticked-everything readings = no tiles, honoured.
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", devices,
+            dashboard_mod.DashboardSettings.from_options(
+                {"dashboard_readings": []}
+            ),
+        )
+        self.assertEqual(
+            config["views"][0]["cards"][0]["readings"], []
+        )
+        # Corrupt appearance options fall back to defaults.
+        settings = dashboard_mod.DashboardSettings.from_options({
+            "dashboard_accent": "red-ish",
+            "dashboard_theme": "neon",
+            "dashboard_language": "xx",
+            "dashboard_readings": "everything",
+        })
+        self.assertEqual(settings.accent, "#26a69a")
+        self.assertEqual(settings.theme, "dark")
+        self.assertEqual(settings.language, "en")
+        self.assertEqual(
+            settings.readings, const.DEFAULT_DASHBOARD_READINGS
+        )
+
+    def test_card_set_pick_builds_chosen_cards(self):
+        # Card set pick: full (default) / set / compact.
+        devices = self._full_devices()[:1]
+        devices[0]["entities"]["maintenance_switch"] = (
+            "switch.reef_maintenance"
+        )
+        devices[0]["entities"]["activate_slide"] = (
+            "text.reef_activate_slide"
+        )
+
+        def top_types(options, form="card"):
+            config = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices,
+                dashboard_mod.DashboardSettings.from_options(options),
+            )
+            cards = config["views"][0]["cards"]
+            custom = [
+                c for c in cards if c["type"].startswith("custom:")
+            ]
+            return config, cards, custom
+
+        # Default stays the one full card.
+        _, _, custom = top_types({})
+        self.assertEqual(
+            [c["type"] for c in custom], ["custom:seneye-card"]
+        )
+        # Card set form stacks readings/light/status/graph,
+        # shared look. The Card look pick alone does it too
+        # when no form overrides it (checked below).
+        _, cards, custom = top_types({
+            "dashboard_language": "fr",
+            "dashboard_accent": [255, 0, 128],
+        }, form="card_set")
+        self.assertEqual(
+            [c["type"] for c in custom],
+            [
+                "custom:seneye-readings-card",
+                "custom:seneye-light-card",
+                "custom:seneye-status-card",
+                "custom:seneye-graph-card",
+            ],
+        )
+        readings, light, status, graph = custom
+        self.assertEqual(
+            readings["readings"],
+            ["temperature", "ph", "nh3", "nh4", "o2"],
+        )
+        self.assertEqual(
+            light["readings"], ["par", "lux", "kelvin", "light"]
+        )
+        self.assertFalse(light["show_alert"])
+        self.assertTrue(status["show_alert"])
+        self.assertIn("maintenance_switch", status["entities"])
+        self.assertEqual(graph["reading"], "temperature")
+        for card in custom:
+            self.assertEqual(card["language"], "fr")
+            self.assertEqual(card["accent"], "#ff0080")
+            self.assertEqual(card["theme"], "dark")
+            self.assertEqual(card["preset"], "reef")
+        # History graphs still below the set.
+        self.assertTrue(
+            any(c["type"] == "history-graph" for c in cards)
+        )
+        # Full card form wins over a stale set pick in
+        # Card look; compact pick under it is the strip.
+        _, _, custom = top_types({"dashboard_card_set": "set"})
+        self.assertEqual(
+            [c["type"] for c in custom], ["custom:seneye-card"]
+        )
+        _, _, custom = top_types({"dashboard_card_set": "compact"})
+        self.assertEqual(
+            [c["type"] for c in custom],
+            ["custom:seneye-compact-card"],
+        )
+        self.assertEqual(custom[0]["layout"], "compact")
+        # Corrupt pick falls back to full.
+        settings = dashboard_mod.DashboardSettings.from_options(
+            {"dashboard_card_set": "everything"}
+        )
+        self.assertEqual(settings.card_set, "full")
+        # Set respects shown cards: no status tick + buttons
+        # off drops the status card; graph follows readings.
+        _, _, custom = top_types({
+            "dashboard_cards": ["temperature", "ph"],
+            "dashboard_buttons": "off",
+            "dashboard_readings": ["ph", "temperature"],
+        }, form="card_set")
+        self.assertEqual(
+            [c["type"] for c in custom],
+            [
+                "custom:seneye-readings-card",
+                "custom:seneye-graph-card",
+            ],
+        )
+        self.assertEqual(custom[0]["readings"], ["ph", "temperature"])
+        self.assertEqual(custom[1]["reading"], "ph")
+
+    def test_card_js_file_and_serving(self):
+        self.assertTrue(frontend_mod.CARD_FILE.is_file())
+        js = frontend_mod.CARD_FILE.read_text()
+        for tag in (
+            "seneye-card", "seneye-readings-card",
+            "seneye-light-card", "seneye-status-card",
+            "seneye-compact-card", "seneye-graph-card",
+        ):
+            self.assertIn(f'"{tag}"', js)
+        # Each card registers a kind-matched editor element.
+        self.assertIn("`${tag}-editor`", js)
+        self.assertIn("seneyeEditorClass(kind)", js)
+        self.assertIn("SENEYE_CARDS", js)
+        self.assertIn("window.customCards", js)
+        self.assertIn("getStubConfig", js)
+        for token in (
+            "readings", "tile_size", "accent", "theme", "preset",
+            "freshwater", "pond", "photo", "layout", "compact",
+            "history/period/", "maintenance_switch",
+            "activate_slide", "feed_entity", "window.confirm",
+            "language", "freshwater", "I18N",
+            'language: "en"', 'c.language || "en"',
+            '["auto", "Auto (Home Assistant language)"]',
+        ):
+            self.assertIn(token, js)
+        self.assertNotIn('language: "auto"', js)
+        self.assertNotIn('c.language || "auto"', js)
+        self.assertEqual(
+            frontend_mod.card_js_url(),
+            "/seneye-card/seneye-card.js?v=0.5.0",
+        )
+
+        registered = []
+
+        class _Http:
+            async def async_register_static_paths(self, configs):
+                registered.extend(configs)
+
+        hass = FakeHass()
+        hass.http = _Http()
+        hass.extra_js = []
+        self.assertTrue(
+            asyncio.run(frontend_mod.async_register_card(hass))
+        )
+        self.assertEqual(len(registered), 1)
+        self.assertEqual(
+            registered[0].url_path, "/seneye-card/seneye-card.js"
+        )
+        self.assertTrue(registered[0].path.endswith("seneye-card.js"))
+        self.assertEqual(
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.0"]
+        )
+        # Second call is a no-op (once per HA run).
+        self.assertTrue(
+            asyncio.run(frontend_mod.async_register_card(hass))
+        )
+        self.assertEqual(len(registered), 1)
+        self.assertEqual(len(hass.extra_js), 1)
+        # No http component: guarded False, never raises.
+        bare = FakeHass()
+        self.assertFalse(
+            asyncio.run(frontend_mod.async_register_card(bare))
+        )
+
     def test_options_flow_saves_dashboard_form(self):
         entry = FakeEntry(options={})
         flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
         created = asyncio.run(
-            flow.async_step_init({"dashboard_form": "compact"})
+            flow.async_step_dashboard({"dashboard_form": "compact"})
         )
         self.assertEqual(created["data"]["dashboard_form"], "compact")
         created = asyncio.run(
-            flow.async_step_init({"dashboard_form": "bad"})
+            flow.async_step_dashboard({"dashboard_form": "bad"})
         )
-        self.assertEqual(created["data"]["dashboard_form"], "seneye")
-        self.assertEqual(const.validate_dashboard_form(None), "seneye")
+        self.assertEqual(created["data"]["dashboard_form"], "card")
+        self.assertEqual(const.validate_dashboard_form(None), "card")
+        self.assertEqual(const.validate_dashboard_form("seneye"), "seneye")
+        # Every form stays available: full card, card set,
+        # Seneye style, HA built-in compact/grouped, none.
+        self.assertEqual(
+            const.DASHBOARD_FORMS,
+            ("card", "card_set", "seneye", "compact",
+             "grouped", "none"),
+        )
+        for form in const.DASHBOARD_FORMS:
+            self.assertEqual(
+                const.validate_dashboard_form(form), form
+            )
+            self.assertTrue(const.DASHBOARD_FORM_LABELS[form])
         self.assertEqual(const.validate_dashboard_form("none"), "none")
 
     def _full_devices(self):
@@ -1465,14 +1965,17 @@ class DashboardTests(unittest.TestCase):
     def test_options_flow_saves_dashboard_settings(self):
         entry = FakeEntry(options={})
         flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
-        created = asyncio.run(flow.async_step_init({
-            "dashboard_graph_hours": "48",
+        created = asyncio.run(flow.async_step_dashboard({
             "dashboard_cards": ["status", "temperature", "bogus"],
             "dashboard_card_order": "water",
-            "dashboard_header": "off",
-            "dashboard_range_lines": "none",
+            "dashboard_header": False,
         }))
         data = created["data"]
+        created = asyncio.run(flow.async_step_graphs({
+            "dashboard_graph_hours": "48",
+            "dashboard_range_lines": "none",
+        }))
+        data = {**data, **created["data"]}
         self.assertEqual(data["dashboard_graph_hours"], 48)
         self.assertEqual(
             data["dashboard_cards"], ["status", "temperature"]
@@ -1480,8 +1983,10 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(data["dashboard_card_order"], "water")
         self.assertEqual(data["dashboard_header"], "off")
         self.assertEqual(data["dashboard_range_lines"], "none")
-        created = asyncio.run(flow.async_step_init({}))
+        created = asyncio.run(flow.async_step_dashboard({}))
         data = created["data"]
+        created = asyncio.run(flow.async_step_graphs({}))
+        data = {**data, **created["data"]}
         self.assertEqual(data["dashboard_graph_hours"], 24)
         self.assertEqual(
             data["dashboard_cards"], list(const.DASHBOARD_CARD_KEYS)
@@ -1774,13 +2279,13 @@ class DashboardTests(unittest.TestCase):
     def test_options_flow_saves_dashboard_toggles(self):
         entry = FakeEntry(options={})
         flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
-        created = asyncio.run(flow.async_step_init({
-            "dashboard_alert_banner": "off",
-            "dashboard_gauges": "on",
-            "dashboard_slide_countdown": "on",
-            "dashboard_long_term_stats": "on",
-            "dashboard_tank_compare": "on",
-            "dashboard_big_spectrum": "on",
+        created = asyncio.run(flow.async_step_dashboard({
+            "dashboard_alert_banner": False,
+            "dashboard_gauges": True,
+            "dashboard_slide_countdown": True,
+            "dashboard_long_term_stats": True,
+            "dashboard_tank_compare": True,
+            "dashboard_big_spectrum": True,
         }))
         data = created["data"]
         self.assertEqual(data["dashboard_alert_banner"], "off")
@@ -1792,7 +2297,7 @@ class DashboardTests(unittest.TestCase):
             "dashboard_big_spectrum",
         ):
             self.assertEqual(data[key], "on", key)
-        created = asyncio.run(flow.async_step_init({}))
+        created = asyncio.run(flow.async_step_dashboard({}))
         data = created["data"]
         self.assertEqual(data["dashboard_alert_banner"], "on")
         for key in (
@@ -2078,10 +2583,10 @@ class GraphRangeTests(unittest.TestCase):
         entry = FakeEntry(options={})
         flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
         created = asyncio.run(
-            flow.async_step_init({"graph_ranges": "freshwater"})
+            flow.async_step_safety({"graph_ranges": "freshwater"})
         )
         self.assertEqual(created["data"]["graph_ranges"], "freshwater")
-        created = asyncio.run(flow.async_step_init({"graph_ranges": "bad"}))
+        created = asyncio.run(flow.async_step_safety({"graph_ranges": "bad"}))
         self.assertEqual(created["data"]["graph_ranges"], "reef")
 
     def test_line_sensors_default_reef_hidden_diagnostic(self):
@@ -2428,9 +2933,9 @@ class SpectrumTests(unittest.TestCase):
         # Options flow saves through the validator; default on.
         entry = FakeEntry(options={})
         flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
-        created = asyncio.run(flow.async_step_init({"spectrum": "off"}))
+        created = asyncio.run(flow.async_step_readings({"spectrum": False}))
         self.assertEqual(created["data"]["spectrum"], "off")
-        created = asyncio.run(flow.async_step_init({"spectrum": "bad"}))
+        created = asyncio.run(flow.async_step_readings({"spectrum": "bad"}))
         self.assertEqual(created["data"]["spectrum"], "on")
         self.assertEqual(const.validate_spectrum(None), "on")
 
