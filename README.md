@@ -217,12 +217,14 @@ logger:
 
 ## How it connects
 
-`GET https://api.seneye.com/v2/sud?IncludeState=1` with HTTP basic
-auth — the same device list the Seneye app uses — falling back to
-Seneye's documented `GET /v1/devices` (basic auth, then the older
+`GET https://api.seneye.com/v2/sud?IncludeState=1` signed in the
+same way the Seneye app signs in — the same device list the app
+uses — falling back to Seneye's documented
+`GET /v1/devices?IncludeState=1` (basic auth, then the older
 query-parameter login) if v2 does not answer with your devices.
-Whichever works is remembered, so steady state is one request per
-poll. If the remembered method later fails or reports no devices,
+If a device comes back with no readings, it is asked on its own
+the documented way, `GET /v1/devices/{id}?IncludeState=1`.
+Whichever works is remembered. If the remembered method later fails or reports no devices,
 the other methods are retried once before the poll is treated as
 failed. The query-parameter login is only the last fallback: it is
 HTTPS, but credentials in a URL are more likely to be logged by

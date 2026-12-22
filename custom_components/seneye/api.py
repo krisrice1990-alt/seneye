@@ -22,16 +22,23 @@ That is not HTTP basic auth, whatever the read endpoints accept.
 
 Read endpoints, in the order tried:
 
-1. ``GET https://api.seneye.com/v2/sud?IncludeState=1`` with HTTP
-   basic auth. The Seneye V2 Android app (2.1.2,
-   ``com.seneye.live``) uses this device list and model
+1. ``GET https://api.seneye.com/v2/sud?IncludeState=1`` with the
+   app's exact ``appsen`` headers. The Seneye V2 Android app
+   (2.1.2, ``com.seneye.live``) uses this device list and model
    (``State``/``Exps``/``Maintenance``), found by inspecting the
-   APK; the app itself sends the ``appsen`` scheme above.
-2. ``GET https://api.seneye.com/v1/devices`` with basic auth — the
-   documented device list (https://api.seneye.com/), which the
-   community YAML package uses.
-3. ``GET /v1/devices`` with ``user``/``pwd`` query parameters — the
-   older documented login from the forum thread / Node-RED flow.
+   APK.
+2. ``GET https://api.seneye.com/v1/devices?IncludeState=1`` with
+   basic auth — the documented device list
+   (https://api.seneye.com/). IncludeState matters: without it
+   the list carries devices with no readings and no status
+   (owner diagnostics, 2026-12-21).
+3. ``GET /v1/devices?IncludeState=1`` with ``user``/``pwd`` query
+   parameters — the older documented login from the forum thread
+   / Node-RED flow.
+
+If a listed device still has no readings, the documented
+per-device call ``GET /v1/devices/{id}?IncludeState=1`` is made
+for that device and its readings/status replace the bare entry.
 
 Whichever combination first returns devices is remembered, so
 steady-state polling is one request per poll. If the remembered
@@ -112,7 +119,7 @@ READING_KEYS = (
 SLIDE_READINGS = ("ph", "nh3")
 
 # (endpoint, auth) combinations in fallback order.
-ATTEMPTS = (("v2", "basic"), ("v1", "basic"), ("v1", "query"))
+ATTEMPTS = (("v2", "appsen"), ("v1", "basic"), ("v1", "query"))
 
 # A device list for a handful of tanks is a few KiB. Cap the body
 # before JSON parsing so a broken/hostile endpoint cannot make HA
@@ -739,7 +746,7 @@ class SeneyeClient:
         self._email = email
         self._password = password
         self._timeout = timeout
-        # ("v2"/"v1", "basic"/"query") once one has worked.
+        # ("v2"/"v1", "appsen"/"basic"/"query") once one has worked.
         self.attempt: tuple[str, str] | None = None
 
     @property
@@ -749,7 +756,7 @@ class SeneyeClient:
 
     @property
     def auth_method(self) -> str | None:
-        """Which login method answered last (``basic``/``query``)."""
+        """Which login method answered last (``appsen``/``basic``/``query``)."""
         return self.attempt[1] if self.attempt else None
 
     @property
@@ -798,21 +805,31 @@ class SeneyeClient:
             return None
 
     async def _async_get(
-        self, endpoint: str, method: str
+        self, endpoint: str, method: str, device_id: str | None = None
     ) -> tuple[int, Any]:
-        """One GET with the given endpoint/auth. Returns (status, json)."""
+        """One GET with the given endpoint/auth. Returns (status, json).
+
+        ``device_id`` selects the documented per-device v1 call.
+        IncludeState=1 is always sent: without it Seneye returns
+        bare devices with no readings and no status.
+        """
+        params: dict[str, str] | None = {"IncludeState": "1"}
         if endpoint == "v2":
             url = f"{API_BASE}/v2/sud"
-            params: dict[str, str] | None = {"IncludeState": "1"}
+        elif device_id is not None:
+            url = f"{API_BASE}/v1/devices/{quote(device_id, safe='')}"
         else:
             url = f"{API_BASE}/v1/devices"
-            params = None
-        headers = {"Accept": "application/json"}
-        if method == "basic":
+        if method == "appsen":
+            headers = {"Accept": "application/seneye"}
+        else:
+            headers = {"Accept": "application/json"}
+        if method in ("basic", "appsen"):
             token = base64.b64encode(
                 f"{self._email}:{self._password}".encode()
             ).decode()
-            headers["Authorization"] = f"Basic {token}"
+            scheme = "appsen" if method == "appsen" else "Basic"
+            headers["Authorization"] = f"{scheme} {token}"
         else:
             params = {
                 **(params or {}),
@@ -907,6 +924,9 @@ class SeneyeClient:
             if self.attempt != (endpoint, method):
                 self.attempt = (endpoint, method)
                 _LOGGER.debug("Seneye connection method: %s", label)
+            devices = await self._async_fill_readings(
+                devices, endpoint, method
+            )
             _LOGGER.debug(
                 "Seneye poll ok via %s: %d device(s), "
                 "readings per device: %s",
@@ -929,6 +949,63 @@ class SeneyeClient:
         raise SeneyeConnectionError(
             f"Seneye cloud answered HTTP {last_status}"
         )
+
+    async def _async_fill_readings(
+        self,
+        devices: list[SeneyeDevice],
+        endpoint: str,
+        method: str,
+    ) -> list[SeneyeDevice]:
+        """Fill bare devices from the documented per-device call.
+
+        A list answer can carry devices with no readings and no
+        status. For each such device, ``GET
+        /v1/devices/{id}?IncludeState=1`` is the documented way
+        to get its state and experiments. A failed fill keeps the
+        bare device; the poll itself already succeeded.
+        """
+        if all(device.readings for device in devices):
+            return devices
+        fill_method = method if endpoint == "v1" else "basic"
+        filled: list[SeneyeDevice] = []
+        for device in devices:
+            if device.readings:
+                filled.append(device)
+                continue
+            try:
+                status, payload = await self._async_get(
+                    "v1", fill_method, device_id=device.device_id
+                )
+                if status != 200:
+                    raise SeneyeInvalidResponseError(
+                        f"per-device call answered HTTP {status}"
+                    )
+                candidates = parse_devices(payload)
+            except Exception:
+                _LOGGER.debug(
+                    "Seneye per-device fill failed for one device; "
+                    "keeping the bare entry"
+                )
+                filled.append(device)
+                continue
+            match = next(
+                (
+                    candidate
+                    for candidate in candidates
+                    if candidate.device_id == device.device_id
+                ),
+                candidates[0] if len(candidates) == 1 else None,
+            )
+            if match is not None and match.readings:
+                # Keep list-only fields the per-device answer may
+                # not carry.
+                if match.maintenance_active is None:
+                    match.maintenance_active = device.maintenance_active
+                    match.maintenance_ends = device.maintenance_ends
+                filled.append(match)
+            else:
+                filled.append(device)
+        return filled
 
     async def _async_post_v2(
         self, path: str, body: dict[str, Any] | None

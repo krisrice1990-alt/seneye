@@ -293,20 +293,23 @@ class ClientTests(unittest.TestCase):
         devices = asyncio.run(client.async_fetch_devices())
         return client, devices
 
-    def test_v2_basic_first_and_remembered(self):
+    def test_v2_appsen_first_and_remembered(self):
         session = FakeSession(
             [(200, [copy.deepcopy(V2_DEVICE)]),
              (200, [copy.deepcopy(V2_DEVICE)])]
         )
         client, devices = self.fetch(session)
         self.assertEqual(len(devices), 1)
-        self.assertEqual(client.connection_method, "v2-basic")
+        self.assertEqual(client.connection_method, "v2-appsen")
         self.assertEqual(client.endpoint, "v2")
-        self.assertEqual(client.auth_method, "basic")
+        self.assertEqual(client.auth_method, "appsen")
         first = session.requests[0]
         self.assertTrue(first["url"].endswith("/v2/sud"))
         self.assertEqual(first["params"], {"IncludeState": "1"})
-        self.assertIn("Authorization", first["headers"])
+        self.assertTrue(
+            first["headers"]["Authorization"].startswith("appsen ")
+        )
+        self.assertEqual(first["headers"]["Accept"], "application/seneye")
         # Second poll: still one request, same endpoint, no password
         # in the URL.
         asyncio.run(client.async_fetch_devices())
@@ -323,6 +326,9 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(len(devices), 1)
         self.assertEqual(client.connection_method, "v1-basic")
         self.assertTrue(session.requests[1]["url"].endswith("/v1/devices"))
+        self.assertEqual(
+            session.requests[1]["params"], {"IncludeState": "1"}
+        )
         self.assertIn("Authorization", session.requests[1]["headers"])
         # Remembered: next poll goes straight to v1 basic.
         asyncio.run(client.async_fetch_devices())
@@ -397,6 +403,31 @@ class ClientTests(unittest.TestCase):
         with self.assertRaises(api.SeneyeConnectionError):
             asyncio.run(client.async_fetch_devices())
         self.assertEqual(len(session.requests), 1)
+
+    def test_bare_list_device_filled_per_device(self):
+        # Owner diagnostics 2026-12-21: v1 list answered devices
+        # with readings {} and no status. The documented
+        # per-device call fills them.
+        bare = {"id": "3442", "description": "Home Device", "type": "1"}
+        session = FakeSession(
+            [(401, None), (200, [bare]),
+             (200, [copy.deepcopy(HOME)])]
+        )
+        client, devices = self.fetch(session)
+        self.assertEqual(client.connection_method, "v1-basic")
+        self.assertIn("temperature", devices[0].readings)
+        fill = session.requests[2]
+        self.assertTrue(fill["url"].endswith("/v1/devices/3442"))
+        self.assertEqual(fill["params"], {"IncludeState": "1"})
+
+    def test_failed_fill_keeps_bare_device(self):
+        bare = {"id": "3442", "description": "Home Device", "type": "1"}
+        session = FakeSession(
+            [(401, None), (200, [dict(bare)]), (500, None)]
+        )
+        client, devices = self.fetch(session)
+        self.assertEqual(len(devices), 1)
+        self.assertEqual(devices[0].readings, {})
 
 
 class HardeningTests(unittest.TestCase):
