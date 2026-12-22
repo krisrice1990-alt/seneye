@@ -5,6 +5,7 @@
 <!-- ha-marketplace:exclude-start -->
 [![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=krisrice1990-alt&repository=seneye&category=integration)
 [![Downloads](https://img.shields.io/github/downloads/krisrice1990-alt/seneye/latest/total.svg?label=downloads&cacheSeconds=300)](https://github.com/krisrice1990-alt/seneye/releases/latest)
+[![Support](https://img.shields.io/badge/support-PayPal-00457C?logo=paypal&logoColor=white)](https://paypal.me/ricearoni420)
 <!-- ha-marketplace:exclude-end -->
 
 Home Assistant integration for Seneye aquarium and pond monitors
@@ -711,4 +712,3 @@ unavailable.
 
 - Issues and test reports (logs welcome):
   https://github.com/krisrice1990-alt/seneye/issues
-- Donate: [PayPal](https://paypal.me/ricearoni420)
