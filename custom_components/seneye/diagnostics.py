@@ -106,6 +106,10 @@ def build_diagnostics_payload(
             dict(snapshot.get("connection", {})), email, password
         ),
         "devices": _scrub_any(snapshot.get("devices"), email, password),
+        # TEMPORARY (2026-12-21): remove once readings are proven.
+        "debug_temporary": _scrub_any(
+            snapshot.get("debug_temporary", {}), email, password
+        ),
     }
 
 

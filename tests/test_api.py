@@ -420,6 +420,19 @@ class ClientTests(unittest.TestCase):
         self.assertTrue(fill["url"].endswith("/v1/devices/3442"))
         self.assertEqual(fill["params"], {"IncludeState": "1"})
 
+    def test_temporary_debug_shape_names_only(self):
+        session = FakeSession([(200, [copy.deepcopy(HOME)])])
+        client, devices = self.fetch(session)
+        shape = client.debug_shape
+        self.assertEqual(shape["connection_method"], "v2-appsen")
+        device_shape = shape["list"]["devices"][0]
+        self.assertIn("exps", device_shape["keys"])
+        self.assertIn("temperature", device_shape["exps_keys"])
+        self.assertIn("slide_expires", device_shape["status_keys"])
+        text = json.dumps(shape)
+        self.assertNotIn("25.000", text)
+        self.assertNotIn("hunter2", text)
+
     def test_failed_fill_keeps_bare_device(self):
         bare = {"id": "3442", "description": "Home Device", "type": "1"}
         session = FakeSession(

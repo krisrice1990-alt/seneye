@@ -727,6 +727,46 @@ def parse_devices(payload: Any) -> list[SeneyeDevice]:
         seen.add(device.device_id)
     return devices
 
+def _payload_shape(payload: Any) -> dict[str, Any]:
+    """TEMPORARY: field names Seneye sent, never values.
+
+    Shows whether readings/status arrived and under what names,
+    without putting tank data or credentials in diagnostics.
+    Remove once owner testing proves readings.
+    """
+    if isinstance(payload, list):
+        candidates = payload
+    elif isinstance(payload, dict):
+        wrapped = _get(payload, "devices", "data", "sud", "suds")
+        if isinstance(wrapped, list):
+            candidates = wrapped
+        elif isinstance(wrapped, dict):
+            candidates = [wrapped]
+        else:
+            candidates = [payload]
+    else:
+        return {"payload_type": type(payload).__name__}
+
+    def keys(value: Any) -> list[str]:
+        if not isinstance(value, dict):
+            return []
+        return sorted(str(key)[:64] for key in list(value)[:50])
+
+    devices = []
+    for raw in candidates[:20]:
+        if not isinstance(raw, dict):
+            devices.append({"device_type": type(raw).__name__})
+            continue
+        devices.append(
+            {
+                "keys": keys(raw),
+                "status_keys": keys(_get(raw, "status", "state")),
+                "exps_keys": keys(_get(raw, "exps", "experiments")),
+            }
+        )
+    return {"payload_type": type(payload).__name__, "devices": devices}
+
+
 class SeneyeClient:
     """Minimal async client for the Seneye cloud API.
 
@@ -748,6 +788,10 @@ class SeneyeClient:
         self._timeout = timeout
         # ("v2"/"v1", "appsen"/"basic"/"query") once one has worked.
         self.attempt: tuple[str, str] | None = None
+        # TEMPORARY diagnostics (2026-12-21, Kris's order): shape
+        # of the last payload Seneye sent, field names only, no
+        # values. Remove once owner testing proves readings.
+        self.debug_shape: dict[str, Any] = {}
 
     @property
     def endpoint(self) -> str | None:
@@ -924,6 +968,12 @@ class SeneyeClient:
             if self.attempt != (endpoint, method):
                 self.attempt = (endpoint, method)
                 _LOGGER.debug("Seneye connection method: %s", label)
+            # TEMPORARY diagnostics: names only, see debug_shape.
+            self.debug_shape = {
+                "connection_method": label,
+                "list": _payload_shape(payload),
+                "fills": [],
+            }
             devices = await self._async_fill_readings(
                 devices, endpoint, method
             )
@@ -975,6 +1025,13 @@ class SeneyeClient:
             try:
                 status, payload = await self._async_get(
                     "v1", fill_method, device_id=device.device_id
+                )
+                # TEMPORARY diagnostics: names only.
+                self.debug_shape.setdefault("fills", []).append(
+                    {
+                        "http_status": status,
+                        "shape": _payload_shape(payload),
+                    }
                 )
                 if status != 200:
                     raise SeneyeInvalidResponseError(

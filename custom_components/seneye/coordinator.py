@@ -147,6 +147,11 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                 _device_snapshot(device)
                 for device in (self.data or {}).values()
             ],
+            # TEMPORARY (2026-12-21): field names Seneye sent,
+            # no values. Remove once readings are owner-proven.
+            "debug_temporary": getattr(
+                self.client, "debug_shape", {}
+            ),
         }
 
     async def _async_update_data(self) -> dict[str, SeneyeDevice]:
