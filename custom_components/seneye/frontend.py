@@ -104,7 +104,17 @@ def _register_extra_js(hass) -> bool:
         )
         return False
     # HA keeps each URL only once, however many entries add it.
-    add_extra_js_url(hass, card_js_url())
+    # Guard the call itself too: an extra-JS failure must never
+    # block the Lovelace resource registration below.
+    try:
+        add_extra_js_url(hass, card_js_url())
+    except Exception:
+        _LOGGER.debug(
+            "add_extra_js_url failed; relying on the Lovelace "
+            "resource registration",
+            exc_info=True,
+        )
+        return False
     return True
 
 
@@ -135,7 +145,7 @@ def _lovelace_resources(hass):
 
 
 async def _async_register_resource(hass) -> bool:
-    """Create/update the Lovelace module resource. Never raises.
+    """Create/dedupe the Lovelace module resource. Never raises.
 
     Returns True when done (or YAML mode: nothing to do),
     False when Lovelace is not ready yet and a retry is due.
@@ -172,31 +182,25 @@ async def _async_register_resource(hass) -> bool:
             return False
     wanted = card_js_url()
     items = list(collection.async_items())
-    matches = [
+    # Only our exact current URL + module type is ours to
+    # dedupe. Anything different — an older version the user
+    # pinned, another query string, another resource type —
+    # is left exactly as found, never updated or deleted.
+    exact = [
         item for item in items
         if isinstance(item, dict)
-        and str(item.get("url", "")).split("?")[0] == CARD_URL_PATH
+        and item.get("url") == wanted
+        and item.get("res_type") == "module"
     ]
-    if not matches:
+    if not exact:
         await collection.async_create_item(
             {"res_type": "module", "url": wanted}
         )
         _LOGGER.debug("Seneye card resource registered: %s", wanted)
     else:
-        first, duplicates = matches[0], matches[1:]
-        if first.get("url") != wanted or (
-            first.get("res_type") not in (None, "module")
-        ):
-            await collection.async_update_item(
-                first["id"],
-                {"res_type": "module", "url": wanted},
-            )
-            _LOGGER.debug(
-                "Seneye card resource updated: %s", wanted
-            )
         delete = getattr(collection, "async_delete_item", None)
         if delete is not None:
-            for duplicate in duplicates:
+            for duplicate in exact[1:]:
                 if duplicate.get("id") is not None:
                     await delete(duplicate["id"])
     if data is not None:
@@ -251,8 +255,17 @@ async def async_register_card(hass) -> bool:
     resource, possibly still retrying) is in place.
     """
     try:
-        if not await _async_register_static_path(hass):
-            return False
+        # Each load path is guarded on its own: one failing
+        # must not stop the others being attempted.
+        try:
+            static_ok = await _async_register_static_path(hass)
+        except Exception:
+            _LOGGER.warning(
+                "Serving the Seneye card failed; sensors are "
+                "unaffected",
+                exc_info=True,
+            )
+            static_ok = False
         extra_js = _register_extra_js(hass)
         try:
             resource_done = await _async_register_resource(hass)
@@ -263,10 +276,14 @@ async def async_register_card(hass) -> bool:
                 exc_info=True,
             )
             resource_done = False
-        if not resource_done:
+        retrying = False
+        if not resource_done and static_ok:
             _schedule_resource_retry(hass)
+            retrying = True
         _LOGGER.debug("Seneye card served at %s", card_js_url())
-        return bool(extra_js or resource_done)
+        return bool(
+            static_ok and (extra_js or resource_done or retrying)
+        )
     except Exception:  # card serving must never break setup
         _LOGGER.warning(
             "Registering the Seneye card failed; sensors are "

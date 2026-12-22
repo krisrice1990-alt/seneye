@@ -1626,8 +1626,8 @@ class DashboardTests(unittest.TestCase):
             manifest["dependencies"], ["frontend", "http"]
         )
         self.assertEqual(manifest["after_dependencies"], ["lovelace"])
-        self.assertEqual(manifest["version"], "0.5.2")
-        self.assertEqual(const.VERSION, "0.5.2")
+        self.assertEqual(manifest["version"], "0.5.3")
+        self.assertEqual(const.VERSION, "0.5.3")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -1673,7 +1673,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.2",
+            "/seneye-card/seneye-card.js?v=0.5.3",
         )
 
         registered = []
@@ -1726,13 +1726,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(registered[0].url_path, "/seneye-card")
         self.assertTrue(registered[0].path.endswith("frontend"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.2"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.3"]
         )
         # Lovelace module resource created for dashboards.
         self.assertEqual(
             resources.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.2"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.3"}],
         )
         # Second call: static path once per run, no duplicate
         # resource (extra-JS stub appends; real HA dedupes).
@@ -1742,8 +1742,10 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(len(registered), 1)
         self.assertEqual(len(resources.created), 1)
 
-        # Stale resource from an older version is updated in
-        # place, duplicates removed.
+        # Only our exact current URL + module type is deduped.
+        # Anything different — older versions, another query,
+        # another type, someone else's resource — is never
+        # updated or deleted.
         hass2 = FakeHass()
         hass2.http = _Http()
         hass2.extra_js = []
@@ -1754,18 +1756,85 @@ class DashboardTests(unittest.TestCase):
              "url": "/seneye-card/seneye-card.js?v=0.5.0"},
             {"id": "c", "res_type": "module",
              "url": "/hacsfiles/other/other.js"},
+            {"id": "d", "res_type": "module",
+             "url": "/seneye-card/seneye-card.js?v=0.5.3"},
+            {"id": "e", "res_type": "module",
+             "url": "/seneye-card/seneye-card.js?v=0.5.3"},
+            {"id": "f", "res_type": "css",
+             "url": "/seneye-card/seneye-card.js?v=0.5.3"},
+            {"id": "g", "res_type": "module",
+             "url": "/seneye-card/seneye-card.js?v=custom"},
         ])
         hass2.data["lovelace"] = _Lovelace(stale)
         self.assertTrue(
             asyncio.run(frontend_mod.async_register_card(hass2))
         )
-        self.assertEqual(
-            stale.updated,
-            [("a", {"res_type": "module",
-                     "url": "/seneye-card/seneye-card.js?v=0.5.2"})],
-        )
-        self.assertEqual(stale.deleted, ["b"])
+        self.assertEqual(stale.updated, [])
+        self.assertEqual(stale.deleted, ["e"])
         self.assertEqual(stale.created, [])
+
+        # No exact resource yet: create ours beside the user's
+        # different ones, touching none of them.
+        hass2b = FakeHass()
+        hass2b.http = _Http()
+        hass2b.extra_js = []
+        different = _Resources([
+            {"id": "a", "res_type": "module",
+             "url": "/seneye-card/seneye-card.js?v=0.5.1"},
+            {"id": "f", "res_type": "css",
+             "url": "/seneye-card/seneye-card.js?v=0.5.3"},
+        ])
+        hass2b.data["lovelace"] = _Lovelace(different)
+        self.assertTrue(
+            asyncio.run(frontend_mod.async_register_card(hass2b))
+        )
+        self.assertEqual(
+            different.created,
+            [{"res_type": "module",
+              "url": "/seneye-card/seneye-card.js?v=0.5.3"}],
+        )
+        self.assertEqual(different.updated, [])
+        self.assertEqual(different.deleted, [])
+
+        # Extra-JS failure must not block resource registration.
+        frontend_stub = sys.modules[
+            "homeassistant.components.frontend"]
+        original_extra_js = frontend_stub.add_extra_js_url
+
+        def _boom(hass, url):
+            raise RuntimeError("extra js exploded")
+
+        frontend_stub.add_extra_js_url = _boom
+        try:
+            hass2c = FakeHass()
+            hass2c.http = _Http()
+            hass2c.extra_js = []
+            rescued = _Resources()
+            hass2c.data["lovelace"] = _Lovelace(rescued)
+            self.assertTrue(
+                asyncio.run(
+                    frontend_mod.async_register_card(hass2c))
+            )
+            self.assertEqual(len(rescued.created), 1)
+        finally:
+            frontend_stub.add_extra_js_url = original_extra_js
+
+        # Static-path failure is guarded too: the other paths
+        # are still attempted and setup never raises.
+        class _BrokenHttp:
+            async def async_register_static_paths(self, configs):
+                raise ValueError("static exploded")
+
+        hass2d = FakeHass()
+        hass2d.http = _BrokenHttp()
+        hass2d.extra_js = []
+        orphaned = _Resources()
+        hass2d.data["lovelace"] = _Lovelace(orphaned)
+        self.assertFalse(
+            asyncio.run(frontend_mod.async_register_card(hass2d))
+        )
+        self.assertEqual(len(hass2d.extra_js), 1)
+        self.assertEqual(len(orphaned.created), 1)
 
         # Lovelace not ready yet: extra-JS still registered and
         # a resource retry is scheduled, never raises.

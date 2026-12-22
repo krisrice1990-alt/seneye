@@ -9,7 +9,9 @@
  *   custom:seneye-status-card    status, slide, problems, buttons
  *   custom:seneye-compact-card   one-line strip
  *   custom:seneye-graph-card     24h graph, reading picker
- * Each has its own visual editor and demo stub config.
+ * Each has its own visual editor (entity pickers for every
+ * entity the card reads, auto-filled from Seneye entities)
+ * and demo stub config.
  *
  * Config (the generated dashboard fills this in for you):
  *   type: custom:seneye-card
@@ -42,6 +44,9 @@
  *                                     (default en; auto = HA language,
  *                                      English fallback)
  *   entities may also carry maintenance_switch + activate_slide.
+ *   cleared_entities: [ph]   (pickers the user cleared on
+ *                             purpose; auto-fill leaves them
+ *                             empty, across editor reopens)
  *   reading: temperature   (graph card: which reading to graph)
  *   Tap a tile for its 24h graph in-card (safe-range lines).
  *
@@ -89,6 +94,107 @@ const PRESETS = {
 const TITLES = Object.fromEntries(
   [...WATER, ...LIGHT].map(([key, title]) => [key, title])
 );
+
+// Editor entity pickers: [config key, label, domains, name
+// suffixes used to auto-fill from Seneye entities]. Every key
+// a card reads gets a picker in that card's editor, so a
+// hand-made card is usable from the UI alone, no YAML.
+const ENTITY_FIELDS = {
+  water: [
+    ["temperature", "Temperature entity", ["sensor"], ["temperature"]],
+    ["ph", "pH entity", ["sensor"], ["ph"]],
+    ["nh3", "Ammonia NH3 entity", ["sensor"], ["nh3", "ammonia_nh3"]],
+    ["nh4", "Ammonium NH4 entity", ["sensor"], ["nh4", "ammonium_nh4"]],
+    ["o2", "Oxygen O2 entity", ["sensor"], ["o2", "oxygen_o2"]],
+  ],
+  light: [
+    ["par", "PAR entity", ["sensor"], ["par"]],
+    ["lux", "Lux entity", ["sensor"], ["lux"]],
+    ["kelvin", "Kelvin entity", ["sensor"], ["kelvin"]],
+    ["light", "Light entity", ["sensor"], ["light"]],
+    ["light_red", "PAR spectrum red entity", ["sensor"], ["light_red"]],
+    ["light_green", "PAR spectrum green entity", ["sensor"], ["light_green"]],
+    ["light_blue", "PAR spectrum blue entity", ["sensor"], ["light_blue"]],
+    ["lux_light_red", "Lux spectrum red entity", ["sensor"], ["lux_light_red"]],
+    ["lux_light_green", "Lux spectrum green entity", ["sensor"], ["lux_light_green"]],
+    ["lux_light_blue", "Lux spectrum blue entity", ["sensor"], ["lux_light_blue"]],
+  ],
+  ranges: [
+    ["temperature_safe_min", "Temperature safe min entity", ["sensor", "number"], ["temperature_safe_min", "temperature_safe_min_setting"]],
+    ["temperature_safe_max", "Temperature safe max entity", ["sensor", "number"], ["temperature_safe_max", "temperature_safe_max_setting"]],
+    ["ph_safe_min", "pH safe min entity", ["sensor", "number"], ["ph_safe_min", "ph_safe_min_setting"]],
+    ["ph_safe_max", "pH safe max entity", ["sensor", "number"], ["ph_safe_max", "ph_safe_max_setting"]],
+    ["nh3_safe_max", "NH3 safe max entity", ["sensor", "number"], ["nh3_safe_max", "nh3_safe_max_setting"]],
+    ["o2_safe_min", "O2 safe min entity", ["sensor", "number"], ["o2_safe_min", "o2_safe_min_setting"]],
+  ],
+  status: [
+    ["status", "Status entity", ["sensor"], ["status"]],
+    ["slide_days_left", "Slide days left entity", ["sensor"], ["slide_days_left"]],
+    ["slide_expires", "Slide expires entity", ["sensor"], ["slide_expires"]],
+    ["last_reading", "Last reading entity", ["sensor"], ["last_reading"]],
+    ["disconnected", "Disconnected problem entity", ["binary_sensor"], ["disconnected"]],
+    ["out_of_water", "Out of water problem entity", ["binary_sensor"], ["out_of_water"]],
+    ["wrong_slide", "Wrong slide problem entity", ["binary_sensor"], ["wrong_slide"]],
+    ["slide_expired", "Slide expired problem entity", ["binary_sensor"], ["slide_expired"]],
+    ["stale_readings", "Stale readings problem entity", ["binary_sensor"], ["stale_readings"]],
+    ["maintenance_switch", "Maintenance switch entity", ["switch"], ["maintenance", "maintenance_switch"]],
+    ["activate_slide", "Activate slide entity", ["text"], ["activate_slide"]],
+  ],
+};
+// Which entity groups each card's editor shows.
+const EDITOR_ENTITY_GROUPS = {
+  full: ["water", "light", "ranges", "status"],
+  readings: ["water", "light", "ranges"],
+  light: ["light"],
+  status: ["status"],
+  compact: ["water", "ranges", "status"],
+  graph: ["water", "light", "ranges"],
+};
+const ALL_ENTITY_FIELDS = Object.values(ENTITY_FIELDS).flat();
+
+// Auto-fill: find Seneye entities by entity_id / friendly-name
+// suffix. Existing config wins; when some entities are already
+// picked, candidates sharing their tank prefix score higher,
+// so a second tank does not steal the first tank's readings.
+function seneyeDiscoverEntities(hass, existing) {
+  const found = {};
+  const states = hass?.states || {};
+  const prefixes = Object.values(existing || {})
+    .filter((id) => typeof id === "string" && id.includes("."))
+    .map((id) => id.split(".").slice(1).join("."));
+  for (const [key, , domains, suffixes] of ALL_ENTITY_FIELDS) {
+    if (existing?.[key]) continue;
+    let best = null;
+    let bestScore = -1;
+    for (const entityId of Object.keys(states)) {
+      const [domain, ...rest] = entityId.split(".");
+      if (!domains.includes(domain)) continue;
+      const objectId = rest.join(".");
+      const friendly = String(
+        states[entityId]?.attributes?.friendly_name || ""
+      ).toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      for (const suffix of suffixes) {
+        let score = -1;
+        if (objectId === suffix || objectId.endsWith(`_${suffix}`)) {
+          score = 10;
+        } else if (friendly === suffix ||
+          friendly.endsWith(`_${suffix}`)) {
+          score = 5;
+        }
+        if (score < 0) continue;
+        // Same tank prefix as an already-picked entity wins.
+        const stem = objectId.slice(
+          0, objectId.length - suffix.length);
+        if (prefixes.some((id) => stem && id.startsWith(stem))) {
+          score += 20;
+        }
+        if (score > bestScore) { best = entityId; bestScore = score; }
+      }
+    }
+    if (best) found[key] = best;
+  }
+  return found;
+}
 
 // Spectrum curve model, kept in step with web.py
 // _CURVE_CHANNELS: [centre nm, channel, gain, sigma nm].
@@ -656,7 +762,8 @@ class SeneyeBaseCard extends HTMLElement {
     if (this._config.entities?.activate_slide || this._config.demo) {
       buttons.push(`<span class="activate">
         <input id="slide-code" type="text" placeholder="${esc(this._t("slide_code"))}"
-          aria-label="${esc(this._t("slide_code"))}" autocomplete="off">
+          aria-label="${esc(this._t("slide_code"))}" autocomplete="off"
+          value="${esc(this._slideCode || "")}">
         <button class="action big" data-activate>${esc(this._t("activate_slide"))}</button>
       </span>`);
     }
@@ -671,6 +778,16 @@ class SeneyeBaseCard extends HTMLElement {
   _render() {
     if (!this._config) return;
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    // A hass update re-renders the whole card; never wipe a
+    // slide code the user is part-way through typing.
+    const oldCode = this.shadowRoot.querySelector?.("#slide-code");
+    if (oldCode) {
+      this._slideCode = oldCode.value;
+      this._slideCodeFocus =
+        this.shadowRoot.activeElement === oldCode;
+      this._slideCodeSelection = [
+        oldCode.selectionStart, oldCode.selectionEnd];
+    }
     const config = this._config;
     const kind = this.kind || "full";
     const preset = this._preset();
@@ -952,6 +1069,20 @@ class SeneyeBaseCard extends HTMLElement {
         this._hass.callService("switch", "toggle", { entity_id: entityId });
       }
     });
+    const codeInput = this.shadowRoot.querySelector("#slide-code");
+    if (codeInput) {
+      codeInput.addEventListener("input", () => {
+        this._slideCode = codeInput.value;
+      });
+      if (this._slideCodeFocus) {
+        codeInput.focus?.();
+        const [start, end] = this._slideCodeSelection || [];
+        if (start != null) {
+          try { codeInput.setSelectionRange?.(start, end); }
+          catch { /* selection restore is best-effort */ }
+        }
+      }
+    }
     const activateBtn = this.shadowRoot.querySelector("[data-activate]");
     if (activateBtn) activateBtn.addEventListener("click", () => {
       const code = this.shadowRoot.querySelector("#slide-code")?.value.trim();
@@ -964,6 +1095,8 @@ class SeneyeBaseCard extends HTMLElement {
         this._hass.callService("text", "set_value", {
           entity_id: entityId, value: code,
         });
+        this._slideCode = "";
+        if (codeInput) codeInput.value = "";
       }
     });
     const feedBtn = this.shadowRoot.querySelector("[data-feed]");
@@ -983,11 +1116,86 @@ class SeneyeCardEditor extends HTMLElement {
 
   setConfig(config) {
     this._config = { ...config };
-    this._render();
+    this._discovered = null;
+    if (!this._maybeAutofill()) this._render();
+  }
+
+  _clearedEntities() {
+    return new Set(Array.isArray(this._config?.cleared_entities)
+      ? this._config.cleared_entities : []);
+  }
+
+  // First open with no (or partial) entities: fill the map
+  // from Seneye entities already in HA and save it into the
+  // config, so the card shows readings without YAML. Pickers
+  // the user cleared on purpose are remembered in
+  // config.cleared_entities, so they stay empty in the UI
+  // and across editor reopens — auto-fill never refills them.
+  _maybeAutofill() {
+    if (this._autofillDone || !this._config || !this._hass ||
+      this._config.demo) return false;
+    this._autofillDone = true;
+    const discovered = seneyeDiscoverEntities(
+      this._hass, this._config.entities);
+    const relevant = new Set(this._entityFields().map(([k]) => k));
+    const cleared = this._clearedEntities();
+    const fill = Object.fromEntries(Object.entries(discovered)
+      .filter(([key]) => relevant.has(key) && !cleared.has(key)));
+    if (!Object.keys(fill).length) return false;
+    this._changed({
+      entities: { ...fill, ...(this._config.entities || {}) },
+    });
+    return true;
   }
 
   set hass(hass) {
+    const first = !this._hass;
     this._hass = hass;
+    if (this._config && this._maybeAutofill()) {
+      // _changed rendered with the filled entity map.
+    } else if (this._config &&
+      (first || !this.shadowRoot?.innerHTML)) {
+      this._render();
+    } else if (this.shadowRoot) {
+      // Keep pickers live without rebuilding the editor.
+      this.shadowRoot.querySelectorAll("ha-entity-picker")
+        .forEach((picker) => { picker.hass = hass; });
+    }
+  }
+
+  _entityFields() {
+    const groups = EDITOR_ENTITY_GROUPS[this.kind] || ["water"];
+    return groups.flatMap((group) => ENTITY_FIELDS[group]);
+  }
+
+  _entityValue(key) {
+    if (this._config?.entities?.[key]) {
+      return this._config.entities[key];
+    }
+    // Cleared on purpose: show empty, not the discovered
+    // entity the user just removed.
+    if (this._clearedEntities().has(key)) return "";
+    if (!this._discovered) {
+      this._discovered = seneyeDiscoverEntities(
+        this._hass, this._config?.entities);
+    }
+    return this._discovered[key] || "";
+  }
+
+  _entityChanged(key, entityId) {
+    const entities = { ...(this._config.entities || {}) };
+    const cleared = this._clearedEntities();
+    if (entityId) {
+      entities[key] = entityId;
+      cleared.delete(key);
+    } else {
+      delete entities[key];
+      cleared.add(key);
+    }
+    this._discovered = null;
+    this._changed({
+      entities, cleared_entities: [...cleared],
+    });
   }
 
   _changed(patch) {
@@ -1006,6 +1214,21 @@ class SeneyeCardEditor extends HTMLElement {
     for (const key of ["name", "photo", "accent", "feed_entity",
       "feed_label"]) {
       if (!this._config[key]) delete this._config[key];
+    }
+    if (this._config.entities &&
+      !Object.keys(this._config.entities).length) {
+      delete this._config.entities;
+    }
+    if (Array.isArray(this._config.cleared_entities)) {
+      this._config.cleared_entities = [
+        ...new Set(this._config.cleared_entities
+          .filter((key) => typeof key === "string" && key)),
+      ];
+      if (!this._config.cleared_entities.length) {
+        delete this._config.cleared_entities;
+      }
+    } else if (this._config.cleared_entities !== undefined) {
+      delete this._config.cleared_entities;
     }
     this.dispatchEvent(new CustomEvent("config-changed", {
       bubbles: true, composed: true, detail: { config: this._config },
@@ -1073,6 +1296,7 @@ class SeneyeCardEditor extends HTMLElement {
           border: 1px solid var(--divider-color, #444);
           background: transparent; color: inherit; font-size: 1.05rem; }
         p { opacity: .75; line-height: 1.5; }
+        ha-entity-picker { display: block; margin: 10px 0; }
       </style>
       <label for="name">Tank name</label>
       <input id="name" type="text" value="${esc(c.name || "")}">
@@ -1110,12 +1334,22 @@ class SeneyeCardEditor extends HTMLElement {
             ? c.accent : PRESETS[c.preset]?.accent || PRESETS.reef.accent)}">
         <button id="accent-reset">Use preset colour</button>
       </div>
+      <label>Entities</label>
+      <p>Pick each Seneye entity. Found Seneye entities are
+      filled in for you — check they are the right tank, then
+      change any that are wrong.</p>
+      ${c.demo ? `<p><strong>Demo data is on</strong> — this is
+      a sample-data preview, so entities are not auto-filled
+      or saved yet. Turn Demo data off (below) and your real
+      Seneye entities fill in and save automatically.</p>` : ""}
+      ${this._entityFields().map(([key, label]) => `
+        <ha-entity-picker data-entity-key="${key}"
+          label="${esc(label)}"></ha-entity-picker>`).join("")}
       ${showReadings ? `<label>Readings shown (tick + arrows set order)</label>
       ${picked.map((key, i) => readingRow(key, i, true)).join("")}
       ${rest.map((key) => readingRow(key, -1, false)).join("")}` : ""}
-      ${showFeed ? `<label for="feed_entity">Feed timer / feeder shortcut entity (optional)</label>
-      <input id="feed_entity" type="text" placeholder="button.feeder"
-        value="${esc(c.feed_entity || "")}">
+      ${showFeed ? `<ha-entity-picker id="feed_entity"
+        label="Feed timer / feeder shortcut entity (optional)"></ha-entity-picker>
       <label for="feed_label">Feed button label</label>
       <input id="feed_label" type="text" placeholder="Feed"
         value="${esc(c.feed_label || "")}">` : ""}
@@ -1127,10 +1361,9 @@ class SeneyeCardEditor extends HTMLElement {
         Maintenance / activate slide / feed buttons</label>` : ""}
       <label><input id="demo" type="checkbox"
         ${c.demo ? "checked" : ""}> Demo data</label>
-      <p>The generated Seneye dashboard fills in the entity map for
-      you. Tap a tile on the card for its 24-hour graph. For a
-      hand-made card, set <code>entities:</code> in YAML — see the
-      integration README.</p>`;
+      <p>Entities picked above are saved into the card config.
+      The generated Seneye dashboard fills them in for you.
+      Tap a tile on the card for its 24-hour graph.</p>`;
     const on = (id, event, fn) => {
       const el = this.shadowRoot.querySelector(`#${id}`);
       if (el) el.addEventListener(event, fn);
@@ -1148,15 +1381,42 @@ class SeneyeCardEditor extends HTMLElement {
       this._changed({ reading: e.target.value }));
     on("accent", "change", (e) => this._changed({ accent: e.target.value }));
     on("accent-reset", "click", () => this._changed({ accent: "" }));
-    on("feed_entity", "change", (e) =>
-      this._changed({ feed_entity: e.target.value.trim() }));
+    on("feed_entity", "value-changed", (e) =>
+      this._changed({ feed_entity: e.detail?.value || "" }));
     on("feed_label", "change", (e) =>
       this._changed({ feed_label: e.target.value.trim() }));
     on("show_alert", "change", (e) =>
       this._changed({ show_alert: e.target.checked }));
     on("show_buttons", "change", (e) =>
       this._changed({ show_buttons: e.target.checked }));
-    on("demo", "change", (e) => this._changed({ demo: e.target.checked }));
+    on("demo", "change", (e) => {
+      this._changed({ demo: e.target.checked });
+      // Leaving demo: fill real entities straight away.
+      if (!e.target.checked) this._maybeAutofill();
+    });
+    this.shadowRoot.querySelectorAll("ha-entity-picker[data-entity-key]")
+      .forEach((picker) => {
+        const key = picker.dataset.entityKey;
+        const field = this._entityFields()
+          .find(([fieldKey]) => fieldKey === key);
+        picker.hass = this._hass;
+        picker.label = field ? field[1] : key;
+        picker.includeDomains = field ? field[2] : undefined;
+        picker.value = this._entityValue(key);
+        picker.addEventListener("value-changed", (e) => {
+          e.stopPropagation();
+          this._entityChanged(key, e.detail?.value || "");
+        });
+      });
+    const feedPicker = this.shadowRoot.querySelector("#feed_entity");
+    if (feedPicker) {
+      feedPicker.hass = this._hass;
+      feedPicker.label =
+        "Feed timer / feeder shortcut entity (optional)";
+      feedPicker.includeDomains =
+        ["button", "switch", "timer", "input_boolean", "script"];
+      feedPicker.value = c.feed_entity || "";
+    }
     this.shadowRoot.querySelectorAll("[data-reading]").forEach((box) => {
       box.addEventListener("change", () => {
         const key = box.dataset.reading;
@@ -1224,10 +1484,13 @@ const SENEYE_CARDS = [
 // wrong registry, and dashboards then fail with "Custom
 // element doesn't exist" / Configuration error. Defer defining
 // until <home-assistant> exists (registry installed), looking
-// up the global customElements fresh at define time. The
-// timeout is only a fallback for non-HA pages (demo HTML);
-// inside HA the whenDefined path fires first. The Lovelace
-// resource load path runs after boot and defines at once.
+// up the global customElements fresh at define time. On an HA
+// page there is NO timeout fallback — a slow frontend boot
+// must never trigger an early define in the wrong registry.
+// Only a page with no HA markers at all (the standalone demo
+// HTML) defines without waiting for <home-assistant>. The
+// Lovelace resource load path runs after boot and defines
+// at once.
 let seneyeCardsDefined = false;
 function defineSeneyeCards() {
   if (seneyeCardsDefined) return;
@@ -1255,11 +1518,47 @@ function defineSeneyeCards() {
     }
   }
 }
+function seneyeIsHomeAssistantPage() {
+  if (customElements.get("home-assistant")) return true;
+  if (typeof window !== "undefined" && window.hassConnection) {
+    return true;
+  }
+  const doc = typeof document !== "undefined" ? document : null;
+  if (!doc) return false;
+  if (doc.querySelector?.("home-assistant")) return true;
+  if (doc.querySelector?.(
+    'script[src*="/frontend_latest/"], ' +
+    'script[src*="/frontend_es5/"], ' +
+    'link[href*="/frontend_latest/"]')) return true;
+  // Served by the integration itself: only HA serves this URL.
+  const src = doc.currentScript?.src || "";
+  return src.includes("/seneye-card/seneye-card.js");
+}
 if (customElements.get("home-assistant")) {
   defineSeneyeCards();
-} else {
+} else if (seneyeIsHomeAssistantPage()) {
+  // HA page, frontend still booting: wait as long as it
+  // takes. No timeout — defining early is the bug.
   customElements.whenDefined("home-assistant")
     .then(defineSeneyeCards)
-    .catch(defineSeneyeCards);
-  setTimeout(defineSeneyeCards, 10000);
+    .catch(() => { /* registry error: resource path retries */ });
+} else if (typeof document !== "undefined" &&
+  document.readyState === "loading" &&
+  document.addEventListener) {
+  // Maybe an HA page whose markers are not parsed yet:
+  // re-check once the DOM is in, then decide. A plain demo
+  // page defines right after DOMContentLoaded.
+  document.addEventListener("DOMContentLoaded", () => {
+    if (customElements.get("home-assistant") ||
+      seneyeIsHomeAssistantPage()) {
+      customElements.whenDefined("home-assistant")
+        .then(defineSeneyeCards)
+        .catch(() => {});
+    } else {
+      defineSeneyeCards();
+    }
+  }, { once: true });
+} else {
+  // Non-HA page (demo HTML): define now.
+  defineSeneyeCards();
 }

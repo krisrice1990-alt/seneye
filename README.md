@@ -20,7 +20,7 @@ account. No YAML, no Node-RED, no copying templates.
 A tester has confirmed readings, the automatic dashboard, the
 graph range lines and the light spectrum curve working on a
 real Reef tank (Home Assistant 2026.12.3). The separate Lux
-spectrum, safety blueprints, device triggers and the v0.5.2
+spectrum, safety blueprints, device triggers and the v0.5.3
 custom cards have not been
 confirmed on real hardware yet, and neither have the
 Maintenance switch and Activate slide controls.
@@ -39,8 +39,10 @@ Check any log before posting it anyway.
 - **Partly proven.** A tester has confirmed readings, the
   automatic dashboard, the graph range lines and the light
   spectrum curve working on a real Reef tank (Home Assistant
-  2026.12.3). The separate Lux spectrum, safety blueprints
-  and device triggers have not been confirmed yet.
+  2026.12.3). The separate Lux spectrum, safety blueprints,
+  device triggers and the v0.5.3 custom cards have not been
+  confirmed on real hardware yet, and neither have the
+  Maintenance switch and Activate slide controls.
 - **No direct USB or local connection to the monitor.** The monitor
   must already be uploading to Seneye through a Seneye Web Server
   or the Seneye app. This integration reads Seneye's cloud API.
@@ -239,9 +241,20 @@ card** vs **Card set**; **Configure → Card look → Card set**
 has the same pick plus the **Compact strip card**.
 
 Use them on your own dashboard too: add a card, pick any
-**Seneye … card**, and either turn on Demo data to see it, or
-set the `entities:` map in YAML (the generated dashboard fills
-that map in for you). For the generated dashboard you do not
+**Seneye … card**, and open its editor. The **Entities**
+section has a picker for every entity the card reads
+(temperature, pH, NH3, light, spectrum, status, slide,
+problems, safe ranges, maintenance, activate slide), and
+Seneye entities already in Home Assistant are filled in for
+you — check they are the right tank and change any that are
+wrong. No YAML needed; picks save into the card config.
+Clearing a picker stays cleared — auto-fill will not put it
+back, even after reopening the editor; pick an entity again
+to undo that. Turn on Demo data to preview with sample
+readings instead: while Demo is on, entities are not
+auto-filled or saved, so turn it off to fill in your real
+entities. The
+generated dashboard fills the entity map in for you. For the generated dashboard you do not
 need the card editor at all: **every card option is also in
 Settings → Devices & services → Seneye → Configure**, in
 sections like Home Assistant's own settings — Dashboard, Card
@@ -249,6 +262,8 @@ look, Readings, Graphs and Safety ranges, with a colour
 picker, dropdowns and toggles. Each card's visual editor
 covers the same options for hand-made cards:
 
+- **Entities** — picker for every entity the card reads,
+  auto-filled from your Seneye entities.
 - **Readings** — tick which tiles show and arrow them into order.
 - **Tile size** — small, medium (default) or large.
 - **Preset** — Reef (default), Freshwater or Pond: accent colour
@@ -273,18 +288,23 @@ JavaScript was not loading into dashboards); v0.5.2 fixes the
 loading — the integration now registers the card as a
 Lovelace resource as well as serving it, and the card waits
 for Home Assistant's frontend before registering itself.
+v0.5.3 adds the entity pickers above: before that, a
+hand-made card had no way in the UI to add its entities.
 
 **Card shows Configuration error / "Custom element doesn't
-exist"?** Update to v0.5.2 or newer, restart Home Assistant,
+exist"?** Update to v0.5.3 or newer, restart Home Assistant,
 then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.2` as a JavaScript module
-— the integration adds it automatically in storage mode; if
-your resources are in YAML mode, add that URL by hand with
-type `module`. Still broken? Pick Seneye style above as a
-fallback and report it with logs.
+`/seneye-card/seneye-card.js?v=0.5.3` as a JavaScript module
+— the integration adds that exact resource automatically in
+storage mode (it never edits or deletes a different resource
+you added yourself; an older Seneye resource left beside it
+can be removed by hand). If your resources are in YAML
+mode, add that URL by hand with type `module`. Still
+broken? Pick Seneye style above as a fallback and report it
+with logs.
 
 ### Dashboard settings
 
@@ -397,8 +417,9 @@ Good to know:
 
 - Home Assistant's built-in graph card cannot draw shaded bands,
   so the safe zone is shown as lines (Safe min / Safe max), not
-  a shaded gradient. That needs a custom card, which this
-  integration does not bundle.
+  a shaded gradient. The bundled Seneye cards show the same
+  safe-range lines on their in-card graphs; they do not draw
+  shaded bands either.
 - Lines start from when graph ranges were first enabled (or the
   line was last changed) and grow across the graph from there.
   There is no backfill: the part of a graph from before the
