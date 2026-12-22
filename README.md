@@ -252,7 +252,10 @@ Seneye's official API sends no colour data at all — only Kelvin.
 The red/green/blue percentages behind seneye.me's spectrum curve
 live in the website's dashboard data, so this integration also
 logs in to seneye.me with the same account login you already
-gave it, and reads them from there. You get:
+gave it, and reads them from there. Seneye's login bounces
+through its own seneye.com sign-in page on the way; the
+integration follows that chain over https only and never
+posts your login anywhere except Seneye's own hosts. You get:
 
 - **Light red / Light green / Light blue** sensors (%)
 - A **Light spectrum** curve picture near the top of the

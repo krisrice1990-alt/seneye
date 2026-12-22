@@ -8,8 +8,12 @@ That is where seneye.me's spectrum curve comes from:
     [[400, 0], [465, b], [545, g], [620, r], [700, 0]]  (nm, %)
 
 This module logs in to the website the same way a browser does
-(SAML SSO at accounts.seneye.com), discovers the dashboard
-boards/widgets, and reads the latest spectrum point per tank.
+(SAML SSO: www.seneye.me/login redirects through
+accounts.seneye.com to a login form hosted on www.seneye.com,
+which posts credentials back to accounts.seneye.com; the SAML
+assertion then posts back to www.seneye.me), discovers the
+dashboard boards/widgets, and reads the latest spectrum point
+per tank. Observed live 2026-12-22; see _ALLOWED_HOSTS.
 
 This is an unofficial, fragile route: if Seneye changes the
 website, spectrum stops working. Every failure here is contained
@@ -42,10 +46,27 @@ except ImportError:  # pragma: no cover - exercised by test loader
 _LOGGER = logging.getLogger(__name__)
 
 WEB_BASE = "https://www.seneye.me"
+# Start at the www https login URL: bare seneye.me/login first
+# 301s to http://www.seneye.me/login, a hop we never need.
 _LOGIN_URL = f"{WEB_BASE}/login"
 # Credentials / SAML assertions are only ever posted to Seneye's
-# own hosts, whatever a redirect or form action claims.
-_ALLOWED_HOSTS = {"seneye.me", "www.seneye.me", "accounts.seneye.com"}
+# own hosts, whatever a redirect or form action claims. The
+# live chain (2026-12-22) is www.seneye.me/login -> 302
+# accounts.seneye.com SAML SSO -> 302 loginuserpass -> 302
+# www.seneye.com/customer/account/box (login form hosted there,
+# action posts to accounts.seneye.com) -> SAMLResponse form ->
+# POST www.seneye.me ACS -> seneye.me/<username>/. So
+# seneye.com is a real hop, not an attacker: allow it, and
+# nothing else. RelayState/ACS hops may claim http://; those
+# are upgraded to https before requesting (see
+# _normalize_allowed_url), never requested over http.
+_ALLOWED_HOSTS = {
+    "seneye.me",
+    "www.seneye.me",
+    "accounts.seneye.com",
+    "seneye.com",
+    "www.seneye.com",
+}
 # Path segments that are site routes, never a username.
 _RESERVED_SEGMENTS = {
     "login", "logout", "customer", "dashboard", "accounts",
@@ -145,12 +166,36 @@ def parse_forms(page_html: str) -> list[dict[str, Any]]:
     return parser.forms
 
 
+def _normalize_allowed_url(url: str) -> str | None:
+    """The https URL to request, or None if not a Seneye host.
+
+    Only _ALLOWED_HOSTS pass. An http:// hop to an allowed host
+    (Seneye's own chain does this) is upgraded to https before
+    anything is requested, so credentials and SAML bodies are
+    never sent over http; the caller only ever requests the
+    returned URL. Embedded userinfo and non-standard ports are
+    refused outright — Seneye's chain uses neither.
+    """
+    parsed = urlparse(url or "")
+    host = (parsed.hostname or "").lower()
+    if host not in _ALLOWED_HOSTS:
+        return None
+    if parsed.scheme not in ("https", "http"):
+        return None
+    if parsed.username or parsed.password:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is not None and port not in (80, 443):
+        return None
+    normalized = parsed._replace(scheme="https", netloc=host)
+    return normalized.geturl()
+
+
 def _is_allowed_url(url: str) -> bool:
-    parsed = urlparse(url)
-    return (
-        parsed.scheme == "https"
-        and (parsed.hostname or "").lower() in _ALLOWED_HOSTS
-    )
+    return _normalize_allowed_url(url) is not None
 
 
 def username_from_url(url: str) -> str | None:
@@ -617,10 +662,14 @@ class SeneyeWebClient:
         allow_redirects=True a 307/308 from a Seneye host could
         re-POST the login/SAML body to an off-host Location
         without ever being checked; here an untrusted hop is
-        refused and nothing is sent there.
+        refused and nothing is sent there. An http hop to an
+        allowed host is upgraded to https first, so a preserved
+        307/308 body only ever travels over https to Seneye.
         """
-        if not _is_allowed_url(url):
+        normalized = _normalize_allowed_url(url)
+        if normalized is None:
             raise SeneyeWebError("Seneye website URL was not trusted")
+        url = normalized
         try:
             for _hop in range(_MAX_REDIRECTS + 1):
                 request = (
@@ -644,8 +693,10 @@ class SeneyeWebClient:
                     if not location:
                         body = await self._read_body(response)
                         return status, url, body
-                target = urljoin(url, location)
-                if not _is_allowed_url(target):
+                target = _normalize_allowed_url(
+                    urljoin(url, location)
+                )
+                if target is None:
                     raise SeneyeWebError(
                         "Seneye website redirected somewhere untrusted"
                     )
@@ -713,8 +764,14 @@ class SeneyeWebClient:
             form = self._pick_form(body)
             if form is None:
                 break
-            action = urljoin(url, form["action"] or url)
-            if not _is_allowed_url(action):
+            # Form may live on www.seneye.com and post to
+            # accounts.seneye.com (live chain); an http action
+            # to a Seneye host upgrades to https, anything
+            # off-host is refused before credentials are filled.
+            action = _normalize_allowed_url(
+                urljoin(url, form["action"] or url)
+            )
+            if action is None:
                 raise SeneyeWebError(
                     "Seneye login form pointed somewhere untrusted"
                 )

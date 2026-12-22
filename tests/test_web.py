@@ -25,7 +25,8 @@ LOGIN_FORM = (
     "action='https://accounts.seneye.com/module.php/core/"
     "loginuserpass.php'>"
     "<input type='hidden' name='AuthState' value='state-1'>"
-    "<input type='text' name='username'>"
+    # Live form (2026-12-22): username is type=email.
+    "<input type='email' name='username'>"
     "<input type='password' name='password'>"
     "</form></html>"
 )
@@ -401,6 +402,114 @@ class WebClientTests(unittest.TestCase):
                 data={"SAMLResponse": "assertion"},
             ))
         self.assertEqual(len(session.calls), web._MAX_REDIRECTS + 1)
+
+    def test_normalize_allowed_url(self):
+        norm = web._normalize_allowed_url
+        # Seneye's own http hops upgrade to https.
+        self.assertEqual(
+            norm("http://www.seneye.me/login"),
+            "https://www.seneye.me/login",
+        )
+        self.assertEqual(
+            norm("http://www.seneye.com/customer/account/box?x=1"),
+            "https://www.seneye.com/customer/account/box?x=1",
+        )
+        self.assertEqual(
+            norm("https://accounts.seneye.com/module.php/core/"
+                 "loginuserpass.php"),
+            "https://accounts.seneye.com/module.php/core/"
+            "loginuserpass.php",
+        )
+        # Off-host, lookalike, userinfo, odd port, scheme: no.
+        for bad in (
+            "https://evil.example/steal",
+            "https://seneye.me.evil.example/login",
+            "https://www.seneye.me@evil.example/login",
+            "https://user:pass@www.seneye.me/login",
+            "https://www.seneye.me:8443/login",
+            "ftp://www.seneye.me/login",
+            "//evil.example/login",
+        ):
+            self.assertIsNone(norm(bad), bad)
+
+    def test_observed_live_login_chain(self):
+        # Exact chain probed live 2026-12-22 (no credentials):
+        # www.seneye.me/login -> accounts SAML SSO ->
+        # loginuserpass -> www.seneye.com box (form there,
+        # posts to accounts) -> SAML form -> ACS on
+        # www.seneye.me -> /<username>/ shell -> widgets.
+        # Seneye claims http:// for the RelayState/ACS hops;
+        # those must upgrade to https, never be requested http.
+        class ChainSession(FakeSession):
+            def get(self, url, **kwargs):
+                self.calls.append(("GET", url, None))
+                if url == "https://www.seneye.me/login":
+                    return FakeResponse(302, url, "", headers={
+                        "Location": "https://accounts.seneye.com/"
+                        "saml2/idp/SSOService.php?SAMLRequest=x"
+                        "&RelayState=http%3A%2F%2Fwww.seneye.me%2F",
+                    })
+                if "SSOService" in url:
+                    return FakeResponse(302, url, "", headers={
+                        "Location": "https://accounts.seneye.com/"
+                        "module.php/core/loginuserpass.php"
+                        "?AuthState=state-1",
+                    })
+                if "loginuserpass" in url:
+                    return FakeResponse(302, url, "", headers={
+                        "Location": "https://www.seneye.com/"
+                        "customer/account/box?AuthState=state-1",
+                    })
+                if "seneye.com/customer/account/box" in url:
+                    return FakeResponse(200, url, LOGIN_FORM)
+                if url == "https://www.seneye.me/tester/":
+                    return FakeResponse(200, url, SHELL)
+                if "dashboard/board/init" in url:
+                    if "p=111" in url:
+                        return FakeResponse(200, url, BOARD_INIT)
+                    return FakeResponse(200, url, "[]")
+                if "dashboard/widget/rest" in url:
+                    if "id=12" in url:
+                        return FakeResponse(200, url, KELVIN_POINTS)
+                    return FakeResponse(200, url, PAR_POINTS)
+                return FakeResponse(404, url, "nope")
+
+            def post(self, url, data=None, **kwargs):
+                self.calls.append(("POST", url, dict(data or {})))
+                if "loginuserpass" in url:
+                    assert data["username"] == "a@b.example"
+                    assert data["password"] == "hunter2"
+                    # SAML form claiming an http ACS action.
+                    return FakeResponse(200, url, SAML_FORM.replace(
+                        "https://www.seneye.me/accounts",
+                        "http://www.seneye.me/accounts",
+                    ))
+                if "saml2-acs" in url:
+                    assert data["SAMLResponse"] == "assertion"
+                    return FakeResponse(302, url, "", headers={
+                        "Location": "http://www.seneye.me/tester/",
+                    })
+                return FakeResponse(404, url, "nope")
+
+        session = ChainSession()
+        client = web.SeneyeWebClient(
+            session, "a@b.example", "hunter2"
+        )
+        result = asyncio.run(client.async_fetch_spectrum(DEVICES))
+        self.assertEqual(
+            (result["1"].red, result["1"].green, result["1"].blue),
+            (50, 85, 100),
+        )
+        # Nothing was ever requested over http or off Seneye.
+        for _method, url, _data in session.calls:
+            self.assertTrue(url.startswith("https://"), url)
+            self.assertIsNotNone(
+                web._normalize_allowed_url(url), url
+            )
+        posts = [c[1] for c in session.calls if c[0] == "POST"]
+        self.assertEqual(len(posts), 2)
+        self.assertIn("accounts.seneye.com", posts[0])
+        self.assertTrue(posts[1].startswith("https://www.seneye.me/"))
 
     def test_untrusted_login_action_refused(self):
         class EvilSession(FakeSession):
