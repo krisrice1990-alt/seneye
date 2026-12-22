@@ -1,6 +1,9 @@
 {
   "domain": "seneye",
   "name": "Seneye",
+  "after_dependencies": [
+    "lovelace"
+  ],
   "categories": [
     "pets",
     "water"
@@ -9,9 +12,6 @@
     "@krisrice1990-alt"
   ],
   "config_flow": true,
-  "after_dependencies": [
-    "lovelace"
-  ],
   "connectivity": [
     "cloud"
   ],
