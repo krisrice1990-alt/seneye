@@ -5,6 +5,7 @@ import copy
 import enum
 import importlib
 import importlib.util
+import json
 import pathlib
 import sys
 import types
@@ -155,6 +156,13 @@ def _install_stubs():
 
     helpers = _module("homeassistant.helpers")
     helpers.__path__ = []
+    config_validation = _module(
+        "homeassistant.helpers.config_validation",
+        config_entry_only_config_schema=(
+            lambda domain: ("config_entry_only", domain)
+        ),
+    )
+    helpers.config_validation = config_validation
     _module(
         "homeassistant.helpers.aiohttp_client",
         async_get_clientsession=lambda hass: object(),
@@ -1596,6 +1604,24 @@ class DashboardTests(unittest.TestCase):
         )
         self.assertEqual(custom[0]["readings"], ["ph", "temperature"])
         self.assertEqual(custom[1]["reading"], "ph")
+
+    def test_hassfest_manifest_and_config_schema(self):
+        # hassfest: components imported/used (http static paths,
+        # frontend extra JS, lovelace dashboard) must be declared,
+        # and async_setup needs a CONFIG_SCHEMA.
+        manifest = json.loads((COMPONENT / "manifest.json").read_text())
+        self.assertEqual(
+            manifest["after_dependencies"],
+            ["frontend", "http", "lovelace"],
+        )
+        # hassfest manifest key order: domain, name, then sorted.
+        keys = list(manifest)
+        self.assertEqual(keys[:2], ["domain", "name"])
+        self.assertEqual(keys[2:], sorted(keys[2:]))
+        self.assertTrue(manifest["config_flow"])
+        self.assertEqual(
+            pkg.CONFIG_SCHEMA, ("config_entry_only", "seneye")
+        )
 
     def test_card_js_file_and_serving(self):
         self.assertTrue(frontend_mod.CARD_FILE.is_file())

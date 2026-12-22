@@ -14,6 +14,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import (
     async_create_clientsession,
     async_get_clientsession,
@@ -24,6 +25,7 @@ from .const import (
     CONF_EMAIL,
     CONF_PASSWORD,
     CONF_SPECTRUM,
+    DOMAIN,
     REQUEST_TIMEOUT,
     validate_poll_interval,
     validate_spectrum,
@@ -34,6 +36,10 @@ from .frontend import async_register_card
 from .web import SeneyeWebClient
 
 _LOGGER = logging.getLogger(__name__)
+
+# Config-entry only: YAML config for this domain is rejected.
+# hassfest requires a CONFIG_SCHEMA when async_setup is defined.
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PLATFORMS = [
     Platform.SENSOR,

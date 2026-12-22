@@ -3,6 +3,7 @@
   "name": "Seneye",
   "after_dependencies": [
     "frontend",
+    "http",
     "lovelace"
   ],
   "categories": [
