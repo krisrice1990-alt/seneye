@@ -312,12 +312,12 @@ v0.5.4 adds the Rings/Gauges look above; Tiles stays the
 default, unchanged.
 
 **Card shows Configuration error / "Custom element doesn't
-exist"?** Update to v0.5.4 or newer, restart Home Assistant,
+exist"?** Update to v0.5.5 or newer, restart Home Assistant,
 then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.4` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.5` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode (it never edits or deletes a different resource
 you added yourself; an older Seneye resource left beside it
