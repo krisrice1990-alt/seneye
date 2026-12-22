@@ -228,8 +228,11 @@ Good to know:
   a shaded gradient. That needs a custom card, which this
   integration does not bundle.
 - Lines start from when graph ranges were first enabled (or the
-  line was last changed). There is no backfill: the part of a
-  graph from before the lines existed has no line on it.
+  line was last changed) and grow across the graph from there.
+  There is no backfill: the part of a graph from before the
+  lines existed has no line on it. Give a new line a few polls
+  (about 15 minutes) before expecting to see it.
+- Each graph has the current reading in its header.
 
 Good to know:
 
@@ -252,9 +255,9 @@ logs in to seneye.me with the same account login you already
 gave it, and reads them from there. You get:
 
 - **Light red / Light green / Light blue** sensors (%)
-- A **Light spectrum** curve picture on the dashboard, drawn
-  the seneye.me way (400–700 nm, blue/green/red points), plus a
-  24-hour RGB history graph
+- A **Light spectrum** curve picture near the top of the
+  dashboard, drawn the seneye.me way (400–700 nm,
+  blue/green/red points), plus a 24-hour RGB history graph
 
 Pick it in **Settings → Devices & services → Seneye → Configure
 → Light spectrum**. It is **on by default**, but only tanks
@@ -267,7 +270,10 @@ integration catches up. When that happens the spectrum sensors
 and curve go *unavailable* and a warning is logged — **your
 core readings are never affected**, because they come from the
 official API on a separate path. Pick **Off** if you never want
-the integration to log in to the website.
+the integration to log in to the website. If spectrum is not
+showing, download diagnostics (below) — it has a spectrum
+section with the last error. Changed your Seneye password?
+Update it in the integration too, or both paths stop.
 
 ## Coming from the YAML package?
 

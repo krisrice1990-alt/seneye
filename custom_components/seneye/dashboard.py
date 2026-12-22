@@ -148,15 +148,40 @@ def _status_card(device: dict) -> dict | None:
     }
 
 
+def _reading_card(device: dict, key: str, hours: int = 24) -> dict:
+    """Current reading in the header, graph under it.
+
+    A history-graph title is static text, it cannot show the
+    live value (tester ask, 2026-12-22). A tile card on top of
+    the graph in a vertical stack is the built-in way: tile
+    shows name + current state, graph keeps its own title off
+    so the header is not doubled.
+    """
+    entities = device["entities"]
+    graph = _history_card(
+        READING_TITLES[key],
+        entities[key],
+        hours,
+        _range_entities(device, key),
+    )
+    del graph["title"]
+    return {
+        "type": "vertical-stack",
+        "cards": [
+            {
+                "type": "tile",
+                "entity": entities[key],
+                "name": READING_TITLES[key],
+            },
+            graph,
+        ],
+    }
+
+
 def _reading_cards(device: dict, keys, hours: int = 24) -> list[dict]:
     entities = device["entities"]
     return [
-        _history_card(
-            READING_TITLES[key],
-            entities[key],
-            hours,
-            _range_entities(device, key),
-        )
+        _reading_card(device, key, hours)
         for key in keys
         if key in entities
     ]
@@ -209,8 +234,8 @@ def _seneye_style_views(devices: list[dict]) -> list[dict]:
         status = _status_card(device)
         if status:
             cards.append(status)
-        cards.extend(_reading_cards(device, READING_TITLES))
         cards.extend(_spectrum_cards(device))
+        cards.extend(_reading_cards(device, READING_TITLES))
         views.append(
             {
                 "title": device["name"],
@@ -251,13 +276,7 @@ def _compact_views(devices: list[dict]) -> list[dict]:
             cards.append(status)
         # One small graph: temperature is the reading people glance at.
         if "temperature" in entities:
-            cards.append(
-                _history_card(
-                    "Temperature",
-                    entities["temperature"],
-                    range_entities=_range_entities(device, "temperature"),
-                )
-            )
+            cards.append(_reading_card(device, "temperature"))
         views.append(
             {
                 "title": device["name"],

@@ -41,6 +41,26 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(payload["devices"][0]["readings"]["ph"], 8.1)
 
 
+    def test_spectrum_section_included_and_scrubbed(self):
+        payload = diagnostics.build_diagnostics_payload(
+            integration_version="0.3.8",
+            home_assistant_version=None,
+            config_data={"email": "a@b.example", "password": "hunter2"},
+            config_options={},
+            snapshot={
+                "spectrum": {
+                    "enabled": True,
+                    "device_count": 0,
+                    "last_error": "login failed for a@b.example hunter2",
+                },
+            },
+        )
+        self.assertTrue(payload["spectrum"]["enabled"])
+        self.assertEqual(payload["spectrum"]["device_count"], 0)
+        text = json.dumps(payload)
+        self.assertNotIn("a@b.example", text)
+        self.assertNotIn("hunter2", text)
+
     def test_empty_snapshot_still_builds(self):
         payload = diagnostics.build_diagnostics_payload(
             integration_version="0.2.1",

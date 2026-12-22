@@ -1123,10 +1123,17 @@ class DashboardTests(unittest.TestCase):
         )
         cards = seneye["views"][0]["cards"]
         self.assertEqual(len(cards), 9)
-        self.assertTrue(all(
-            c["type"] == "history-graph" and c["hours_to_show"] == 24
-            for c in cards
-        ))
+        # Each reading: header tile (current value) + 24h graph.
+        for card in cards:
+            self.assertEqual(card["type"], "vertical-stack")
+            tile, graph = card["cards"]
+            self.assertEqual(tile["type"], "tile")
+            self.assertEqual(graph["type"], "history-graph")
+            self.assertEqual(graph["hours_to_show"], 24)
+            self.assertNotIn("title", graph)
+            self.assertEqual(
+                tile["entity"], graph["entities"][0]["entity"]
+            )
         self.assertTrue(dashboard_mod._is_managed(seneye, "entry-1"))
         edited = copy.deepcopy(seneye)
         edited["title"] = "Mine now"
@@ -1150,7 +1157,10 @@ class DashboardTests(unittest.TestCase):
         types_seen = {
             c["type"] for v in grouped["views"] for c in v["cards"]
         }
-        self.assertEqual(types_seen, {"history-graph", "statistics-graph"})
+        self.assertEqual(
+            types_seen,
+            {"vertical-stack", "statistics-graph"},
+        )
 
     def test_options_flow_saves_dashboard_form(self):
         entry = FakeEntry(options={})
@@ -1428,6 +1438,9 @@ class GraphRangeTests(unittest.TestCase):
                 entity._attr_entity_category.value, "diagnostic"
             )
             self.assertFalse(entity._attr_entity_registry_visible_default)
+            # Regression v0.3.7: constant line drew nothing.
+            # force_update writes a point every poll.
+            self.assertTrue(entity._attr_force_update)
             self.assertEqual(
                 entity.entity_description.state_class.value, "measurement"
             )
@@ -1593,12 +1606,22 @@ class GraphRangeTests(unittest.TestCase):
                 form, "entry-1",
                 [{"name": "Reef 6 Foot", "entities": entities}],
             )
-            return [
-                card
-                for view in config["views"]
-                for card in view["cards"]
-                if card["type"] == "history-graph"
-            ]
+            graphs = []
+            for view in config["views"]:
+                for card in view["cards"]:
+                    if card["type"] == "history-graph":
+                        graphs.append(card)
+                    elif card["type"] == "vertical-stack":
+                        graphs.extend(
+                            c for c in card["cards"]
+                            if c["type"] == "history-graph"
+                        )
+            for graph in graphs:
+                # Header tile carries the title now.
+                graph.setdefault(
+                    "title", graph["entities"][0]["name"]
+                )
+            return graphs
 
         # Seneye style: water graphs carry lines, light/NH4 do not.
         cards = {c["title"]: c for c in cards_for("seneye", with_lines)}
@@ -1746,6 +1769,29 @@ class SpectrumTests(unittest.TestCase):
         created = asyncio.run(flow.async_step_init({"spectrum": "bad"}))
         self.assertEqual(created["data"]["spectrum"], "on")
         self.assertEqual(const.validate_spectrum(None), "on")
+
+    def test_spectrum_cards_near_top_seneye_style(self):
+        entities = {
+            key: f"sensor.reef_{key}"
+            for key in dashboard_mod.READING_TITLES
+        }
+        entities.update({
+            "status": "sensor.reef_status",
+            "spectrum_curve": "image.reef_spectrum",
+            "light_red": "sensor.reef_red",
+            "light_green": "sensor.reef_green",
+            "light_blue": "sensor.reef_blue",
+        })
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1",
+            [{"name": "Reef", "entities": entities}],
+        )
+        types = [c["type"] for c in config["views"][0]["cards"]]
+        # Status, curve, RGB graph, then reading graphs: the
+        # spectrum must not sit below every graph off-screen.
+        self.assertEqual(
+            types[:3], ["entities", "picture-entity", "history-graph"]
+        )
 
     def test_spectrum_sensors_and_image(self):
         device = self._device()

@@ -476,6 +476,15 @@ class SeneyeRangeSensor(SeneyeEntity, SensorEntity):
     entity_description: SeneyeReadingDescription
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_entity_registry_visible_default = False
+    # A constant writes one state at creation and then never
+    # changes; a history-graph line needs at least two points,
+    # so the v0.3.7 lines showed in the legend but drew nothing
+    # (tester screenshot, 2026-12-22). force_update makes every
+    # coordinator poll write the same value again, giving the
+    # recorder a point per poll and the graph a segment to draw.
+    # Hidden/diagnostic does not exclude an entity from the
+    # recorder; only disabling it does.
+    _attr_force_update = True
 
     def __init__(
         self,
