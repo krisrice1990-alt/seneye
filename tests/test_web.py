@@ -287,9 +287,57 @@ class WebParsingTests(unittest.TestCase):
         self.assertIn("B 100%", text)
         self.assertIn("G 85%", text)
         self.assertIn("R 50%", text)
-        for nm in ("400", "465", "545", "620", "700"):
+        for nm in ("400", "450", "550", "660", "700"):
             self.assertIn(f">{nm}</text>", text)
         self.assertNotIn("<b>spectrum</b>", text)  # title escaped
+        lux = web.spectrum_svg(
+            web.SpectrumReading(
+                red=50, green=100, blue=83, source="lux"
+            )
+        ).decode()
+        for nm in ("400", "465", "545", "620", "700"):
+            self.assertIn(f">{nm}</text>", lux)
+
+    def test_spectrum_curve_shapes(self):
+        # Tester seneye.me screenshots 2026-12-22, R50 G100
+        # B83: PAR two peaks with green dip, LUX single bell.
+        reading = web.SpectrumReading(
+            red=50, green=100, blue=83, source="par"
+        )
+        par = dict(web.spectrum_curve_points(reading, "par"))
+        self.assertAlmostEqual(par[450], 100, delta=2)
+        self.assertLess(par[550], 10)  # dip near zero
+        self.assertAlmostEqual(par[660], 90, delta=2)
+        self.assertEqual(par[400], 0)
+        self.assertEqual(par[700], 0)
+        lux = dict(web.spectrum_curve_points(reading, "lux"))
+        peak_nm = max(lux, key=lux.get)
+        self.assertTrue(535 <= peak_nm <= 565)
+        self.assertAlmostEqual(lux[peak_nm], 100, delta=2)
+        # Bell: falls away both sides, no second peak.
+        self.assertLess(lux[465], lux[545])
+        self.assertLess(lux[620], lux[545])
+        self.assertLess(lux[660], lux[620])
+        # Default kind follows the source widget.
+        self.assertEqual(
+            web.spectrum_curve_points(reading),
+            web.spectrum_curve_points(reading, "par"),
+        )
+        # Honest weighting: green-only light is a small PAR
+        # curve, dark is flat zero on both.
+        green = web.SpectrumReading(red=0, green=100, blue=0)
+        self.assertLess(
+            max(v for _, v in web.spectrum_curve_points(green, "par")),
+            10,
+        )
+        dark = web.SpectrumReading(red=0, green=0, blue=0)
+        for kind in ("par", "lux"):
+            self.assertTrue(
+                all(
+                    v == 0
+                    for _, v in web.spectrum_curve_points(dark, kind)
+                )
+            )
 
 
 class WebClientTests(unittest.TestCase):

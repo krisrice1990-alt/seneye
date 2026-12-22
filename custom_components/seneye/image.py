@@ -1,9 +1,9 @@
 """Image platform for Seneye: the light spectrum curve.
 
 The curve is generated here as an SVG from the red/green/blue
-percentages read from seneye.me (see web.py), drawn the way
-seneye.me draws it: (400,0), (465,blue), (545,green), (620,red),
-(700,0) in nm/%. An image entity is used because HA's markdown
+percentages read from seneye.me (see web.py): the PAR curve
+is the two-peak photosynthesis shape and the Lux curve the
+single human-eye bell, matching the shapes seneye.me shows. An image entity is used because HA's markdown
 card strips inline SVG and the history-graph card cannot draw a
 wavelength curve; the generated dashboard shows this with a
 built-in picture-entity card.

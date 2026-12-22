@@ -527,14 +527,88 @@ def assign_boards(
     return assigned
 
 
-def spectrum_svg(reading: SpectrumReading, title: str = "Light spectrum") -> bytes:
-    """The seneye.me spectrum curve as a standalone SVG image.
+# Spectrum curve model. seneye.me's dashboard JS is behind
+# login (the public bundle is libraries only, checked
+# 2026-12-22), so its exact formula is not available. What is
+# known: Seneye's own docs describe a three-point RGB graph
+# with a human-eye response overlay and a PAR (photosynthesis)
+# overlay, and tester screenshots of seneye.me (2026-12-22,
+# R50 G100 B83) show the PAR curve with peaks ~450nm/~100 and
+# ~660nm/~90 and a near-zero dip ~550nm, while the LUX curve
+# is a single bell peaking ~550nm. The model below reproduces
+# those shapes honestly as an approximation, not Seneye's
+# formula: each channel is a Gaussian, weighted per curve.
+# PAR weights follow chlorophyll absorption (blue/red used,
+# green reflected); LUX weights are the photopic V(lambda)
+# values at the channel centres (465/545/620nm).
+_CURVE_CHANNELS = {
+    # kind: ((centre_nm, channel, gain, sigma_nm), ...)
+    "par": (
+        (450, "blue", 1.20, 30),
+        (550, "green", 0.04, 32),
+        (660, "red", 1.80, 30),
+    ),
+    "lux": (
+        (465, "blue", 0.073, 42),
+        (545, "green", 0.95, 42),
+        (620, "red", 0.381, 42),
+    ),
+}
 
-    Points (nm, %): (400,0), (465,blue), (545,green), (620,red),
-    (700,0), smoothed the way seneye.me's spline draws them.
-    Served through an image entity: HA's markdown card strips
-    inline SVG, so the curve cannot live in a markdown card.
+
+def spectrum_curve_points(
+    reading: SpectrumReading, kind: str | None = None
+) -> list[tuple[int, float]]:
+    """(nm, %) curve points 400-700 for a spectrum reading.
+
+    ``kind`` is "par" (two-peak photosynthesis shape) or "lux"
+    (single human-eye bell); defaults to the widget the
+    reading came from. Values are capped at 100, not
+    renormalised: a green-only light honestly shows a small
+    PAR curve. Approximation of seneye.me's shapes — see
+    _CURVE_CHANNELS.
     """
+    channels = _CURVE_CHANNELS.get(
+        kind or reading.source, _CURVE_CHANNELS["par"]
+    )
+    values = {
+        "red": reading.red,
+        "green": reading.green,
+        "blue": reading.blue,
+    }
+    points = []
+    for nm in range(400, 701, 5):
+        total = 0.0
+        for centre, channel, gain, sigma in channels:
+            total += (
+                values[channel]
+                * gain
+                * math.exp(-((nm - centre) ** 2) / (2 * sigma**2))
+            )
+        # Taper to zero at the 400/700nm edges, where the
+        # visible band ends; peaks are untouched.
+        edge = min(1.0, (nm - 400) / 30, (700 - nm) / 30)
+        taper = edge * edge * (3 - 2 * edge)
+        points.append((nm, min(100.0, total * taper)))
+    return points
+
+
+def spectrum_svg(
+    reading: SpectrumReading,
+    title: str = "Light spectrum",
+    kind: str | None = None,
+) -> bytes:
+    """The spectrum curve as a standalone SVG image.
+
+    PAR readings draw the two-peak photosynthesis shape, LUX
+    readings the single human-eye bell, matching the shapes
+    seneye.me shows (model in spectrum_curve_points). Served
+    through an image entity: HA's markdown card strips inline
+    SVG, so the curve cannot live in a markdown card.
+    """
+    kind = kind or reading.source
+    if kind not in _CURVE_CHANNELS:
+        kind = "par"
     width, height = 640, 320
     left, right, top, bottom = 48, 16, 28, 36
     plot_w = width - left - right
@@ -546,26 +620,11 @@ def spectrum_svg(reading: SpectrumReading, title: str = "Light spectrum") -> byt
     def py(pct: float) -> float:
         return top + (100 - max(0.0, min(100.0, pct))) / 100 * plot_h
 
-    points = [
-        (400, 0.0),
-        (465, reading.blue),
-        (545, reading.green),
-        (620, reading.red),
-        (700, 0.0),
-    ]
+    points = spectrum_curve_points(reading, kind)
     coords = [(px(nm), py(pct)) for nm, pct in points]
-    # Catmull-Rom through the five points, as cubic beziers.
-    path = f"M {coords[0][0]:.1f} {coords[0][1]:.1f}"
-    for i in range(len(coords) - 1):
-        p0 = coords[max(i - 1, 0)]
-        p1, p2 = coords[i], coords[i + 1]
-        p3 = coords[min(i + 2, len(coords) - 1)]
-        c1 = (p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6)
-        c2 = (p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6)
-        path += (
-            f" C {c1[0]:.1f} {c1[1]:.1f}, {c2[0]:.1f} {c2[1]:.1f},"
-            f" {p2[0]:.1f} {p2[1]:.1f}"
-        )
+    path = f"M {coords[0][0]:.1f} {coords[0][1]:.1f}" + "".join(
+        f" L {x:.1f} {y:.1f}" for x, y in coords[1:]
+    )
     baseline = py(0)
     fill_path = (
         f"{path} L {coords[-1][0]:.1f} {baseline:.1f}"
@@ -580,22 +639,35 @@ def spectrum_svg(reading: SpectrumReading, title: str = "Light spectrum") -> byt
             f'<text x="{left - 6}" y="{y + 4:.1f}" fill="#9aa3b2" '
             f'font-size="12" text-anchor="end">{pct}</text>'
         )
-    for nm in (400, 465, 545, 620, 700):
+    ticks = (
+        (400, 450, 550, 660, 700)
+        if kind == "par"
+        else (400, 465, 545, 620, 700)
+    )
+    for nm in ticks:
         x = px(nm)
         grid.append(
             f'<text x="{x:.1f}" y="{height - 12}" fill="#9aa3b2" '
             f'font-size="12" text-anchor="middle">{nm}</text>'
         )
+    by_nm = dict(points)
     markers = []
-    for (nm, pct), colour, label in (
-        ((465, reading.blue), "#42a5f5", "B"),
-        ((545, reading.green), "#66bb6a", "G"),
-        ((620, reading.red), "#ef5350", "R"),
-    ):
+    for centre, channel, _gain, _sigma in _CURVE_CHANNELS[kind]:
+        pct = getattr(reading, channel)
+        colour = {
+            "blue": "#42a5f5",
+            "green": "#66bb6a",
+            "red": "#ef5350",
+        }[channel]
+        label = channel[0].upper()
+        # Marker sits on the drawn curve at the channel centre;
+        # the label is the raw channel percentage.
+        curve_pct = by_nm.get(centre, 0.0)
         markers.append(
-            f'<circle cx="{px(nm):.1f}" cy="{py(pct):.1f}" r="5" '
-            f'fill="{colour}"/>'
-            f'<text x="{px(nm):.1f}" y="{py(pct) - 10:.1f}" '
+            f'<circle cx="{px(centre):.1f}" cy="{py(curve_pct):.1f}" '
+            f'r="5" fill="{colour}"/>'
+            f'<text x="{px(centre):.1f}" '
+            f'y="{max(py(curve_pct) - 10, 14):.1f}" '
             f'fill="{colour}" font-size="13" font-weight="bold" '
             f'text-anchor="middle">{label} {pct:g}%</text>'
         )

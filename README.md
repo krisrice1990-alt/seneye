@@ -329,15 +329,24 @@ posts your login anywhere except Seneye's own hosts. You get:
 
 - **Light red / Light green / Light blue** sensors (%)
 - A **Light spectrum** curve picture near the top of the
-  dashboard, drawn the seneye.me way (400–700 nm,
-  blue/green/red points), plus a 24-hour RGB history graph
+  dashboard (400–700 nm), plus a 24-hour RGB history graph.
+  seneye.me draws the same colour percentages two ways, and
+  so does this: the PAR curve is the two-peak photosynthesis
+  shape (blue and red peaks, green dip), the Lux curve is
+  the single human-eye bell peaking in the green.
 - When the seneye.me board exposes **both** PAR and Lux
   widgets, a separate **Lux spectrum** curve with its own
   **Lux light red / green / blue** sensors and RGB history
-  graph next to it — each widget carries its own colour
-  percentages, like seneye.me shows. If only one widget
-  exists, that one is the Light spectrum above and no
-  duplicate Lux copy is made.
+  graph next to it. If only one widget exists, that one is
+  the Light spectrum above (drawn in that widget's shape)
+  and no duplicate Lux copy is made.
+
+Curve-shape catch: seneye.me's exact curve formula sits
+behind its login, so the shapes are a documented
+approximation (photosynthesis-weighted channels for PAR,
+human-eye-weighted for Lux) matched to seneye.me's graphs,
+not Seneye's own maths. The red/green/blue percentages
+themselves are Seneye's real numbers.
 
 The RGB history lines grow from when the sensors first
 record — there is no past colour history to backfill, so a
