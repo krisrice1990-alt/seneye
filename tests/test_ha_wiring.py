@@ -1790,10 +1790,11 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(len(registered), 1)
         self.assertEqual(len(resources.created), 1)
 
-        # Only our exact current URL + module type is deduped.
-        # Anything different — older versions, another query,
-        # another type, someone else's resource — is never
-        # updated or deleted.
+        # Every module resource for our card file is ours,
+        # whatever ?v= it carries: keep the current one,
+        # delete older/duplicate ones (issue #2: an old file
+        # left beside the new one defines the old editor
+        # first). Other paths / types are never touched.
         hass2 = FakeHass()
         hass2.http = _Http()
         hass2.extra_js = []
@@ -1818,11 +1819,13 @@ class DashboardTests(unittest.TestCase):
             asyncio.run(frontend_mod.async_register_card(hass2))
         )
         self.assertEqual(stale.updated, [])
-        self.assertEqual(stale.deleted, ["e"])
+        self.assertEqual(sorted(stale.deleted),
+                         ["a", "b", "e", "g"])
         self.assertEqual(stale.created, [])
 
-        # No exact resource yet: create ours beside the user's
-        # different ones, touching none of them.
+        # No current resource yet: update our stale one in
+        # place to the current URL instead of adding another
+        # copy beside it; the css resource is untouched.
         hass2b = FakeHass()
         hass2b.http = _Http()
         hass2b.extra_js = []
@@ -1836,12 +1839,12 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(
             asyncio.run(frontend_mod.async_register_card(hass2b))
         )
+        self.assertEqual(different.created, [])
         self.assertEqual(
-            different.created,
-            [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.5"}],
+            different.updated,
+            [("a", {"res_type": "module",
+                    "url": "/seneye-card/seneye-card.js?v=0.5.5"})],
         )
-        self.assertEqual(different.updated, [])
         self.assertEqual(different.deleted, [])
 
         # Extra-JS failure must not block resource registration.

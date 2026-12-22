@@ -310,7 +310,10 @@ for Home Assistant's frontend before registering itself.
 v0.5.3 adds the entity pickers above: before that, a
 hand-made card had no way in the UI to add its entities.
 v0.5.4 adds the Rings/Gauges look above; Tiles stays the
-default, unchanged.
+default, unchanged. The card editor starts with a **Seneye
+device** picker: pick your device and its entities fill in
+(demo data turns off); every entity can still be changed
+under it.
 
 **Card shows Configuration error / "Custom element doesn't
 exist"?** Update to v0.5.5 or newer, restart Home Assistant,
@@ -320,9 +323,10 @@ reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
 `/seneye-card/seneye-card.js?v=0.5.5` as a JavaScript module
 — the integration adds that exact resource automatically in
-storage mode (it never edits or deletes a different resource
-you added yourself; an older Seneye resource left beside it
-can be removed by hand). If your resources are in YAML
+storage mode and removes older Seneye card resources beside
+it (an old copy loading first would bring back the old card
+editor with no entity pickers). Other resources are never
+touched. If your resources are in YAML
 mode, add that URL by hand with type `module`. Still
 broken? Pick Seneye style above as a fallback and report it
 with logs.

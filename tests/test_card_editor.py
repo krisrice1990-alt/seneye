@@ -37,6 +37,18 @@ class FakeEl {
       this.codeInput.setSelectionRange = (a, b) => {
         this.codeInput.selection = [a, b]; };
     }
+    this.selects = [];
+    const sre = /<select([^>]*)>/g;
+    let sm;
+    while ((sm = sre.exec(html))) {
+      const sel = new FakeEl("select");
+      const sid = /id="([^"]+)"/.exec(sm[1]);
+      if (sid) sel.id = sid[1];
+      const dkey = /data-entity-select="([^"]+)"/.exec(sm[1]);
+      if (dkey) sel.dataset.entitySelect = dkey[1];
+      sel.value = "";
+      this.selects.push(sel);
+    }
     const re = /<ha-entity-picker([^>]*)>/g;
     let m;
     while ((m = re.exec(html))) {
@@ -50,6 +62,10 @@ class FakeEl {
   }
   get innerHTML() { return this._html; }
   querySelectorAll(sel) {
+    if (sel.includes("data-entity-select")) {
+      return (this.selects || []).filter(
+        (el) => el.dataset.entitySelect);
+    }
     if (sel.includes("ha-entity-picker")) {
       return (this.pickers || []).filter((p) =>
         !sel.includes("[data-entity-key]") || p.dataset.entityKey);
@@ -60,6 +76,7 @@ class FakeEl {
     if (sel === "#slide-code") return this.codeInput || null;
     if (sel.startsWith("#")) {
       return (this.pickers || []).find((p) => p.id === sel.slice(1))
+        || (this.selects || []).find((el) => el.id === sel.slice(1))
         || null;
     }
     return null;
@@ -80,7 +97,8 @@ global.HTMLElement = HTMLElement;
 global.CustomEvent = class { constructor(type, init) {
   this.type = type; this.detail = init.detail; } };
 global.window = globalThis;
-const registry = new Map([["home-assistant", class {}]]);
+const registry = new Map([["home-assistant", class {}],
+  ["ha-entity-picker", class {}]]);
 global.customElements = {
   get: (tag) => registry.get(tag),
   define: (tag, cls) => registry.set(tag, cls),
@@ -106,7 +124,14 @@ states["switch.reef_maintenance"] = { state: "off", attributes: {} };
 states["text.reef_activate_slide"] = { state: "", attributes: {} };
 // A second tank must not steal picks when reef is already set.
 states["sensor.other_temperature"] = { state: "2", attributes: {} };
-const hass = { states, language: "en" };
+const entities = {};
+for (const id of Object.keys(states)) {
+  entities[id] = { platform: "seneye",
+    device_id: id.includes("other") ? "dev-other" : "dev-reef" };
+}
+const hass = { states, language: "en", entities,
+  devices: { "dev-reef": { name: "Seneye Reef" },
+    "dev-other": { name: "Seneye Home" } } };
 
 const out = {};
 for (const tag of ["seneye-card","seneye-readings-card",
@@ -233,6 +258,56 @@ lookEditor.hass = hass;
 lookEditor.setConfig({ type: "custom:seneye-card", look: "rings" });
 out.lookEditor = lookEditor.shadowRoot.innerHTML
   .includes('<select id="look">');
+// Device picker: at top, fills entities from that device,
+// turns demo off.
+const devEditor = document.createElement("seneye-card-editor");
+devEditor.hass = hass;
+devEditor.setConfig({ type: "custom:seneye-card", demo: true,
+  name: "Reef Tank", language: "en" });
+const devHtml = devEditor.shadowRoot.innerHTML;
+const devSelect = devEditor.shadowRoot.querySelector("#seneye_device");
+devSelect.value = "dev-other";
+devSelect.fire("change", { target: devSelect });
+let devLast = devEditor.events[devEditor.events.length - 1]
+  .detail.config;
+out.devicePick = {
+  deviceFirst: devHtml.indexOf("Seneye device") >= 0 &&
+    devHtml.indexOf("Seneye device") <
+      devHtml.indexOf("Tank name"),
+  hasReef: devHtml.includes("Seneye Reef"),
+  temperature: devLast.entities?.temperature || null,
+  demo: devLast.demo ?? null,
+  deviceId: devLast.device_id || null,
+};
+// Picking one entity in demo also turns demo off.
+const pickEditor = document.createElement("seneye-card-editor");
+pickEditor.hass = hass;
+pickEditor.setConfig({ type: "custom:seneye-card", demo: true });
+pickEditor.shadowRoot
+  .querySelectorAll("ha-entity-picker[data-entity-key]")[0]
+  .fire("value-changed", { detail: { value: "sensor.reef_temperature" },
+    stopPropagation() {} });
+out.demoPick = pickEditor.events[pickEditor.events.length - 1]
+  .detail.config;
+// No ha-entity-picker loaded: native selects still offer a
+// place to enter every entity, and picking saves + demo off.
+registry.delete("ha-entity-picker");
+const fbEditor = document.createElement("seneye-card-editor");
+fbEditor.hass = hass;
+fbEditor.setConfig({ type: "custom:seneye-card", demo: true });
+const fbSelects = fbEditor.shadowRoot
+  .querySelectorAll("[data-entity-select]");
+const fbTemp = fbSelects.find(
+  (el) => el.dataset.entitySelect === "temperature");
+fbTemp.value = "sensor.reef_temperature";
+fbTemp.fire("change", { target: fbTemp });
+out.fallback = {
+  selects: fbSelects.length,
+  html: fbEditor.shadowRoot.innerHTML.includes(
+    'data-entity-select="temperature"'),
+  config: fbEditor.events[fbEditor.events.length - 1]
+    .detail.config,
+};
 console.log(JSON.stringify(out));
 """
 
@@ -348,7 +423,8 @@ class CardEditorTests(unittest.TestCase):
 
     def test_demo_stub_hint_and_no_autofill(self):
         self.assertIn("Demo data is on", self.out["demo"]["html"])
-        self.assertIn("not auto-filled", self.out["demo"]["html"])
+        self.assertIn("Pick your Seneye device",
+                      self.out["demo"]["html"])
         self.assertEqual(self.out["demo"]["changed"], 0)
 
     def test_slide_code_survives_rerender(self):
@@ -395,6 +471,32 @@ class CardEditorTests(unittest.TestCase):
         self.assertEqual(self.out["slideAria_45"], "30")
         self.assertEqual(self.out["slideAria_-3"], "0")
         self.assertTrue(self.out["lookEditor"])
+
+    def test_device_picker_fills_entities_and_kills_demo(self):
+        pick = self.out["devicePick"]
+        # Device picker is the first field, before tank name.
+        self.assertTrue(pick["deviceFirst"])
+        self.assertTrue(pick["hasReef"])
+        # dev-other only has other_temperature: filled from
+        # that device, demo off, device remembered.
+        self.assertEqual(pick["temperature"],
+                         "sensor.other_temperature")
+        self.assertIsNone(pick["demo"])
+        self.assertEqual(pick["deviceId"], "dev-other")
+        # Picking a single entity in demo turns demo off too.
+        self.assertNotIn("demo", self.out["demoPick"])
+        self.assertEqual(
+            self.out["demoPick"]["entities"]["temperature"],
+            "sensor.reef_temperature")
+
+    def test_fallback_selects_without_entity_picker(self):
+        fb = self.out["fallback"]
+        self.assertGreaterEqual(fb["selects"], 8)
+        self.assertTrue(fb["html"])
+        self.assertEqual(
+            fb["config"]["entities"]["temperature"],
+            "sensor.reef_temperature")
+        self.assertNotIn("demo", fb["config"])
 
     def test_existing_entities_win_and_steer_autofill(self):
         self.assertEqual(

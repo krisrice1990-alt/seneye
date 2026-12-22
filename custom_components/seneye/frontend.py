@@ -182,26 +182,50 @@ async def _async_register_resource(hass) -> bool:
             return False
     wanted = card_js_url()
     items = list(collection.async_items())
-    # Only our exact current URL + module type is ours to
-    # dedupe. Anything different — an older version the user
-    # pinned, another query string, another resource type —
-    # is left exactly as found, never updated or deleted.
-    exact = [
+    # Every module resource pointing at our card file is ours,
+    # whatever ?v= it carries. Leaving an older one beside the
+    # current one is a real bug (issue #2): both files load,
+    # the older one defines the card/editor elements first,
+    # and the user gets the old editor with no entity pickers.
+    # So keep exactly one, at the current URL: update the
+    # first of ours in place when none is current yet, delete
+    # the rest. Other paths and other resource types (a css
+    # resource, someone else's card) are never touched.
+    ours = [
         item for item in items
         if isinstance(item, dict)
-        and item.get("url") == wanted
         and item.get("res_type") == "module"
+        and str(item.get("url") or "").split("?")[0].split("#")[0]
+        == CARD_URL_PATH
     ]
-    if not exact:
+    exact = [item for item in ours if item.get("url") == wanted]
+    keep = exact[0] if exact else (ours[0] if ours else None)
+    delete = getattr(collection, "async_delete_item", None)
+    if keep is None:
         await collection.async_create_item(
             {"res_type": "module", "url": wanted}
         )
         _LOGGER.debug("Seneye card resource registered: %s", wanted)
     else:
-        delete = getattr(collection, "async_delete_item", None)
+        if not exact:
+            update = getattr(collection, "async_update_item", None)
+            if update is not None and keep.get("id") is not None:
+                await update(
+                    keep["id"],
+                    {"res_type": "module", "url": wanted},
+                )
+            elif delete is not None and keep.get("id") is not None:
+                await delete(keep["id"])
+                await collection.async_create_item(
+                    {"res_type": "module", "url": wanted}
+                )
+            _LOGGER.debug(
+                "Seneye card resource updated to %s", wanted
+            )
         if delete is not None:
-            for duplicate in exact[1:]:
-                if duplicate.get("id") is not None:
+            for duplicate in ours:
+                if duplicate is not keep and \
+                        duplicate.get("id") is not None:
                     await delete(duplicate["id"])
     if data is not None:
         data[_RESOURCE_KEY] = True

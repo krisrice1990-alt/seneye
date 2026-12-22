@@ -51,6 +51,8 @@
  *                                     (default en; auto = HA language,
  *                                      English fallback)
  *   entities may also carry maintenance_switch + activate_slide.
+ *   device_id: <HA device id>  (editor device picker; fills
+ *                             entities from that device)
  *   cleared_entities: [ph]   (pickers the user cleared on
  *                             purpose; auto-fill leaves them
  *                             empty, across editor reopens)
@@ -199,6 +201,53 @@ function seneyeDiscoverEntities(hass, existing) {
       }
     }
     if (best) found[key] = best;
+  }
+  return found;
+}
+
+// Seneye devices from the entity/device registries HA hands
+// the frontend (hass.entities: entity_id -> {platform,
+// device_id}; hass.devices: device_id -> {name, name_by_user}).
+// Picking a device fills every entity field from that device,
+// so a two-tank setup picks the tank once instead of hunting
+// through thirty entity pickers. No registry = no device
+// list; the entity pickers below still work on their own.
+function seneyeDevices(hass) {
+  const entities = hass?.entities || {};
+  const devices = hass?.devices || {};
+  const byDevice = new Map();
+  for (const [entityId, entry] of Object.entries(entities)) {
+    if (!entry || entry.platform !== "seneye" ||
+        !entry.device_id) continue;
+    if (!byDevice.has(entry.device_id)) {
+      byDevice.set(entry.device_id, []);
+    }
+    byDevice.get(entry.device_id).push(entityId);
+  }
+  return [...byDevice.entries()].map(([id, entityIds]) => ({
+    id,
+    name: devices[id]?.name_by_user || devices[id]?.name ||
+      "Seneye",
+    entityIds,
+  })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// Entity map for one device: match each field's name suffixes
+// against that device's own entities only.
+function seneyeEntitiesForDevice(hass, deviceId) {
+  const device = seneyeDevices(hass)
+    .find((d) => d.id === deviceId);
+  if (!device) return {};
+  const found = {};
+  for (const [key, , domains, suffixes] of ALL_ENTITY_FIELDS) {
+    const match = device.entityIds.find((entityId) => {
+      const [domain, ...rest] = entityId.split(".");
+      if (!domains.includes(domain)) return false;
+      const objectId = rest.join(".");
+      return suffixes.some((suffix) =>
+        objectId === suffix || objectId.endsWith(`_${suffix}`));
+    });
+    if (match) found[key] = match;
   }
   return found;
 }
@@ -1345,8 +1394,32 @@ class SeneyeCardEditor extends HTMLElement {
       cleared.add(key);
     }
     this._discovered = null;
+    // Picking a real entity means real data: demo off, so
+    // the card shows that entity instead of sample values.
     this._changed({
       entities, cleared_entities: [...cleared],
+      ...(entityId ? { demo: false } : {}),
+    });
+  }
+
+  _deviceChanged(deviceId) {
+    if (!deviceId) {
+      this._changed({ device_id: undefined });
+      return;
+    }
+    const relevant = new Set(
+      this._entityFields().map(([key]) => key));
+    const fill = Object.fromEntries(
+      Object.entries(seneyeEntitiesForDevice(this._hass, deviceId))
+        .filter(([key]) => relevant.has(key)));
+    const cleared = this._clearedEntities();
+    for (const key of Object.keys(fill)) cleared.delete(key);
+    this._discovered = null;
+    this._changed({
+      device_id: deviceId,
+      entities: { ...(this._config.entities || {}), ...fill },
+      cleared_entities: [...cleared],
+      demo: false,
     });
   }
 
@@ -1364,7 +1437,7 @@ class SeneyeCardEditor extends HTMLElement {
       if (this._config[key] === value) delete this._config[key];
     }
     for (const key of ["name", "photo", "accent", "feed_entity",
-      "feed_label"]) {
+      "feed_label", "device_id"]) {
       if (!this._config[key]) delete this._config[key];
     }
     if (this._config.entities &&
@@ -1423,6 +1496,35 @@ class SeneyeCardEditor extends HTMLElement {
       <select id="${id}">${options.map(([v, text]) =>
         `<option value="${v}" ${v === value ? "selected" : ""}>${text}</option>`
       ).join("")}</select>`;
+    const devices = seneyeDevices(this._hass);
+    const pickerReady = typeof customElements !== "undefined" &&
+      !!customElements.get("ha-entity-picker");
+    // If HA has not loaded ha-entity-picker yet, a plain
+    // select still gives a place to enter the device's
+    // entities — never an editor with no entity field at all.
+    const fallbackOptions = (key, domains) => {
+      const field = this._entityFields()
+        .find(([fieldKey]) => fieldKey === key);
+      const suffixes = field ? field[3] : [];
+      const current = this._entityValue(key);
+      const ids = Object.keys(this._hass?.states || {})
+        .filter((id) => domains.includes(id.split(".")[0]));
+      const score = (id) => suffixes.some((suffix) =>
+        id.split(".").slice(1).join(".").endsWith(`_${suffix}`))
+        ? 0 : 1;
+      ids.sort((a, b) => score(a) - score(b) ||
+        a.localeCompare(b));
+      if (current && !ids.includes(current)) ids.unshift(current);
+      return `<option value="">— none —</option>` + ids.map((id) =>
+        `<option value="${esc(id)}" ${id === current ? "selected" : ""}>${esc(id)}</option>`
+      ).join("");
+    };
+    const entityField = ([key, label, domains]) => pickerReady
+      ? `<ha-entity-picker data-entity-key="${key}"
+          label="${esc(label)}"></ha-entity-picker>`
+      : `<label for="entity-${key}">${esc(label)}</label>
+        <select id="entity-${key}" data-entity-select="${key}">
+          ${fallbackOptions(key, domains)}</select>`;
     const readingRow = (key, index, shown) => `
       <div class="row">
         <label class="grow"><input type="checkbox" data-reading="${key}"
@@ -1451,6 +1553,26 @@ class SeneyeCardEditor extends HTMLElement {
         p { opacity: .75; line-height: 1.5; }
         ha-entity-picker { display: block; margin: 10px 0; }
       </style>
+      <label for="seneye_device">Seneye device</label>
+      ${devices.length ? `<select id="seneye_device">
+        <option value="">Pick your Seneye device…</option>
+        ${devices.map((device) =>
+          `<option value="${esc(device.id)}" ${device.id === c.device_id ? "selected" : ""}>${esc(device.name)}</option>`
+        ).join("")}
+      </select>
+      <p>Picking your device fills in its entities below and
+      turns demo data off.</p>`
+      : `<p>No Seneye device found yet — pick its entities
+      below, or check the Seneye integration is set up.</p>`}
+      <label>Entities</label>
+      <p>Pick each Seneye entity. Found Seneye entities are
+      filled in for you — check they are the right tank, then
+      change any that are wrong.</p>
+      ${c.demo ? `<p><strong>Demo data is on</strong> — this is
+      a sample-data preview. Pick your Seneye device or an
+      entity above and demo turns off and your real readings
+      show.</p>` : ""}
+      ${this._entityFields().map(entityField).join("")}
       <label for="name">Tank name</label>
       <input id="name" type="text" value="${esc(c.name || "")}">
       ${showPhoto ? `<label for="photo">Tank photo URL (header)</label>
@@ -1492,17 +1614,6 @@ class SeneyeCardEditor extends HTMLElement {
             ? c.accent : PRESETS[c.preset]?.accent || PRESETS.reef.accent)}">
         <button id="accent-reset">Use preset colour</button>
       </div>
-      <label>Entities</label>
-      <p>Pick each Seneye entity. Found Seneye entities are
-      filled in for you — check they are the right tank, then
-      change any that are wrong.</p>
-      ${c.demo ? `<p><strong>Demo data is on</strong> — this is
-      a sample-data preview, so entities are not auto-filled
-      or saved yet. Turn Demo data off (below) and your real
-      Seneye entities fill in and save automatically.</p>` : ""}
-      ${this._entityFields().map(([key, label]) => `
-        <ha-entity-picker data-entity-key="${key}"
-          label="${esc(label)}"></ha-entity-picker>`).join("")}
       ${showReadings ? `<label>Readings shown (tick + arrows set order)</label>
       ${picked.map((key, i) => readingRow(key, i, true)).join("")}
       ${rest.map((key) => readingRow(key, -1, false)).join("")}` : ""}
@@ -1554,6 +1665,14 @@ class SeneyeCardEditor extends HTMLElement {
       // Leaving demo: fill real entities straight away.
       if (!e.target.checked) this._maybeAutofill();
     });
+    on("seneye_device", "change", (e) =>
+      this._deviceChanged(e.target.value));
+    this.shadowRoot.querySelectorAll("[data-entity-select]")
+      .forEach((selectEl) => {
+        selectEl.addEventListener("change", () =>
+          this._entityChanged(
+            selectEl.dataset.entitySelect, selectEl.value));
+      });
     this.shadowRoot.querySelectorAll("ha-entity-picker[data-entity-key]")
       .forEach((picker) => {
         const key = picker.dataset.entityKey;
