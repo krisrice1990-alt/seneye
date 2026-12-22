@@ -24,6 +24,7 @@ from .const import (
     validate_poll_interval,
 )
 from .coordinator import SeneyeCoordinator
+from .dashboard import async_remove_dashboard, async_schedule_dashboard_sync
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -74,6 +75,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(_clear_runtime_data)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # Build/update the picked dashboard form in the sidebar. Fully
+    # guarded inside: a dashboard failure never breaks the sensors.
+    async_schedule_dashboard_sync(hass, entry, coordinator)
     return True
 
 
@@ -89,3 +93,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok:
         entry.runtime_data = None
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Entry deleted: remove the generated dashboard if untouched.
+
+    Unload (restart/reload) deliberately keeps it — it is a normal
+    storage dashboard and survives restarts on its own.
+    """
+    await async_remove_dashboard(hass, entry)

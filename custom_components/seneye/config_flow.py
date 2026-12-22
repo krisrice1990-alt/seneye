@@ -49,6 +49,9 @@ from .api import (
 from .const import (
     CONCENTRATION_UNITS,
     CONF_CONCENTRATION_UNIT,
+    CONF_DASHBOARD_FORM,
+    DASHBOARD_FORM_LABELS,
+    DASHBOARD_FORMS,
     CONF_EMAIL,
     CONF_NH4_UNIT,
     CONF_PASSWORD,
@@ -60,6 +63,7 @@ from .const import (
     MIN_POLL_INTERVAL_MINUTES,
     REQUEST_TIMEOUT,
     validate_concentration_unit,
+    validate_dashboard_form,
     validate_nh4_unit,
     validate_poll_interval,
     validate_temperature_unit,
@@ -387,6 +391,9 @@ class SeneyeOptionsFlow(OptionsFlow):
                     CONF_NH4_UNIT: validate_nh4_unit(
                         user_input.get(CONF_NH4_UNIT)
                     ),
+                    CONF_DASHBOARD_FORM: validate_dashboard_form(
+                        user_input.get(CONF_DASHBOARD_FORM)
+                    ),
                 }
             )
         current = validate_poll_interval(
@@ -400,6 +407,9 @@ class SeneyeOptionsFlow(OptionsFlow):
         )
         current_nh4_unit = validate_nh4_unit(
             self._seneye_entry.options.get(CONF_NH4_UNIT)
+        )
+        current_dashboard_form = validate_dashboard_form(
+            self._seneye_entry.options.get(CONF_DASHBOARD_FORM)
         )
         return self.async_show_form(
             step_id="init",
@@ -437,6 +447,21 @@ class SeneyeOptionsFlow(OptionsFlow):
                     ): SelectSelector(
                         SelectSelectorConfig(
                             options=list(NH4_UNITS),
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    vol.Required(
+                        CONF_DASHBOARD_FORM,
+                        default=current_dashboard_form,
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                {
+                                    "value": form,
+                                    "label": DASHBOARD_FORM_LABELS[form],
+                                }
+                                for form in DASHBOARD_FORMS
+                            ],
                             mode=SelectSelectorMode.DROPDOWN,
                         )
                     ),

@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.3.5"
+VERSION = "0.3.6"
 
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"  # noqa: S105 - config key name, not a secret
@@ -72,3 +72,21 @@ DEFAULT_TEMPERATURE_UNIT = "°C"
 def validate_temperature_unit(value: object) -> str:
     """Return a safe temperature unit from stored options."""
     return value if value in TEMPERATURE_UNITS else DEFAULT_TEMPERATURE_UNIT
+
+# Dashboard form. The integration builds the dashboard itself and
+# puts it in the sidebar; the user just picks the layout here.
+# "none" removes the generated dashboard (only while untouched).
+CONF_DASHBOARD_FORM = "dashboard_form"
+DASHBOARD_FORMS = ("seneye", "compact", "grouped", "none")
+DEFAULT_DASHBOARD_FORM = "seneye"
+DASHBOARD_FORM_LABELS = {
+    "seneye": "Seneye style (stacked 24h graphs)",
+    "compact": "Compact (tiles, phone friendly)",
+    "grouped": "Grouped (water and light views)",
+    "none": "None (no dashboard)",
+}
+
+
+def validate_dashboard_form(value: object) -> str:
+    """Return a safe dashboard form from stored options."""
+    return value if value in DASHBOARD_FORMS else DEFAULT_DASHBOARD_FORM

@@ -166,6 +166,42 @@ your devices and entities stay the same. New and reconfigured
 account entries are labelled with a partly masked email so multiple
 accounts can be told apart.
 
+## Dashboard
+
+You do not have to build anything in Home Assistant. The
+integration makes a **Seneye** dashboard and puts it in your
+sidebar by itself, with your tanks and readings already in it.
+
+Pick the layout in **Settings → Devices & services → Seneye →
+Configure → Dashboard**:
+
+- **Seneye style** (default) — stacked full-width graphs, one per
+  reading, last 24 hours, like seneye.me, with status and problem
+  sensors at the top. One tab per tank.
+- **Compact** — big tiles with the current values, phone friendly,
+  plus status and a temperature graph.
+- **Grouped** — a water view (temperature, pH, NH3, NH4, O2) and
+  a light view (light, lux, PAR, Kelvin), each with 24-hour graphs
+  and 7-day trend graphs.
+- **None** — no dashboard. Picking this removes the generated one.
+
+Changing the pick rebuilds the dashboard in the new layout. A tank
+added to your Seneye account gets its own tab automatically.
+
+Good to know:
+
+- Graphs come from Home Assistant's own history, so they build up
+  from when the integration started running. Old history cannot be
+  pulled out of Seneye — Seneye's API only sends current readings.
+- The light **spectrum curve** from seneye.me is not included:
+  Seneye's API sends no wavelength data, so it cannot be drawn
+  here. PAR, lux and Kelvin graphs are included.
+- If you edit the generated dashboard yourself, it becomes yours:
+  the integration stops updating it and will not delete it. To get
+  the generated one back, delete your edited dashboard in
+  **Settings → Dashboards**, then reload the integration or change
+  the Dashboard pick.
+
 ## Coming from the YAML package?
 
 Everything the YAML exposed is here, with the same Status wording
