@@ -21,12 +21,14 @@ from homeassistant.helpers.aiohttp_client import (
 )
 
 from .api import SeneyeClient
+from .backup import async_clear_snapshots, async_save_snapshot
 from .const import (
     CONF_EMAIL,
     CONF_PASSWORD,
     CONF_SPECTRUM,
     DOMAIN,
     REQUEST_TIMEOUT,
+    SERVICE_CLEAR_SETTINGS_BACKUP,
     validate_poll_interval,
     validate_spectrum,
 )
@@ -52,8 +54,25 @@ PLATFORMS = [
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    """Register the custom card JS once for the whole run."""
+    """Register the custom card JS and the backup-clear service.
+
+    The service is registered here, not per entry, so it stays
+    available after the entry is removed -- that is when deleting
+    the saved settings backup matters.
+    """
     await async_register_card(hass)
+    if not hass.services.has_service(
+        DOMAIN, SERVICE_CLEAR_SETTINGS_BACKUP
+    ):
+
+        async def _async_clear_settings_backup(call) -> None:
+            await async_clear_snapshots(hass)
+
+        hass.services.async_register(
+            DOMAIN,
+            SERVICE_CLEAR_SETTINGS_BACKUP,
+            _async_clear_settings_backup,
+        )
     return True
 
 
@@ -127,6 +146,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Build/update the picked dashboard form in the sidebar. Fully
     # guarded inside: a dashboard failure never breaks the sensors.
     async_schedule_dashboard_sync(hass, entry, coordinator)
+    # Refresh the saved settings snapshot so removing and re-adding
+    # the entry can restore it. A backup failure never breaks setup.
+    try:
+        await async_save_snapshot(hass, entry)
+    except Exception:  # noqa: BLE001 - backup is best-effort
+        _LOGGER.warning("Could not save the Seneye settings backup")
     return True
 
 

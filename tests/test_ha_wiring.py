@@ -412,6 +412,26 @@ def _install_stubs():
         TextMode=TextMode,
     )
 
+    class _Store:
+        """In-memory stand-in for HA storage, keyed on hass.data."""
+
+        def __init__(self, hass, version, key):
+            self._hass = hass
+            self._key = key
+
+        async def async_load(self):
+            return copy.deepcopy(
+                self._hass.data.get(f"_test_store_{self._key}")
+            )
+
+        async def async_save(self, data):
+            self._hass.data[f"_test_store_{self._key}"] = copy.deepcopy(data)
+
+        async def async_remove(self):
+            self._hass.data.pop(f"_test_store_{self._key}", None)
+
+    _module("homeassistant.helpers.storage", Store=_Store)
+
     spec = importlib.util.spec_from_file_location(
         "seneye_pkg",
         COMPONENT / "__init__.py",
@@ -425,6 +445,7 @@ def _install_stubs():
 
 pkg = _install_stubs()
 api = importlib.import_module("seneye_pkg.api")
+backup_mod = importlib.import_module("seneye_pkg.backup")
 config_flow = importlib.import_module("seneye_pkg.config_flow")
 const = importlib.import_module("seneye_pkg.const")
 coordinator_mod = importlib.import_module("seneye_pkg.coordinator")
@@ -647,7 +668,11 @@ class WiringTests(unittest.TestCase):
             pkg.SeneyeCoordinator = original
         self.assertEqual(captured["poll_minutes"], 5)
         self.assertIsInstance(entry.runtime_data, FakeCoordinator)
-        self.assertEqual(hass.data, {})
+        # Setup refreshes the saved settings snapshot for restore.
+        snapshots = asyncio.run(backup_mod.async_load_snapshots(hass))
+        self.assertEqual(
+            list(snapshots), [backup_mod.snapshot_key(entry.data)]
+        )
         self.assertIsNotNone(entry.update_listener)
         self.assertEqual(const.validate_poll_interval(999), 30)
         self.assertEqual(const.validate_poll_interval(1), 3)
@@ -3439,3 +3464,52 @@ class SpectrumTests(unittest.TestCase):
             "seneye", "entry-1", plain
         )
         self.assertEqual(len(config["views"][0]["cards"]), 9)
+
+
+class BackupTests(unittest.TestCase):
+    """Settings-backup snapshots (backup.py, added in v0.5.4 flow)."""
+
+    def test_snapshot_key_matches_normalized_email(self):
+        key = backup_mod.snapshot_key({"email": " A@B.example "})
+        self.assertTrue(key)
+        self.assertEqual(
+            key, backup_mod.snapshot_key({"email": "a@b.example"})
+        )
+        self.assertEqual(backup_mod.snapshot_key({}), "")
+        self.assertEqual(backup_mod.snapshot_key({"email": 42}), "")
+
+    def test_save_load_clear_round_trip(self):
+        hass = FakeHass()
+        entry = FakeEntry(
+            email="a@b.example", options={"poll_interval_minutes": 9}
+        )
+
+        async def run():
+            self.assertEqual(
+                await backup_mod.async_load_snapshots(hass), {}
+            )
+            await backup_mod.async_save_snapshot(hass, entry)
+            snapshots = await backup_mod.async_load_snapshots(hass)
+            self.assertEqual(list(snapshots), [
+                backup_mod.snapshot_key(entry.data)
+            ])
+            saved = next(iter(snapshots.values()))
+            self.assertEqual(saved["data"], entry.data)
+            self.assertEqual(saved["options"], entry.options)
+            self.assertEqual(saved["unique_id"], entry.unique_id)
+            self.assertEqual(saved["title"], entry.title)
+            await backup_mod.async_clear_snapshots(hass)
+            self.assertEqual(
+                await backup_mod.async_load_snapshots(hass), {}
+            )
+
+        asyncio.run(run())
+
+    def test_corrupt_storage_loads_as_empty(self):
+        hass = FakeHass()
+        hass.data["_test_store_seneye.settings_backup"] = {
+            "snapshots": {"x": "junk", "y": {"data": "junk"}}
+        }
+        self.assertEqual(
+            asyncio.run(backup_mod.async_load_snapshots(hass)), {}
+        )
