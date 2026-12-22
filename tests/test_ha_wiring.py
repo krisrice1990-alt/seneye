@@ -530,6 +530,8 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(const.validate_concentration_unit("mg/L"), "mg/L")
         self.assertEqual(const.validate_concentration_unit("bad"), "ppm")
         self.assertEqual(const.validate_concentration_unit(None), "ppm")
+        self.assertEqual(const.validate_temperature_unit("°F"), "°F")
+        self.assertEqual(const.validate_temperature_unit("bad"), "°C")
 
     def test_coordinator_no_devices_backs_off(self):
         class EmptyClient:

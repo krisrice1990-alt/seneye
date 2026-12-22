@@ -49,3 +49,14 @@ DEFAULT_CONCENTRATION_UNIT = "ppm"
 def validate_concentration_unit(value: object) -> str:
     """Return a safe concentration unit from stored options."""
     return value if value in CONCENTRATION_UNITS else DEFAULT_CONCENTRATION_UNIT
+
+# Temperature unit. Seneye reports Celsius; Fahrenheit converts the
+# value. User picks in options.
+CONF_TEMPERATURE_UNIT = "temperature_unit"
+TEMPERATURE_UNITS = ("°C", "°F")
+DEFAULT_TEMPERATURE_UNIT = "°C"
+
+
+def validate_temperature_unit(value: object) -> str:
+    """Return a safe temperature unit from stored options."""
+    return value if value in TEMPERATURE_UNITS else DEFAULT_TEMPERATURE_UNIT

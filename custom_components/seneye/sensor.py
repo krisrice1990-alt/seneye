@@ -26,7 +26,12 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import SLIDE_READINGS, SeneyeDevice
-from .const import CONF_CONCENTRATION_UNIT, validate_concentration_unit
+from .const import (
+    CONF_CONCENTRATION_UNIT,
+    CONF_TEMPERATURE_UNIT,
+    validate_concentration_unit,
+    validate_temperature_unit,
+)
 from .coordinator import SeneyeCoordinator
 from .entity import SeneyeEntity, async_add_discovered_entities
 
@@ -128,6 +133,9 @@ async def async_setup_entry(
     concentration_unit = validate_concentration_unit(
         entry.options.get(CONF_CONCENTRATION_UNIT)
     )
+    temperature_unit = validate_temperature_unit(
+        entry.options.get(CONF_TEMPERATURE_UNIT)
+    )
 
     def with_unit(
         description: SeneyeReadingDescription,
@@ -137,6 +145,15 @@ async def async_setup_entry(
             return replace(
                 description,
                 native_unit_of_measurement=concentration_unit,
+            )
+        if description.key == "temperature":
+            return replace(
+                description,
+                native_unit_of_measurement=(
+                    UnitOfTemperature.FAHRENHEIT
+                    if temperature_unit == "°F"
+                    else UnitOfTemperature.CELSIUS
+                ),
             )
         return description
 
@@ -225,10 +242,22 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
             return False
         return True
 
+    def _convert(self, value: float | None) -> float | None:
+        """Seneye reports Celsius; convert only if user picked °F."""
+        if value is None:
+            return None
+        if (
+            self.entity_description.key == "temperature"
+            and self.entity_description.native_unit_of_measurement
+            == UnitOfTemperature.FAHRENHEIT
+        ):
+            return value * 9 / 5 + 32
+        return value
+
     @property
     def native_value(self) -> float | None:
         reading = self._reading
-        return reading.curr if reading is not None else None
+        return self._convert(reading.curr) if reading is not None else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -239,13 +268,13 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
         if reading.trend is not None:
             attributes["trend"] = reading.trend
         if reading.avg is not None:
-            attributes["avg"] = reading.avg
+            attributes["avg"] = self._convert(reading.avg)
         if reading.status is not None:
             attributes["status"] = reading.status
         if reading.critical_in is not None:
             attributes["critical_in"] = reading.critical_in
         if reading.max_value is not None:
-            attributes["max_value"] = reading.max_value
+            attributes["max_value"] = self._convert(reading.max_value)
         if reading.advises:
             attributes["advises"] = list(reading.advises)
         return attributes

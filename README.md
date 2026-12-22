@@ -93,8 +93,10 @@ Good to know:
 - **Readings update every 30 minutes** on the device. Polling faster
   does not make fresher data. Default poll is 5 minutes (adjustable
   3–30 in the integration options); one request covers all tanks.
-- **NH3, NH4 and O2 unit** is in the integration options: ppm
-  (default, same as seneye.me) or mg/L. Same number either way.
+- **Units are in the integration options.** NH3, NH4 and O2:
+  ppm (default, same as seneye.me) or mg/L, same number either
+  way. Temperature: °C (default) or °F. pH, light %, lux, PAR and
+  Kelvin only come in one unit.
 - **pH and NH3 need an active slide.** Slides last about 30 days.
   When a slide expires or the wrong slide is fitted, pH and NH3 go
   *unavailable* instead of showing numbers you should not trust, and

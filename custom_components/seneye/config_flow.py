@@ -51,12 +51,15 @@ from .const import (
     CONF_CONCENTRATION_UNIT,
     CONF_EMAIL,
     CONF_PASSWORD,
+    CONF_TEMPERATURE_UNIT,
     DOMAIN,
+    TEMPERATURE_UNITS,
     MAX_POLL_INTERVAL_MINUTES,
     MIN_POLL_INTERVAL_MINUTES,
     REQUEST_TIMEOUT,
     validate_concentration_unit,
     validate_poll_interval,
+    validate_temperature_unit,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -375,6 +378,9 @@ class SeneyeOptionsFlow(OptionsFlow):
                     CONF_CONCENTRATION_UNIT: validate_concentration_unit(
                         user_input.get(CONF_CONCENTRATION_UNIT)
                     ),
+                    CONF_TEMPERATURE_UNIT: validate_temperature_unit(
+                        user_input.get(CONF_TEMPERATURE_UNIT)
+                    ),
                 }
             )
         current = validate_poll_interval(
@@ -382,6 +388,9 @@ class SeneyeOptionsFlow(OptionsFlow):
         )
         current_unit = validate_concentration_unit(
             self._seneye_entry.options.get(CONF_CONCENTRATION_UNIT)
+        )
+        current_temp_unit = validate_temperature_unit(
+            self._seneye_entry.options.get(CONF_TEMPERATURE_UNIT)
         )
         return self.async_show_form(
             step_id="init",
@@ -403,6 +412,14 @@ class SeneyeOptionsFlow(OptionsFlow):
                     ): SelectSelector(
                         SelectSelectorConfig(
                             options=list(CONCENTRATION_UNITS),
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    vol.Required(
+                        CONF_TEMPERATURE_UNIT, default=current_temp_unit
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=list(TEMPERATURE_UNITS),
                             mode=SelectSelectorMode.DROPDOWN,
                         )
                     ),

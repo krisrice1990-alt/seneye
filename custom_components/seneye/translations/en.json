@@ -42,7 +42,8 @@
       "init": {
         "data": {
           "poll_interval_minutes": "Poll interval",
-          "concentration_unit": "NH3, NH4 and O2 unit"
+          "concentration_unit": "NH3, NH4 and O2 unit",
+          "temperature_unit": "Temperature unit"
         },
         "description": "How often to ask the Seneye cloud for readings, and the unit for NH3, NH4 and O2. Readings only change every 30 minutes on the device, and the API is rate-limited, so 5 minutes is a good default. One request covers every tank. ppm and mg/L are the same number in water; seneye.me shows ppm.",
         "title": "Seneye options"
