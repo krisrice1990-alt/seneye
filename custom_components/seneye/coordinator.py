@@ -35,12 +35,21 @@ from .api import (
     scrub_secrets,
 )
 from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
+from .web import SeneyeWebClient, SeneyeWebError, SpectrumReading
 
 _LOGGER = logging.getLogger(__name__)
 
 # Back off after consecutive failures so an outage (or a rate limit)
 # is not hammered; the interval returns to normal on first success.
 _MAX_BACKOFF_MINUTES = 60
+
+# Spectrum readings change with the 30-minute device readings, and
+# the website route is heavier than the API (login + widgets), so
+# it is fetched at most every 30 minutes in the background. Core
+# polling never waits for it and never fails because of it.
+_SPECTRUM_INTERVAL = timedelta(minutes=30)
+_SPECTRUM_MAX_BACKOFF = timedelta(hours=6)
+_SPECTRUM_TIMEOUT = 45  # seconds, whole website fetch
 
 
 def _device_snapshot(device: SeneyeDevice) -> dict[str, Any]:
@@ -72,6 +81,11 @@ def _device_snapshot(device: SeneyeDevice) -> dict[str, Any]:
     }
 
 
+def _reading_curr(device: SeneyeDevice, key: str) -> float | None:
+    reading = device.readings.get(key)
+    return reading.curr if reading is not None else None
+
+
 class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
     """Poll all Seneye devices on one cloud account."""
 
@@ -81,6 +95,9 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         entry: ConfigEntry,
         client: SeneyeClient,
         poll_interval_minutes: int,
+        *,
+        spectrum_enabled: bool = False,
+        web_client: SeneyeWebClient | None = None,
     ) -> None:
         super().__init__(
             hass,
@@ -102,6 +119,19 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         # One write at a time: maintenance is a server-side toggle,
         # so two overlapping posts would flip it twice.
         self._write_lock = asyncio.Lock()
+        # Tweaked graph range line values, (device_id, line_key)
+        # -> canonical value. See ranges.py; empty = preset values.
+        self.range_values: dict[tuple[str, str], float] = {}
+        # Light spectrum from the seneye.me website (web.py).
+        # device_id -> latest reading; empty when off/unavailable.
+        self.spectrum_enabled = spectrum_enabled
+        self.web_client = web_client
+        self.spectrum: dict[str, SpectrumReading] = {}
+        self.spectrum_last_success: datetime | None = None
+        self.spectrum_last_error: str | None = None
+        self._spectrum_failures = 0
+        self._spectrum_next_attempt: datetime | None = None
+        self._spectrum_task: asyncio.Task | None = None
 
     @property
     def consecutive_failures(self) -> int:
@@ -142,6 +172,16 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                 "last_error_type": self.last_error_type,
                 "last_error": self.last_error,
                 "device_count": len(self.data) if self.data else 0,
+            },
+            "spectrum": {
+                "enabled": self.spectrum_enabled,
+                "device_count": len(self.spectrum),
+                "last_success_time": (
+                    self.spectrum_last_success.isoformat()
+                    if self.spectrum_last_success is not None
+                    else None
+                ),
+                "last_error": self.spectrum_last_error,
             },
             "devices": [
                 _device_snapshot(device)
@@ -202,7 +242,112 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             len(devices),
             self._base_interval_minutes,
         )
-        return {device.device_id: device for device in devices}
+        result = {device.device_id: device for device in devices}
+        self._maybe_schedule_spectrum(result)
+        return result
+
+    # -- Light spectrum (website, fully isolated from core) ------
+
+    def _maybe_schedule_spectrum(
+        self, devices: dict[str, SeneyeDevice]
+    ) -> None:
+        """Kick off a background spectrum fetch when one is due.
+
+        Never blocks or fails the core poll: any problem here is
+        logged and the spectrum sensors go unavailable.
+        """
+        try:
+            if not self.spectrum_enabled or self.web_client is None:
+                return
+            if self._spectrum_task is not None and not (
+                self._spectrum_task.done()
+            ):
+                return
+            now = datetime.now(timezone.utc)
+            if (
+                self._spectrum_next_attempt is not None
+                and now < self._spectrum_next_attempt
+            ):
+                return
+            eligible = [
+                {
+                    "device_id": device.device_id,
+                    "name": device.description,
+                    "par": _reading_curr(device, "par"),
+                    "lux": _reading_curr(device, "lux"),
+                    "kelvin": _reading_curr(device, "kelvin"),
+                }
+                for device in devices.values()
+                if "par" in device.readings
+                or "lux" in device.readings
+            ]
+            if not eligible:
+                return
+            create_task = getattr(self.hass, "async_create_task", None)
+            if create_task is None:
+                create_task = asyncio.ensure_future
+            self._spectrum_task = create_task(
+                self._async_update_spectrum(eligible)
+            )
+        except Exception:  # spectrum must never break core polling
+            _LOGGER.warning(
+                "Seneye spectrum scheduling failed; readings "
+                "are unaffected",
+                exc_info=True,
+            )
+
+    async def _async_update_spectrum(
+        self, eligible: list[dict[str, Any]]
+    ) -> None:
+        """Fetch spectrum; on any failure, unavailable + backoff."""
+        try:
+            async with asyncio.timeout(_SPECTRUM_TIMEOUT):
+                spectrum = await self.web_client.async_fetch_spectrum(
+                    eligible
+                )
+        except Exception as err:  # SeneyeWebError, timeout, anything
+            self._spectrum_failures += 1
+            backoff = min(
+                _SPECTRUM_INTERVAL
+                * (2 ** min(self._spectrum_failures - 1, 4)),
+                _SPECTRUM_MAX_BACKOFF,
+            )
+            self._spectrum_next_attempt = (
+                datetime.now(timezone.utc) + backoff
+            )
+            self.spectrum = {}
+            self.spectrum_last_error = self._scrub(
+                f"{type(err).__name__}: {err}"
+            )
+            _LOGGER.warning(
+                "Seneye spectrum unavailable (%s); core readings "
+                "are unaffected, next try in %.0f min",
+                self.spectrum_last_error,
+                backoff.total_seconds() / 60,
+            )
+            self._notify_listeners()
+            return
+        self._spectrum_failures = 0
+        self.spectrum = spectrum
+        self.spectrum_last_error = None
+        self.spectrum_last_success = datetime.now(timezone.utc)
+        self._spectrum_next_attempt = (
+            self.spectrum_last_success + _SPECTRUM_INTERVAL
+        )
+        _LOGGER.debug(
+            "Seneye spectrum ok: %d tank(s)", len(spectrum)
+        )
+        self._notify_listeners()
+
+    async def async_close(self) -> None:
+        """Cancel spectrum work and close the website session."""
+        if self._spectrum_task is not None and not (
+            self._spectrum_task.done()
+        ):
+            self._spectrum_task.cancel()
+        if self.web_client is not None:
+            web_client, self.web_client = self.web_client, None
+            await web_client.async_close()
 
 
 

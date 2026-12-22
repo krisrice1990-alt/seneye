@@ -28,14 +28,22 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .api import SLIDE_READINGS, SeneyeDevice
 from .const import (
     CONF_CONCENTRATION_UNIT,
+    CONF_GRAPH_RANGES,
+    CONF_SPECTRUM,
+    CONF_NH4_DECIMALS,
     CONF_NH4_UNIT,
     CONF_TEMPERATURE_UNIT,
+    RANGE_LINES,
     validate_concentration_unit,
+    validate_graph_ranges,
+    validate_nh4_decimals,
     validate_nh4_unit,
+    validate_spectrum,
     validate_temperature_unit,
 )
 from .coordinator import SeneyeCoordinator
 from .entity import SeneyeEntity, async_add_discovered_entities
+from .ranges import range_value, to_display
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -116,6 +124,41 @@ READING_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
 )
 
 
+# Spectrum channel key -> attribute on web.SpectrumReading.
+SPECTRUM_CHANNELS = {
+    "light_red": "red",
+    "light_green": "green",
+    "light_blue": "blue",
+}
+
+SPECTRUM_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
+    SeneyeReadingDescription(
+        key="light_red",
+        name="Light red",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        precision=0,
+        icon="mdi:circle",
+    ),
+    SeneyeReadingDescription(
+        key="light_green",
+        name="Light green",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        precision=0,
+        icon="mdi:circle",
+    ),
+    SeneyeReadingDescription(
+        key="light_blue",
+        name="Light blue",
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=PERCENTAGE,
+        precision=0,
+        icon="mdi:circle",
+    ),
+)
+
+
 def _generic_description(key: str) -> SeneyeReadingDescription:
     """Plain sensor for a reading with no known unit or class."""
     name = key.replace("_", " ").replace("-", " ").strip().title()
@@ -140,6 +183,15 @@ async def async_setup_entry(
         entry.options.get(CONF_TEMPERATURE_UNIT)
     )
     nh4_unit = validate_nh4_unit(entry.options.get(CONF_NH4_UNIT))
+    nh4_decimals = validate_nh4_decimals(
+        entry.options.get(CONF_NH4_DECIMALS)
+    )
+    graph_ranges = validate_graph_ranges(
+        entry.options.get(CONF_GRAPH_RANGES)
+    )
+    spectrum_enabled = (
+        validate_spectrum(entry.options.get(CONF_SPECTRUM)) == "on"
+    )
 
     def with_unit(
         description: SeneyeReadingDescription,
@@ -151,12 +203,13 @@ async def async_setup_entry(
                 native_unit_of_measurement=concentration_unit,
             )
         # NH4: Seneye sends ppb; ppm divides by 1000 (see _convert)
-        # and needs more decimals (14.49 ppb = 0.01449 ppm).
+        # and needs three more decimals (14.49 ppb = 0.01449 ppm).
+        # The rounding pick is decimal places in ppb.
         if description.key == "nh4":
             return replace(
                 description,
                 native_unit_of_measurement=nh4_unit,
-                precision=5 if nh4_unit == "ppm" else 2,
+                precision=nh4_decimals + (3 if nh4_unit == "ppm" else 0),
             )
         if description.key == "temperature":
             return replace(
@@ -181,6 +234,54 @@ async def async_setup_entry(
             for description in READING_DESCRIPTIONS
             if description.key in device.readings
         )
+        # Safe-zone lines for the dashboard graphs: constant
+        # sensors the history-graph overlays on the reading. Only
+        # for water readings this device actually reports, so a
+        # light-only device gets no water lines.
+        if graph_ranges != "off":
+            for reading_key, line_keys in RANGE_LINES.items():
+                if reading_key not in device.readings:
+                    continue
+                reading_description = with_unit(
+                    next(
+                        description
+                        for description in READING_DESCRIPTIONS
+                        if description.key == reading_key
+                    )
+                )
+                entities.extend(
+                    SeneyeRangeSensor(
+                        coordinator,
+                        entry,
+                        device.device_id,
+                        replace(
+                            reading_description,
+                            key=line_key,
+                            name=(
+                                f"{reading_description.name} safe "
+                                f"{line_key.rsplit('_', 1)[1]}"
+                            ),
+                        ),
+                        preset=graph_ranges,
+                        temperature_unit=temperature_unit,
+                    )
+                    for line_key in line_keys
+                )
+        # Light spectrum red/green/blue % from the seneye.me
+        # website. Only when the option is on, the tank reports
+        # PAR/LUX, and spectrum data was actually found for it;
+        # they appear on a later poll once the website fetch lands.
+        if (
+            spectrum_enabled
+            and ("par" in device.readings or "lux" in device.readings)
+            and device.device_id in (getattr(coordinator, "spectrum", None) or {})
+        ):
+            entities.extend(
+                SeneyeSpectrumSensor(
+                    coordinator, entry, device.device_id, description
+                )
+                for description in SPECTRUM_DESCRIPTIONS
+            )
         known_keys = {description.key for description in READING_DESCRIPTIONS}
         entities.extend(
             SeneyeReadingSensor(
@@ -268,11 +369,16 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
             == UnitOfTemperature.FAHRENHEIT
         ):
             return value * 9 / 5 + 32
-        if (
-            self.entity_description.key == "nh4"
-            and self.entity_description.native_unit_of_measurement == "ppm"
-        ):
-            return value / 1000
+        if self.entity_description.key == "nh4":
+            if (
+                self.entity_description.native_unit_of_measurement
+                == "ppm"
+            ):
+                value = value / 1000
+            # Round the value itself, not just the display hint:
+            # attributes and cards reading the state must show the
+            # same number the user picked in options.
+            return round(value, self.entity_description.precision)
         return value
 
     @property
@@ -300,6 +406,110 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
             attributes["advises"] = list(reading.advises)
         return attributes
 
+
+
+class SeneyeSpectrumSensor(SeneyeEntity, SensorEntity):
+    """One light spectrum channel (red/green/blue %) from seneye.me.
+
+    Visible reading, not diagnostic. Unavailable whenever the
+    website fetch has no current data for this tank; core
+    readings are never affected by spectrum failures.
+    """
+
+    entity_description: SeneyeReadingDescription
+
+    def __init__(
+        self,
+        coordinator: SeneyeCoordinator,
+        entry: ConfigEntry,
+        device_id: str,
+        description: SeneyeReadingDescription,
+    ) -> None:
+        super().__init__(coordinator, entry, device_id, description.key)
+        self.entity_description = description
+        self._attr_suggested_display_precision = description.precision
+
+    @property
+    def _spectrum(self):
+        return (getattr(self.coordinator, "spectrum", None) or {}).get(self._device_id)
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._spectrum is not None
+
+    @property
+    def native_value(self) -> float | None:
+        spectrum = self._spectrum
+        if spectrum is None:
+            return None
+        return getattr(
+            spectrum, SPECTRUM_CHANNELS[self.entity_description.key]
+        )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        spectrum = self._spectrum
+        if spectrum is None:
+            return {}
+        attributes: dict[str, Any] = {"source": "seneye.me website"}
+        if spectrum.kelvin_colour is not None:
+            attributes["kelvin_colour"] = spectrum.kelvin_colour
+        if spectrum.measured_at is not None:
+            attributes["measured_at"] = (
+                spectrum.measured_at.isoformat()
+            )
+        return attributes
+
+
+class SeneyeRangeSensor(SeneyeEntity, SensorEntity):
+    """One safe-zone line for a dashboard graph.
+
+    A constant value in the same unit and device class as its
+    reading, so the history-graph card draws it as a flat line
+    across the reading's graph (the card has no threshold option
+    of its own). Hidden diagnostic: it exists for the graph, not
+    for dashboards/voice to pick up. state_class measurement so
+    long-term statistics keep the line on graphs older than
+    recorder retention; a constant writes almost no rows.
+    """
+
+    entity_description: SeneyeReadingDescription
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_visible_default = False
+
+    def __init__(
+        self,
+        coordinator: SeneyeCoordinator,
+        entry: ConfigEntry,
+        device_id: str,
+        description: SeneyeReadingDescription,
+        *,
+        preset: str,
+        temperature_unit: str,
+    ) -> None:
+        super().__init__(coordinator, entry, device_id, description.key)
+        self.entity_description = description
+        self._preset = preset
+        self._temperature_unit = temperature_unit
+        self._attr_suggested_display_precision = description.precision
+
+    @property
+    def available(self) -> bool:
+        # A local constant: the line stays even when the cloud
+        # poll fails and the reading itself goes unavailable.
+        return True
+
+    @property
+    def native_value(self) -> float:
+        canonical = range_value(
+            self.coordinator,
+            self._device_id,
+            self.entity_description.key,
+            self._preset,
+        )
+        return to_display(
+            self.entity_description.key, canonical, self._temperature_unit
+        )
 
 
 class SeneyeStatusSensor(SeneyeEntity, SensorEntity):

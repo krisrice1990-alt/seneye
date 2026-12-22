@@ -31,8 +31,13 @@ from typing import Any
 
 from .const import (
     CONF_DASHBOARD_FORM,
+    CONF_GRAPH_RANGES,
+    CONF_SPECTRUM,
     DOMAIN,
+    RANGE_LINES,
     validate_dashboard_form,
+    validate_graph_ranges,
+    validate_spectrum,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -63,6 +68,18 @@ PROBLEM_KEYS = (
     "stale_readings",
 )
 STATUS_KEYS = ("status", "slide_days_left", "slide_expires", "last_reading")
+# Light spectrum from seneye.me: curve image + R/G/B sensors.
+SPECTRUM_KEYS = ("light_red", "light_green", "light_blue")
+_SPECTRUM_COLORS = {
+    "light_red": "#ef5350",
+    "light_green": "#66bb6a",
+    "light_blue": "#42a5f5",
+}
+_SPECTRUM_NAMES = {
+    "light_red": "Red",
+    "light_green": "Green",
+    "light_blue": "Blue",
+}
 
 
 def dashboard_url_path(entry_id: str) -> str:
@@ -70,14 +87,49 @@ def dashboard_url_path(entry_id: str) -> str:
     return f"seneye-{str(entry_id)[:8].lower()}"
 
 
-def _history_card(title: str, entity_id: str, hours: int = 24) -> dict:
+# Safe-zone line colour on the graphs.
+_RANGE_LINE_COLOR = "#43a047"
+
+
+def _history_card(
+    title: str,
+    entity_id: str,
+    hours: int = 24,
+    range_entities: tuple[tuple[str, str], ...] = (),
+) -> dict:
+    """24h graph, with safe-zone lines overlaid when present.
+
+    The history-graph card has no threshold/shaded-band option,
+    so each range line is a constant sensor entity in the same
+    unit, drawn flat across the graph. ``range_entities`` is
+    (line_key, entity_id) pairs already resolved from the
+    registry; empty when graph ranges are off.
+    """
+    entities = [{"entity": entity_id, "name": title}]
+    entities.extend(
+        {
+            "entity": line_entity_id,
+            "name": f"Safe {line_key.rsplit('_', 1)[1]}",
+            "color": _RANGE_LINE_COLOR,
+        }
+        for line_key, line_entity_id in range_entities
+    )
     return {
         "type": "history-graph",
         "title": title,
         "hours_to_show": hours,
         "refresh_interval": 300,
-        "entities": [{"entity": entity_id, "name": title}],
+        "entities": entities,
     }
+
+
+def _range_entities(device: dict, reading_key: str):
+    entities = device["entities"]
+    return tuple(
+        (line_key, entities[line_key])
+        for line_key in RANGE_LINES.get(reading_key, ())
+        if line_key in entities
+    )
 
 
 def _status_card(device: dict) -> dict | None:
@@ -99,10 +151,55 @@ def _status_card(device: dict) -> dict | None:
 def _reading_cards(device: dict, keys, hours: int = 24) -> list[dict]:
     entities = device["entities"]
     return [
-        _history_card(READING_TITLES[key], entities[key], hours)
+        _history_card(
+            READING_TITLES[key],
+            entities[key],
+            hours,
+            _range_entities(device, key),
+        )
         for key in keys
         if key in entities
     ]
+
+
+def _spectrum_cards(device: dict) -> list[dict]:
+    """Spectrum curve picture + R/G/B history, when present.
+
+    The curve is an image entity (HA's markdown card strips
+    inline SVG and history-graph cannot draw a wavelength
+    curve), shown with the built-in picture-entity card.
+    """
+    entities = device["entities"]
+    cards: list[dict] = []
+    if "spectrum_curve" in entities:
+        cards.append(
+            {
+                "type": "picture-entity",
+                "entity": entities["spectrum_curve"],
+                "name": "Light spectrum",
+                "show_state": False,
+                "show_name": True,
+            }
+        )
+    rgb = [key for key in SPECTRUM_KEYS if key in entities]
+    if rgb:
+        cards.append(
+            {
+                "type": "history-graph",
+                "title": "Light spectrum RGB",
+                "hours_to_show": 24,
+                "refresh_interval": 300,
+                "entities": [
+                    {
+                        "entity": entities[key],
+                        "name": _SPECTRUM_NAMES[key],
+                        "color": _SPECTRUM_COLORS[key],
+                    }
+                    for key in rgb
+                ],
+            }
+        )
+    return cards
 
 
 def _seneye_style_views(devices: list[dict]) -> list[dict]:
@@ -113,6 +210,7 @@ def _seneye_style_views(devices: list[dict]) -> list[dict]:
         if status:
             cards.append(status)
         cards.extend(_reading_cards(device, READING_TITLES))
+        cards.extend(_spectrum_cards(device))
         views.append(
             {
                 "title": device["name"],
@@ -154,7 +252,11 @@ def _compact_views(devices: list[dict]) -> list[dict]:
         # One small graph: temperature is the reading people glance at.
         if "temperature" in entities:
             cards.append(
-                _history_card("Temperature", entities["temperature"])
+                _history_card(
+                    "Temperature",
+                    entities["temperature"],
+                    range_entities=_range_entities(device, "temperature"),
+                )
             )
         views.append(
             {
@@ -202,6 +304,7 @@ def _grouped_views(devices: list[dict]) -> list[dict]:
             }
         )
         light_cards = _reading_cards(device, LIGHT_KEYS)
+        light_cards.extend(_spectrum_cards(device))
         light_cards.extend(
             _statistics_card(READING_TITLES[key], entities[key])
             for key in LIGHT_KEYS
@@ -345,6 +448,62 @@ def _devices_with_entities(hass, entry, coordinator) -> list[dict] | None:
             if entity_id is None:
                 return None
             entities[key] = entity_id
+        # Safe-zone line entities, when graph ranges are on.
+        # Same retry rule as readings: a line entity not
+        # registered yet means wait, not a dashboard with the
+        # lines missing. Ranges off: never referenced, even if
+        # old line entities still sit in the registry.
+        if validate_graph_ranges(
+            entry.options.get(CONF_GRAPH_RANGES)
+        ) != "off":
+            for reading_key, line_keys in RANGE_LINES.items():
+                if reading_key not in device.readings:
+                    continue
+                for line_key in line_keys:
+                    entity_id = _entity_id(
+                        hass,
+                        "sensor",
+                        f"{entry.unique_id}_{device_id}_{line_key}",
+                    )
+                    if entity_id is None:
+                        return None
+                    entities[line_key] = entity_id
+        # Spectrum entities appear once the website fetch lands.
+        # Before any spectrum data exists, never block the
+        # dashboard waiting for them (website failure must not
+        # cost the whole dashboard). But once data HAS landed
+        # for this tank, the sensor/image platforms create the
+        # entities on that same coordinator update — if they
+        # are not registered yet, retry (same rule as readings)
+        # instead of saving a dashboard without the spectrum
+        # cards and never resyncing.
+        if validate_spectrum(
+            entry.options.get(CONF_SPECTRUM)
+        ) == "on":
+            spectrum = getattr(coordinator, "spectrum", None) or {}
+            expect_spectrum = (
+                device_id in spectrum
+                and ("par" in device.readings or "lux" in device.readings)
+            )
+            for key in SPECTRUM_KEYS:
+                entity_id = _entity_id(
+                    hass,
+                    "sensor",
+                    f"{entry.unique_id}_{device_id}_{key}",
+                )
+                if entity_id is None and expect_spectrum:
+                    return None
+                if entity_id is not None:
+                    entities[key] = entity_id
+            entity_id = _entity_id(
+                hass,
+                "image",
+                f"{entry.unique_id}_{device_id}_spectrum_curve",
+            )
+            if entity_id is None and expect_spectrum:
+                return None
+            if entity_id is not None:
+                entities["spectrum_curve"] = entity_id
         for key in STATUS_KEYS:
             entity_id = _entity_id(
                 hass, "sensor", f"{entry.unique_id}_{device_id}_{key}"
@@ -546,11 +705,15 @@ async def async_remove_dashboard(hass, entry) -> None:
 
 def _device_signature(coordinator) -> tuple:
     data = getattr(coordinator, "data", None) or {}
-    return tuple(
-        sorted(
-            (str(device_id), tuple(sorted(device.readings)))
-            for device_id, device in data.items()
-        )
+    spectrum = getattr(coordinator, "spectrum", None) or {}
+    return (
+        tuple(
+            sorted(
+                (str(device_id), tuple(sorted(device.readings)))
+                for device_id, device in data.items()
+            )
+        ),
+        tuple(sorted(str(device_id) for device_id in spectrum)),
     )
 
 

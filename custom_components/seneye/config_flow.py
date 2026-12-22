@@ -50,13 +50,22 @@ from .const import (
     CONCENTRATION_UNITS,
     CONF_CONCENTRATION_UNIT,
     CONF_DASHBOARD_FORM,
+    CONF_GRAPH_RANGES,
+    CONF_SPECTRUM,
     DASHBOARD_FORM_LABELS,
     DASHBOARD_FORMS,
+    GRAPH_RANGE_LABELS,
+    GRAPH_RANGE_PRESETS,
+    SPECTRUM_CHOICES,
+    SPECTRUM_LABELS,
     CONF_EMAIL,
+    CONF_NH4_DECIMALS,
     CONF_NH4_UNIT,
     CONF_PASSWORD,
     CONF_TEMPERATURE_UNIT,
     DOMAIN,
+    NH4_DECIMAL_CHOICES,
+    NH4_DECIMAL_LABELS,
     NH4_UNITS,
     TEMPERATURE_UNITS,
     MAX_POLL_INTERVAL_MINUTES,
@@ -64,8 +73,11 @@ from .const import (
     REQUEST_TIMEOUT,
     validate_concentration_unit,
     validate_dashboard_form,
+    validate_graph_ranges,
+    validate_nh4_decimals,
     validate_nh4_unit,
     validate_poll_interval,
+    validate_spectrum,
     validate_temperature_unit,
 )
 
@@ -391,8 +403,17 @@ class SeneyeOptionsFlow(OptionsFlow):
                     CONF_NH4_UNIT: validate_nh4_unit(
                         user_input.get(CONF_NH4_UNIT)
                     ),
+                    CONF_NH4_DECIMALS: validate_nh4_decimals(
+                        user_input.get(CONF_NH4_DECIMALS)
+                    ),
                     CONF_DASHBOARD_FORM: validate_dashboard_form(
                         user_input.get(CONF_DASHBOARD_FORM)
+                    ),
+                    CONF_GRAPH_RANGES: validate_graph_ranges(
+                        user_input.get(CONF_GRAPH_RANGES)
+                    ),
+                    CONF_SPECTRUM: validate_spectrum(
+                        user_input.get(CONF_SPECTRUM)
                     ),
                 }
             )
@@ -408,8 +429,17 @@ class SeneyeOptionsFlow(OptionsFlow):
         current_nh4_unit = validate_nh4_unit(
             self._seneye_entry.options.get(CONF_NH4_UNIT)
         )
+        current_nh4_decimals = validate_nh4_decimals(
+            self._seneye_entry.options.get(CONF_NH4_DECIMALS)
+        )
         current_dashboard_form = validate_dashboard_form(
             self._seneye_entry.options.get(CONF_DASHBOARD_FORM)
+        )
+        current_graph_ranges = validate_graph_ranges(
+            self._seneye_entry.options.get(CONF_GRAPH_RANGES)
+        )
+        current_spectrum = validate_spectrum(
+            self._seneye_entry.options.get(CONF_SPECTRUM)
         )
         return self.async_show_form(
             step_id="init",
@@ -451,6 +481,21 @@ class SeneyeOptionsFlow(OptionsFlow):
                         )
                     ),
                     vol.Required(
+                        CONF_NH4_DECIMALS,
+                        default=str(current_nh4_decimals),
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                {
+                                    "value": str(places),
+                                    "label": NH4_DECIMAL_LABELS[places],
+                                }
+                                for places in NH4_DECIMAL_CHOICES
+                            ],
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    vol.Required(
                         CONF_DASHBOARD_FORM,
                         default=current_dashboard_form,
                     ): SelectSelector(
@@ -461,6 +506,36 @@ class SeneyeOptionsFlow(OptionsFlow):
                                     "label": DASHBOARD_FORM_LABELS[form],
                                 }
                                 for form in DASHBOARD_FORMS
+                            ],
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    vol.Required(
+                        CONF_GRAPH_RANGES,
+                        default=current_graph_ranges,
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                {
+                                    "value": preset,
+                                    "label": GRAPH_RANGE_LABELS[preset],
+                                }
+                                for preset in GRAPH_RANGE_PRESETS
+                            ],
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    vol.Required(
+                        CONF_SPECTRUM,
+                        default=current_spectrum,
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=[
+                                {
+                                    "value": choice,
+                                    "label": SPECTRUM_LABELS[choice],
+                                }
+                                for choice in SPECTRUM_CHOICES
                             ],
                             mode=SelectSelectorMode.DROPDOWN,
                         )

@@ -102,12 +102,15 @@ def _install_stubs():
 
     class Platform(enum.Enum):
         SENSOR = "sensor"
+        IMAGE = "image"
         BINARY_SENSOR = "binary_sensor"
+        NUMBER = "number"
         SWITCH = "switch"
         TEXT = "text"
 
     class UnitOfTemperature(enum.Enum):
         CELSIUS = "°C"
+        FAHRENHEIT = "°F"
 
     _module(
         "homeassistant.const",
@@ -142,6 +145,7 @@ def _install_stubs():
     _module(
         "homeassistant.helpers.aiohttp_client",
         async_get_clientsession=lambda hass: object(),
+        async_create_clientsession=lambda hass: object(),
     )
 
     class _Selector:
@@ -215,6 +219,9 @@ def _install_stubs():
         def available(self):
             return self.coordinator.last_update_success
 
+        async def async_added_to_hass(self):
+            return None
+
     _module(
         "homeassistant.helpers.update_coordinator",
         DataUpdateCoordinator=DataUpdateCoordinator,
@@ -260,6 +267,7 @@ def _install_stubs():
         state_class: object = None
         native_unit_of_measurement: object = None
         entity_category: object = None
+        icon: str | None = None
 
     _module(
         "homeassistant.components.sensor",
@@ -291,6 +299,42 @@ def _install_stubs():
         SwitchEntity=object,
     )
 
+    class _EntityBase:
+        pass
+
+    class ImageEntity(_EntityBase):
+        def __init__(self, hass, verify_ssl=False):
+            self.hass = hass
+
+    _module(
+        "homeassistant.components.image",
+        ImageEntity=ImageEntity,
+    )
+
+    class NumberMode(enum.Enum):
+        BOX = "box"
+        SLIDER = "slider"
+
+    class NumberEntity(_EntityBase):
+        pass
+
+    _module(
+        "homeassistant.components.number",
+        NumberEntity=NumberEntity,
+        NumberMode=NumberMode,
+    )
+
+    class RestoreEntity(_EntityBase):
+        _last_state = None
+
+        async def async_get_last_state(self):
+            return self._last_state
+
+    _module(
+        "homeassistant.helpers.restore_state",
+        RestoreEntity=RestoreEntity,
+    )
+
     class TextMode(enum.Enum):
         TEXT = "text"
         PASSWORD = "password"  # noqa: S105 - stub enum value
@@ -318,6 +362,9 @@ config_flow = importlib.import_module("seneye_pkg.config_flow")
 const = importlib.import_module("seneye_pkg.const")
 coordinator_mod = importlib.import_module("seneye_pkg.coordinator")
 dashboard_mod = importlib.import_module("seneye_pkg.dashboard")
+number_mod = importlib.import_module("seneye_pkg.number")
+image_mod = importlib.import_module("seneye_pkg.image")
+web_mod = importlib.import_module("seneye_pkg.web")
 sensor_mod = importlib.import_module("seneye_pkg.sensor")
 switch_mod = importlib.import_module("seneye_pkg.switch")
 text_mod = importlib.import_module("seneye_pkg.text")
@@ -508,12 +555,18 @@ class WiringTests(unittest.TestCase):
         captured = {}
 
         class FakeCoordinator:
-            def __init__(self, hass, entry, client, poll_minutes):
+            def __init__(self, hass, entry, client, poll_minutes, **kwargs):
                 captured["entry"] = entry
                 captured["poll_minutes"] = poll_minutes
+                captured["spectrum_enabled"] = kwargs.get(
+                    "spectrum_enabled"
+                )
 
             async def async_config_entry_first_refresh(self):
                 captured["refreshed"] = True
+
+            async def async_close(self):
+                pass
 
         original = pkg.SeneyeCoordinator
         pkg.SeneyeCoordinator = FakeCoordinator
@@ -632,6 +685,111 @@ class WiringTests(unittest.TestCase):
         )
         self.assertEqual(created["data"]["nh4_unit"], "ppb")
 
+    def test_nh4_rounding_option_rounds_value_and_attributes(self):
+        # Rounding pick = decimal places in ppb; the value itself is
+        # rounded (state + avg/max), not just the display hint, so
+        # cards reading the state see the picked number. ppm mode
+        # adds three places. Default 2 keeps 14.49 ppb / 0.01449 ppm.
+        self.assertEqual(const.validate_nh4_decimals(0), 0)
+        self.assertEqual(const.validate_nh4_decimals("3"), 3)
+        self.assertEqual(const.validate_nh4_decimals(9), 2)
+        self.assertEqual(const.validate_nh4_decimals(True), 2)
+        self.assertEqual(const.validate_nh4_decimals(None), 2)
+
+        device = api.SeneyeDevice(
+            device_id="1",
+            description="Tank",
+            type_code="3",
+            last_experiment=datetime.now(timezone.utc),
+            readings={
+                "nh4": api.Reading(
+                    "nh4",
+                    curr=52.123456,
+                    avg=51.987654,
+                    max_value=60.555555,
+                ),
+            },
+        )
+
+        def build(options):
+            entry = FakeEntry(options=options)
+            coordinator = types.SimpleNamespace(
+                data={"1": device},
+                last_update_success=True,
+                async_add_listener=lambda callback: lambda: None,
+            )
+            entry.runtime_data = coordinator
+            added = []
+            asyncio.run(
+                sensor_mod.async_setup_entry(
+                    FakeHass([entry]), entry, added.extend
+                )
+            )
+            return next(
+                entity
+                for entity in added
+                if isinstance(entity, sensor_mod.SeneyeReadingSensor)
+            )
+
+        # Default: 2 places in ppb, value and attributes rounded.
+        nh4 = build({})
+        self.assertEqual(nh4._attr_suggested_display_precision, 2)
+        self.assertEqual(nh4.native_value, 52.12)
+        self.assertEqual(nh4.extra_state_attributes["avg"], 51.99)
+        self.assertEqual(nh4.extra_state_attributes["max_value"], 60.56)
+
+        # Picked 0 places: whole ppb everywhere.
+        nh4 = build({"nh4_decimals": 0})
+        self.assertEqual(nh4._attr_suggested_display_precision, 0)
+        self.assertEqual(nh4.native_value, 52.0)
+        self.assertEqual(nh4.extra_state_attributes["avg"], 52.0)
+
+        # Picked 1 place in ppm mode: 1 + 3 = 4 places.
+        nh4 = build({"nh4_unit": "ppm", "nh4_decimals": 1})
+        self.assertEqual(nh4._attr_suggested_display_precision, 4)
+        self.assertEqual(nh4.native_value, 0.0521)
+        self.assertEqual(nh4.extra_state_attributes["avg"], 0.052)
+
+        # Bad stored pick falls back to the default, never crashes.
+        nh4 = build({"nh4_decimals": "bad"})
+        self.assertEqual(nh4.native_value, 52.12)
+
+        # Options flow saves the pick as an int through the validator.
+        entry = FakeEntry(options={})
+        flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
+        created = asyncio.run(flow.async_step_init({"nh4_decimals": "3"}))
+        self.assertEqual(created["data"]["nh4_decimals"], 3)
+        created = asyncio.run(flow.async_step_init({"nh4_decimals": "bad"}))
+        self.assertEqual(created["data"]["nh4_decimals"], 2)
+
+    def test_options_labels_and_descriptions_present(self):
+        # Every options field needs a human label and description in
+        # both strings files (identical), or HA shows the raw key.
+        import json
+
+        fields = {
+            "poll_interval_minutes",
+            "concentration_unit",
+            "temperature_unit",
+            "nh4_unit",
+            "nh4_decimals",
+            "dashboard_form",
+            "graph_ranges",
+            "spectrum",
+        }
+        texts = []
+        for name in ("strings.json", "translations/en.json"):
+            text = (COMPONENT / name).read_text()
+            texts.append(text)
+            init = json.loads(text)["options"]["step"]["init"]
+            self.assertEqual(set(init["data"]), fields, name)
+            self.assertEqual(set(init["data_description"]), fields, name)
+            for section in ("data", "data_description"):
+                for field, label in init[section].items():
+                    self.assertTrue(label.strip(), (name, section, field))
+                    self.assertNotEqual(label, field, (name, section, field))
+        self.assertEqual(texts[0], texts[1])
+
     def test_coordinator_no_devices_backs_off(self):
         class EmptyClient:
             connection_method = None
@@ -725,10 +883,13 @@ class WiringTests(unittest.TestCase):
 
     def test_forward_failure_clears_runtime_data(self):
         class FakeCoordinator:
-            def __init__(self, hass, entry, client, poll_minutes):
+            def __init__(self, hass, entry, client, poll_minutes, **kwargs):
                 pass
 
             async def async_config_entry_first_refresh(self):
+                pass
+
+            async def async_close(self):
                 pass
 
         original = pkg.SeneyeCoordinator
@@ -906,7 +1067,8 @@ class DashboardTests(unittest.TestCase):
         for key in sorted(
             list(dashboard_mod.READING_TITLES)
             + list(dashboard_mod.STATUS_KEYS)
-            + list(dashboard_mod.PROBLEM_KEYS),
+            + list(dashboard_mod.PROBLEM_KEYS)
+            + list(const.RANGE_LINE_KEYS),
             key=len, reverse=True,
         ):
             if unique_id.endswith("_" + key):
@@ -1019,6 +1181,23 @@ class DashboardTests(unittest.TestCase):
         entity_ids = str(saved)
         self.assertIn("sensor.reef_6_foot_temperature", entity_ids)
         self.assertIn("binary_sensor.reef_6_foot_slide_expired", entity_ids)
+        # Graph ranges default to Reef: line entities resolved
+        # from the registry and referenced in the config.
+        self.assertIn(
+            "sensor.reef_6_foot_temperature_safe_min", entity_ids
+        )
+
+        # Ranges off: rebuilt dashboard references no line
+        # entities, even though they exist in the registry.
+        entry.options = {
+            "dashboard_form": "compact", "graph_ranges": "off"
+        }
+        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
+            hass, entry, self._coordinator()
+        )))
+        self.assertNotIn(
+            "safe_min", str(dashboards["seneye-entry-1"].config)
+        )
 
         # Form change rebuilds the managed dashboard in place.
         entry.options = {"dashboard_form": "grouped"}
@@ -1044,6 +1223,32 @@ class DashboardTests(unittest.TestCase):
         )))
         self.assertEqual(collection.deleted, [])
         self.assertIn("seneye-entry-1", dashboards)
+
+    def test_sync_retries_until_spectrum_entities_registered(self):
+        # Spectrum data landed but its entities are not in the
+        # registry yet (fake returns None for them): sync must
+        # report retry, not save a dashboard without the
+        # spectrum cards.
+        dashboards = {}
+        collection = _FakeCollection(dashboards)
+        hass = self._hass_with_lovelace(dashboards, collection)
+        entry = FakeEntry(options={"dashboard_form": "seneye"})
+        coordinator = self._coordinator()
+        coordinator.spectrum = {"1": object()}
+        self.assertFalse(asyncio.run(
+            dashboard_mod.async_sync_dashboard(
+                hass, entry, coordinator
+            )
+        ))
+        self.assertEqual(collection.created, [])
+        # No spectrum data yet: dashboard syncs without waiting
+        # on the website.
+        coordinator.spectrum = {}
+        self.assertTrue(asyncio.run(
+            dashboard_mod.async_sync_dashboard(
+                hass, entry, coordinator
+            )
+        ))
 
     def test_none_deletes_untouched_managed(self):
         dashboards = {}
@@ -1116,3 +1321,539 @@ class DashboardTests(unittest.TestCase):
         dashboard_mod.async_schedule_dashboard_sync(
             hass, entry, self._coordinator()
         )
+
+
+class GraphRangeTests(unittest.TestCase):
+    """Safe-zone graph lines: presets, units, tweaks, dashboard."""
+
+    def _device(self, readings=None):
+        keys = readings or (
+            "temperature", "ph", "nh3", "nh4", "o2", "par", "lux",
+            "kelvin",
+        )
+        return api.SeneyeDevice(
+            device_id="1",
+            description="Reef 6 Foot",
+            type_code="3",
+            last_experiment=datetime.now(timezone.utc),
+            readings={key: api.Reading(key, curr=1.0) for key in keys},
+        )
+
+    def _coordinator(self, device):
+        return types.SimpleNamespace(
+            data={"1": device},
+            last_update_success=True,
+            range_values={},
+            async_add_listener=lambda callback: lambda: None,
+            async_update_listeners=lambda: None,
+        )
+
+    def _build_sensors(self, options, device=None):
+        device = device or self._device()
+        entry = FakeEntry(options=options)
+        coordinator = self._coordinator(device)
+        entry.runtime_data = coordinator
+        added = []
+        asyncio.run(
+            sensor_mod.async_setup_entry(
+                FakeHass([entry]), entry, added.extend
+            )
+        )
+        return entry, coordinator, added
+
+    def _build_numbers(self, options, coordinator, device=None):
+        device = device or self._device()
+        entry = FakeEntry(options=options)
+        entry.runtime_data = coordinator
+        added = []
+        asyncio.run(
+            number_mod.async_setup_entry(
+                FakeHass([entry]), entry, added.extend
+            )
+        )
+        for entity in added:
+            entity.async_write_ha_state = lambda: None
+        return {entity._line_key: entity for entity in added}
+
+    def test_presets_and_validator(self):
+        self.assertEqual(const.validate_graph_ranges(None), "reef")
+        self.assertEqual(const.validate_graph_ranges("bad"), "reef")
+        self.assertEqual(const.validate_graph_ranges("off"), "off")
+        self.assertEqual(
+            const.validate_graph_ranges("freshwater"), "freshwater"
+        )
+        reef = const.RANGE_PRESET_VALUES["reef"]
+        self.assertEqual(reef["temperature_safe_min"], 24.0)
+        self.assertEqual(reef["temperature_safe_max"], 27.0)
+        self.assertEqual(reef["ph_safe_min"], 7.8)
+        self.assertEqual(reef["ph_safe_max"], 8.5)
+        self.assertEqual(reef["nh3_safe_max"], 0.02)
+        self.assertEqual(reef["o2_safe_min"], 6.5)
+        fresh = const.RANGE_PRESET_VALUES["freshwater"]
+        self.assertEqual(fresh["temperature_safe_min"], 23.0)
+        self.assertEqual(fresh["temperature_safe_max"], 26.0)
+        self.assertEqual(fresh["ph_safe_min"], 6.5)
+        self.assertEqual(fresh["ph_safe_max"], 7.5)
+        self.assertEqual(fresh["nh3_safe_max"], 0.02)
+        self.assertEqual(fresh["o2_safe_min"], 6.0)
+        # No lines where there is no honest default.
+        self.assertEqual(
+            set(const.RANGE_LINES), {"temperature", "ph", "nh3", "o2"}
+        )
+        # Options flow saves the pick through the validator.
+        entry = FakeEntry(options={})
+        flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
+        created = asyncio.run(
+            flow.async_step_init({"graph_ranges": "freshwater"})
+        )
+        self.assertEqual(created["data"]["graph_ranges"], "freshwater")
+        created = asyncio.run(flow.async_step_init({"graph_ranges": "bad"}))
+        self.assertEqual(created["data"]["graph_ranges"], "reef")
+
+    def test_line_sensors_default_reef_hidden_diagnostic(self):
+        _entry, _coordinator, added = self._build_sensors({})
+        lines = {
+            entity.entity_description.key: entity
+            for entity in added
+            if isinstance(entity, sensor_mod.SeneyeRangeSensor)
+        }
+        self.assertEqual(set(lines), set(const.RANGE_LINE_KEYS))
+        self.assertEqual(lines["temperature_safe_min"].native_value, 24.0)
+        self.assertEqual(lines["temperature_safe_max"].native_value, 27.0)
+        self.assertEqual(lines["ph_safe_min"].native_value, 7.8)
+        self.assertEqual(lines["nh3_safe_max"].native_value, 0.02)
+        self.assertEqual(lines["o2_safe_min"].native_value, 6.5)
+        for entity in lines.values():
+            self.assertEqual(
+                entity._attr_entity_category.value, "diagnostic"
+            )
+            self.assertFalse(entity._attr_entity_registry_visible_default)
+            self.assertEqual(
+                entity.entity_description.state_class.value, "measurement"
+            )
+            self.assertTrue(entity.available)
+        # Units/device class mirror the reading so the graph
+        # shares one axis.
+        temp = lines["temperature_safe_min"].entity_description
+        self.assertEqual(temp.device_class.value, "temperature")
+        self.assertEqual(temp.native_unit_of_measurement.value, "°C")
+        self.assertEqual(
+            lines["ph_safe_min"].entity_description.device_class.value,
+            "ph",
+        )
+        self.assertEqual(
+            lines["nh3_safe_max"]
+            .entity_description.native_unit_of_measurement,
+            "ppm",
+        )
+
+    def test_line_sensors_unit_mirroring_fahrenheit_mgl(self):
+        _entry, _coordinator, added = self._build_sensors(
+            {"temperature_unit": "°F", "concentration_unit": "mg/L"}
+        )
+        lines = {
+            entity.entity_description.key: entity
+            for entity in added
+            if isinstance(entity, sensor_mod.SeneyeRangeSensor)
+        }
+        # 24 C = 75.2 F, 27 C = 80.6 F; mg/L is the same number.
+        self.assertAlmostEqual(
+            lines["temperature_safe_min"].native_value, 75.2
+        )
+        self.assertAlmostEqual(
+            lines["temperature_safe_max"].native_value, 80.6
+        )
+        self.assertEqual(
+            lines["temperature_safe_min"]
+            .entity_description.native_unit_of_measurement.value,
+            "°F",
+        )
+        self.assertEqual(lines["nh3_safe_max"].native_value, 0.02)
+        self.assertEqual(
+            lines["nh3_safe_max"]
+            .entity_description.native_unit_of_measurement,
+            "mg/L",
+        )
+        self.assertEqual(
+            lines["o2_safe_min"]
+            .entity_description.native_unit_of_measurement,
+            "mg/L",
+        )
+
+    def test_off_and_light_only_create_no_lines(self):
+        _entry, coordinator, added = self._build_sensors(
+            {"graph_ranges": "off"}
+        )
+        self.assertFalse(any(
+            isinstance(entity, sensor_mod.SeneyeRangeSensor)
+            for entity in added
+        ))
+        self.assertEqual(
+            self._build_numbers({"graph_ranges": "off"}, coordinator), {}
+        )
+        # Light-only device: no water lines, no numbers.
+        light = self._device(("par", "lux", "kelvin"))
+        _entry, coordinator, added = self._build_sensors({}, light)
+        self.assertFalse(any(
+            isinstance(entity, sensor_mod.SeneyeRangeSensor)
+            for entity in added
+        ))
+        self.assertEqual(self._build_numbers({}, coordinator, light), {})
+
+    def test_number_tweak_moves_line_and_pair_guard(self):
+        _entry, coordinator, added = self._build_sensors({})
+        lines = {
+            entity.entity_description.key: entity
+            for entity in added
+            if isinstance(entity, sensor_mod.SeneyeRangeSensor)
+        }
+        numbers = self._build_numbers({}, coordinator)
+        self.assertEqual(set(numbers), set(const.RANGE_LINE_KEYS))
+        self.assertEqual(numbers["temperature_safe_min"].native_value, 24.0)
+        self.assertEqual(
+            numbers["temperature_safe_min"]
+            ._attr_native_unit_of_measurement,
+            "°C",
+        )
+        self.assertEqual(
+            numbers["nh3_safe_max"]._attr_native_unit_of_measurement,
+            "ppm",
+        )
+        # Tweak: the constant line sensor follows immediately.
+        asyncio.run(
+            numbers["temperature_safe_min"].async_set_native_value(25.5)
+        )
+        self.assertEqual(lines["temperature_safe_min"].native_value, 25.5)
+        # Min at/above max is refused, line does not move.
+        HomeAssistantError = sys.modules[
+            "homeassistant.exceptions"
+        ].HomeAssistantError
+        with self.assertRaises(HomeAssistantError):
+            asyncio.run(
+                numbers["temperature_safe_min"].async_set_native_value(27.0)
+            )
+        with self.assertRaises(HomeAssistantError):
+            asyncio.run(
+                numbers["ph_safe_max"].async_set_native_value(7.0)
+            )
+        self.assertEqual(lines["temperature_safe_min"].native_value, 25.5)
+        # Out-of-bounds service values clamp to sane bounds.
+        asyncio.run(numbers["o2_safe_min"].async_set_native_value(999))
+        self.assertEqual(lines["o2_safe_min"].native_value, 20.0)
+
+    def test_number_restore_tweak_preset_switch_resets(self):
+        device = self._device()
+        coordinator = self._coordinator(device)
+        numbers = self._build_numbers({}, coordinator, device)
+        temp_min = numbers["temperature_safe_min"]
+        # Same preset restore: tweak comes back (canonical value,
+        # so a unit change since cannot corrupt it).
+        temp_min._last_state = types.SimpleNamespace(
+            attributes={"canonical_value": 25.5, "preset": "reef"}
+        )
+        asyncio.run(temp_min.async_added_to_hass())
+        self.assertEqual(temp_min.native_value, 25.5)
+        self.assertEqual(
+            temp_min.extra_state_attributes["canonical_value"], 25.5
+        )
+        # Preset switched since the tweak: preset values win.
+        coordinator2 = self._coordinator(device)
+        numbers2 = self._build_numbers(
+            {"graph_ranges": "freshwater"}, coordinator2, device
+        )
+        fresh_min = numbers2["temperature_safe_min"]
+        fresh_min._last_state = types.SimpleNamespace(
+            attributes={"canonical_value": 25.5, "preset": "reef"}
+        )
+        asyncio.run(fresh_min.async_added_to_hass())
+        self.assertEqual(fresh_min.native_value, 23.0)
+        # Corrupt restore data falls back to the preset.
+        coordinator3 = self._coordinator(device)
+        numbers3 = self._build_numbers({}, coordinator3, device)
+        bad = numbers3["ph_safe_min"]
+        bad._last_state = types.SimpleNamespace(
+            attributes={"canonical_value": "junk", "preset": "reef"}
+        )
+        asyncio.run(bad.async_added_to_hass())
+        self.assertEqual(bad.native_value, 7.8)
+
+    def test_dashboard_lines_only_when_entities_present(self):
+        base = {
+            key: f"sensor.reef_6_foot_{key}"
+            for key in dashboard_mod.READING_TITLES
+        }
+        with_lines = dict(base)
+        with_lines.update({
+            key: f"sensor.reef_6_foot_{key}"
+            for key in const.RANGE_LINE_KEYS
+        })
+
+        def cards_for(form, entities):
+            config = dashboard_mod.build_dashboard_config(
+                form, "entry-1",
+                [{"name": "Reef 6 Foot", "entities": entities}],
+            )
+            return [
+                card
+                for view in config["views"]
+                for card in view["cards"]
+                if card["type"] == "history-graph"
+            ]
+
+        # Seneye style: water graphs carry lines, light/NH4 do not.
+        cards = {c["title"]: c for c in cards_for("seneye", with_lines)}
+        temp_entities = cards["Temperature"]["entities"]
+        self.assertEqual(
+            [e["name"] for e in temp_entities],
+            ["Temperature", "Safe min", "Safe max"],
+        )
+        self.assertTrue(all(
+            e["color"] == dashboard_mod._RANGE_LINE_COLOR
+            for e in temp_entities[1:]
+        ))
+        self.assertEqual(
+            [e["name"] for e in cards["Ammonia (NH3)"]["entities"]],
+            ["Ammonia (NH3)", "Safe max"],
+        )
+        self.assertEqual(
+            [e["name"] for e in cards["Oxygen (O2)"]["entities"]],
+            ["Oxygen (O2)", "Safe min"],
+        )
+        for title in ("Ammonium (NH4)", "PAR", "Lux", "Kelvin"):
+            self.assertEqual(len(cards[title]["entities"]), 1, title)
+        # Grouped water graphs carry lines too.
+        grouped = {c["title"]: c for c in cards_for("grouped", with_lines)}
+        self.assertEqual(len(grouped["pH"]["entities"]), 3)
+        # Compact temperature graph carries its lines.
+        compact = cards_for("compact", with_lines)
+        self.assertEqual(len(compact[0]["entities"]), 3)
+        # Ranges off (no line entities resolved): plain graphs.
+        for card in cards_for("seneye", base):
+            self.assertEqual(len(card["entities"]), 1, card["title"])
+
+
+class SpectrumTests(unittest.TestCase):
+    """Light spectrum from seneye.me: isolated, optional, honest."""
+
+    def _device(self):
+        return api.SeneyeDevice(
+            device_id="1",
+            description="Reef 6 Foot",
+            type_code="3",
+            last_experiment=datetime.now(timezone.utc),
+            readings={
+                "temperature": api.Reading("temperature", curr=25.0),
+                "par": api.Reading("par", curr=42.0),
+                "lux": api.Reading("lux", curr=900.0),
+                "kelvin": api.Reading("kelvin", curr=11333.0),
+            },
+        )
+
+    def _reading(self):
+        return web_mod.SpectrumReading(
+            red=50, green=85, blue=100,
+            measured_at=datetime.now(timezone.utc),
+            kelvin_colour="#c5d6ff", source="par", source_value=42,
+        )
+
+    def _coordinator(self, entry, web_client=None, enabled=True):
+        device = self._device()
+
+        class CoreClient:
+            connection_method = "v1-basic"
+            auth_method = "basic"
+            endpoint = "v1"
+
+            async def async_fetch_devices(self):
+                return [device]
+
+        coordinator = coordinator_mod.SeneyeCoordinator(
+            FakeHass([entry]), entry, CoreClient(), 5,
+            spectrum_enabled=enabled, web_client=web_client,
+        )
+        coordinator.hass = FakeHass([entry])
+        return coordinator
+
+    def test_spectrum_failure_never_breaks_core(self):
+        class BrokenWeb:
+            calls = 0
+
+            async def async_fetch_spectrum(self, devices):
+                self.calls += 1
+                raise web_mod.SeneyeWebError("website changed hunter2")
+
+        async def run():
+            entry = FakeEntry()
+            broken = BrokenWeb()
+            coordinator = self._coordinator(entry, broken)
+            devices = await coordinator._async_update_data()
+            self.assertEqual(list(devices), ["1"])  # core fine
+            await coordinator._spectrum_task
+            self.assertEqual(coordinator.spectrum, {})
+            self.assertNotIn("hunter2", coordinator.spectrum_last_error)
+            # Backoff: immediate next poll does not retry website.
+            await coordinator._async_update_data()
+            self.assertEqual(broken.calls, 1)
+            self.assertGreater(
+                coordinator._spectrum_next_attempt,
+                datetime.now(timezone.utc),
+            )
+
+        asyncio.run(run())
+
+    def test_spectrum_success_and_throttle(self):
+        class GoodWeb:
+            calls = 0
+
+            async def async_fetch_spectrum(self, devices):
+                self.calls += 1
+                assert devices[0]["par"] == 42.0
+                return {"1": SpectrumTests._reading(self)}
+
+        async def run():
+            entry = FakeEntry()
+            good = GoodWeb()
+            coordinator = self._coordinator(entry, good)
+            await coordinator._async_update_data()
+            await coordinator._spectrum_task
+            self.assertEqual(coordinator.spectrum["1"].red, 50)
+            # Throttled: next core poll does not refetch website.
+            await coordinator._async_update_data()
+            self.assertEqual(good.calls, 1)
+
+        asyncio.run(run())
+
+    def test_option_off_no_web_calls_no_entities(self):
+        class ExplodingWeb:
+            async def async_fetch_spectrum(self, devices):
+                raise AssertionError("website must not be called")
+
+        async def run():
+            entry = FakeEntry(options={"spectrum": "off"})
+            coordinator = self._coordinator(
+                entry, ExplodingWeb(), enabled=False
+            )
+            devices = await coordinator._async_update_data()
+            self.assertEqual(list(devices), ["1"])
+            self.assertIsNone(coordinator._spectrum_task)
+
+        asyncio.run(run())
+        # Options flow saves through the validator; default on.
+        entry = FakeEntry(options={})
+        flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
+        created = asyncio.run(flow.async_step_init({"spectrum": "off"}))
+        self.assertEqual(created["data"]["spectrum"], "off")
+        created = asyncio.run(flow.async_step_init({"spectrum": "bad"}))
+        self.assertEqual(created["data"]["spectrum"], "on")
+        self.assertEqual(const.validate_spectrum(None), "on")
+
+    def test_spectrum_sensors_and_image(self):
+        device = self._device()
+        coordinator = types.SimpleNamespace(
+            data={"1": device},
+            spectrum={"1": self._reading()},
+            last_update_success=True,
+            async_add_listener=lambda callback: lambda: None,
+        )
+        entry = FakeEntry(options={})
+        entry.runtime_data = coordinator
+        added = []
+        asyncio.run(
+            sensor_mod.async_setup_entry(
+                FakeHass([entry]), entry, added.extend
+            )
+        )
+        spectrum = {
+            e.entity_description.key: e
+            for e in added
+            if isinstance(e, sensor_mod.SeneyeSpectrumSensor)
+        }
+        self.assertEqual(
+            {k: e.native_value for k, e in spectrum.items()},
+            {"light_red": 50, "light_green": 85, "light_blue": 100},
+        )
+        self.assertTrue(all(e.available for e in spectrum.values()))
+        self.assertEqual(
+            spectrum["light_red"].extra_state_attributes[
+                "kelvin_colour"
+            ],
+            "#c5d6ff",
+        )
+        # No spectrum data: sensors unavailable, not fake numbers.
+        coordinator.spectrum = {}
+        self.assertFalse(spectrum["light_red"].available)
+
+        coordinator.spectrum = {"1": self._reading()}
+        images = []
+        asyncio.run(
+            image_mod.async_setup_entry(
+                FakeHass([entry]), entry, images.extend
+            )
+        )
+        self.assertEqual(len(images), 1)
+        svg = asyncio.run(images[0].async_image()).decode()
+        self.assertIn("B 100%", svg)
+        self.assertEqual(images[0]._attr_content_type, "image/svg+xml")
+        # Option off: no image entities at all.
+        entry_off = FakeEntry(options={"spectrum": "off"})
+        entry_off.runtime_data = coordinator
+        images_off = []
+        asyncio.run(
+            image_mod.async_setup_entry(
+                FakeHass([entry_off]), entry_off, images_off.extend
+            )
+        )
+        self.assertEqual(images_off, [])
+
+    def test_dashboard_spectrum_cards(self):
+        entities = {
+            key: f"sensor.reef_6_foot_{key}"
+            for key in dashboard_mod.READING_TITLES
+        }
+        entities.update(
+            {
+                "light_red": "sensor.reef_6_foot_light_red",
+                "light_green": "sensor.reef_6_foot_light_green",
+                "light_blue": "sensor.reef_6_foot_light_blue",
+                "spectrum_curve": "image.reef_6_foot_light_spectrum",
+            }
+        )
+        devices = [{"name": "Reef 6 Foot", "entities": entities}]
+        for form in ("seneye", "grouped"):
+            config = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices
+            )
+            cards = [
+                card
+                for view in config["views"]
+                for card in view["cards"]
+            ]
+            picture = [
+                c for c in cards if c["type"] == "picture-entity"
+            ]
+            self.assertEqual(len(picture), 1, form)
+            self.assertEqual(
+                picture[0]["entity"],
+                "image.reef_6_foot_light_spectrum",
+            )
+            rgb = [
+                c for c in cards
+                if c.get("title") == "Light spectrum RGB"
+            ]
+            self.assertEqual(len(rgb), 1, form)
+            self.assertEqual(
+                [e["name"] for e in rgb[0]["entities"]],
+                ["Red", "Green", "Blue"],
+            )
+        # Without spectrum entities: no spectrum cards, rest intact.
+        plain = [{
+            "name": "Reef 6 Foot",
+            "entities": {
+                key: f"sensor.reef_6_foot_{key}"
+                for key in dashboard_mod.READING_TITLES
+            },
+        }]
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", plain
+        )
+        self.assertEqual(len(config["views"][0]["cards"]), 9)

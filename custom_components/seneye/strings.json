@@ -43,12 +43,25 @@
         "data": {
           "poll_interval_minutes": "Poll interval",
           "concentration_unit": "NH3 and O2 unit",
-          "nh4_unit": "NH4 unit",
           "temperature_unit": "Temperature unit",
-          "dashboard_form": "Dashboard"
+          "nh4_unit": "NH4 unit",
+          "nh4_decimals": "NH4 rounding (decimal places)",
+          "dashboard_form": "Dashboard",
+          "graph_ranges": "Graph ranges",
+          "spectrum": "Light spectrum"
         },
-        "description": "How often to ask the Seneye cloud for readings, the units for NH3, O2 and NH4, and the dashboard layout. The integration builds the dashboard itself and puts it in the sidebar — pick a form, nothing to set up in Home Assistant. Pick None to remove the generated dashboard. Readings only change every 30 minutes on the device, and the API is rate-limited, so 5 minutes is a good default. One request covers every tank. ppm and mg/L are the same number in water; seneye.me shows ppm. Seneye sends NH4 in ppb; pick ppm to divide by 1000 so NH4 reads 1:1 with NH3.",
-        "title": "Seneye options"
+        "description": "Units, NH4 rounding, graph ranges, light spectrum, poll interval and the dashboard layout. If option names ever show as raw keys after an update, restart Home Assistant once so it reloads the new labels.",
+        "title": "Seneye options",
+        "data_description": {
+          "poll_interval_minutes": "How often to ask the Seneye cloud for readings. Readings only change every 30 minutes on the device, and the API is rate-limited, so 5 minutes is a good default. One request covers every tank.",
+          "concentration_unit": "Unit for ammonia (NH3) and oxygen (O2). ppm and mg/L are the same number in water; seneye.me shows ppm.",
+          "temperature_unit": "Unit for the temperature reading. Seneye reports Celsius; Fahrenheit converts the value.",
+          "nh4_unit": "Unit for ammonium (NH4). Seneye sends ppb; pick ppm to divide by 1000 so NH4 reads 1:1 with NH3.",
+          "nh4_decimals": "Decimal places for the NH4 reading in ppb, for example 2 shows 52.12 ppb. In ppm mode three more places are added, so 2 shows 0.05212 ppm. The reading itself is rounded, so cards show the same number.",
+          "dashboard_form": "The integration builds the dashboard itself and puts it in the sidebar — pick a form, nothing to set up in Home Assistant. Pick None to remove the generated dashboard.",
+          "graph_ranges": "Safe-zone lines across the dashboard graphs for temperature, pH, ammonia (NH3) and oxygen (O2). Reef is the default. Each line can be tweaked on the tank's device page; picking a different preset resets the tweaks to that preset. Pick Off for no lines.",
+          "spectrum": "Red/green/blue light spectrum and the spectrum curve, from the seneye.me website (the official API sends no colour data). On by default for tanks reporting PAR or lux. This uses the website login and may break if Seneye changes the site; your other readings are never affected. Pick Off to never log in to the website."
+        }
       }
     }
   }

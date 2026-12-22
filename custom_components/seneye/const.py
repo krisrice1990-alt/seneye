@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.3.6"
+VERSION = "0.3.7"
 
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"  # noqa: S105 - config key name, not a secret
@@ -62,6 +62,30 @@ def validate_nh4_unit(value: object) -> str:
     """Return a safe NH4 unit from stored options."""
     return value if value in NH4_UNITS else DEFAULT_NH4_UNIT
 
+# NH4 rounding: decimal places shown in ppb. The value itself is
+# rounded (state and avg/max attributes), not just the display
+# hint, so cards reading the state see the same number. In ppm
+# mode three more places are added (ppm = ppb / 1000), so the
+# default 2 gives 14.49 ppb / 0.01449 ppm, as before.
+CONF_NH4_DECIMALS = "nh4_decimals"
+NH4_DECIMAL_CHOICES = (0, 1, 2, 3)
+DEFAULT_NH4_DECIMALS = 2
+NH4_DECIMAL_LABELS = {
+    0: "0 (52 ppb)",
+    1: "1 (52.1 ppb)",
+    2: "2 (52.12 ppb)",
+    3: "3 (52.123 ppb)",
+}
+
+
+def validate_nh4_decimals(value: object) -> int:
+    """Return a safe NH4 decimal-place pick from stored options."""
+    if isinstance(value, bool):
+        return DEFAULT_NH4_DECIMALS
+    if isinstance(value, str) and value.isdigit():
+        value = int(value)
+    return value if value in NH4_DECIMAL_CHOICES else DEFAULT_NH4_DECIMALS
+
 # Temperature unit. Seneye reports Celsius; Fahrenheit converts the
 # value. User picks in options.
 CONF_TEMPERATURE_UNIT = "temperature_unit"
@@ -90,3 +114,116 @@ DASHBOARD_FORM_LABELS = {
 def validate_dashboard_form(value: object) -> str:
     """Return a safe dashboard form from stored options."""
     return value if value in DASHBOARD_FORMS else DEFAULT_DASHBOARD_FORM
+
+# Graph ranges: safe-zone lines drawn across the dashboard graphs.
+# Home Assistant's history-graph card has no threshold or shaded
+# band option, so each line is a constant sensor overlaid on the
+# reading's graph (same unit, so they share one axis). Only water
+# readings get lines: NH4 safety depends on pH/temperature (NH3
+# already covers it) and PAR/LUX/Kelvin have no honest default.
+# Values are canonical: Celsius, pH, ppm. The number entities on
+# the device page let the user tweak each line; picking a
+# different preset resets the tweaks to that preset.
+CONF_GRAPH_RANGES = "graph_ranges"
+GRAPH_RANGE_PRESETS = ("reef", "freshwater", "off")
+DEFAULT_GRAPH_RANGES = "reef"
+GRAPH_RANGE_LABELS = {
+    "reef": "Reef",
+    "freshwater": "Freshwater",
+    "off": "Off (no range lines)",
+}
+
+# Reading key -> range line keys for that reading, in draw order.
+RANGE_LINES = {
+    "temperature": ("temperature_safe_min", "temperature_safe_max"),
+    "ph": ("ph_safe_min", "ph_safe_max"),
+    "nh3": ("nh3_safe_max",),
+    "o2": ("o2_safe_min",),
+}
+RANGE_LINE_KEYS = tuple(
+    line for lines in RANGE_LINES.values() for line in lines
+)
+# Range line key -> the reading it belongs to.
+RANGE_LINE_READING = {
+    line: reading for reading, lines in RANGE_LINES.items() for line in lines
+}
+
+# Preset line values, canonical units (Celsius / pH / ppm).
+# NH3 max 0.02 ppm is Seneye's own documented "safe" band edge.
+RANGE_PRESET_VALUES = {
+    "reef": {
+        "temperature_safe_min": 24.0,
+        "temperature_safe_max": 27.0,
+        "ph_safe_min": 7.8,
+        "ph_safe_max": 8.5,
+        "nh3_safe_max": 0.02,
+        "o2_safe_min": 6.5,
+    },
+    "freshwater": {
+        "temperature_safe_min": 23.0,
+        "temperature_safe_max": 26.0,
+        "ph_safe_min": 6.5,
+        "ph_safe_max": 7.5,
+        "nh3_safe_max": 0.02,
+        "o2_safe_min": 6.0,
+    },
+}
+
+# Sane bounds + step for the tweakable number entities, canonical
+# units. Temperature bounds/step are converted when the user
+# picked Fahrenheit.
+RANGE_LINE_BOUNDS = {
+    "temperature_safe_min": (0.0, 40.0, 0.1),
+    "temperature_safe_max": (0.0, 40.0, 0.1),
+    "ph_safe_min": (0.0, 14.0, 0.1),
+    "ph_safe_max": (0.0, 14.0, 0.1),
+    "nh3_safe_max": (0.0, 1.0, 0.001),
+    "o2_safe_min": (0.0, 20.0, 0.1),
+}
+
+# Min/max line pairs that must stay ordered (min below max).
+RANGE_LINE_PAIRS = (
+    ("temperature_safe_min", "temperature_safe_max"),
+    ("ph_safe_min", "ph_safe_max"),
+)
+
+
+def validate_graph_ranges(value: object) -> str:
+    """Return a safe graph-ranges pick from stored options."""
+    return value if value in GRAPH_RANGE_PRESETS else DEFAULT_GRAPH_RANGES
+
+
+def validate_range_value(line_key: str, value: object) -> float | None:
+    """Return a clamped canonical line value, or None if unusable.
+
+    Stored/restored data can be edited or corrupted; a bad value
+    must fall back to the preset, never crash setup or draw a
+    nonsense line.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if number != number or number in (float("inf"), float("-inf")):
+        return None
+    low, high, _step = RANGE_LINE_BOUNDS[line_key]
+    return max(low, min(high, number))
+
+
+# Light spectrum (red/green/blue %) from the seneye.me website.
+# The official API sends no colour data; the website dashboard
+# does, behind the normal website login. That route is unofficial
+# and may break if Seneye changes the site, so it can be turned
+# off; core readings never depend on it. Default on, but only
+# tanks reporting PAR/LUX ever fetch it.
+CONF_SPECTRUM = "spectrum"
+SPECTRUM_CHOICES = ("on", "off")
+DEFAULT_SPECTRUM = "on"
+SPECTRUM_LABELS = {
+    "on": "On (seneye.me website data)",
+    "off": "Off",
+}
+
+
+def validate_spectrum(value: object) -> str:
+    """Return a safe spectrum pick from stored options."""
+    return value if value in SPECTRUM_CHOICES else DEFAULT_SPECTRUM

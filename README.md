@@ -76,6 +76,8 @@ One device per tank, with the readings your model reports:
 | Oxygen (O2) | ppm or mg/L (options), calculated by Seneye |
 | Light | % |
 | Lux / PAR / Kelvin | Reef (or light upgrade) models |
+| Light red / Light green / Light blue | Spectrum %, from seneye.me (see Light spectrum below) |
+| Light spectrum | Spectrum curve picture, from seneye.me |
 | Status | Connected / Disconnected, with slide and status attributes |
 | Slide expires / Slide days left / Slide serial / Last reading | Diagnostic |
 | Maintenance active / Maintenance ends | Diagnostic, when Seneye reports a maintenance window |
@@ -96,9 +98,14 @@ Good to know:
 - **Units are in the integration options.** NH3 and O2:
   ppm (default, same as seneye.me) or mg/L, same number either
   way. NH4: ppb (default — that is what Seneye sends) or ppm
-  (ppb ÷ 1000, so NH4 reads 1:1 with NH3). Temperature: °C
-  (default) or °F. pH, light %, lux, PAR and Kelvin only come in
-  one unit.
+  (ppb ÷ 1000, so NH4 reads 1:1 with NH3). NH4 rounding is also
+  in the options: decimal places in ppb (default 2, so 52.12 ppb;
+  ppm mode adds three places, 0.05212 ppm). The reading itself is
+  rounded, so cards and attributes show the same number.
+  Temperature: °C (default) or °F. pH, light %, lux, PAR and
+  Kelvin only come in one unit. If option names show as raw keys
+  (like `nh4_unit`) after an update, restart Home Assistant once
+  so it reloads the new labels.
 - **pH and NH3 need an active slide.** Slides last about 30 days.
   When a slide expires or the wrong slide is fitted, pH and NH3 go
   *unavailable* instead of showing numbers you should not trust, and
@@ -188,19 +195,79 @@ Configure → Dashboard**:
 Changing the pick rebuilds the dashboard in the new layout. A tank
 added to your Seneye account gets its own tab automatically.
 
+### Graph ranges (safe-zone lines)
+
+The water graphs can show safe-zone lines across them, so you can
+see at a glance whether a reading is inside its safe range. Pick
+the preset in **Settings → Devices & services → Seneye →
+Configure → Graph ranges**:
+
+- **Reef** (default) — temperature 24–27 °C, pH 7.8–8.5,
+  ammonia (NH3) under 0.02 ppm, oxygen (O2) over 6.5 ppm.
+- **Freshwater** — temperature 23–26 °C, pH 6.5–7.5,
+  ammonia (NH3) under 0.02 ppm, oxygen (O2) over 6 ppm.
+- **Off** — no lines.
+
+Lines appear on the temperature, pH, NH3 and O2 graphs in the
+Seneye style and Grouped layouts (and on the Compact temperature
+graph). There are no lines for NH4, PAR, lux or Kelvin: NH4
+safety depends on pH and temperature (the NH3 line covers it),
+and light has no one safe range — it depends on your corals or
+plants and where the monitor sits.
+
+Want different numbers? Each line is a setting on the tank's
+device page (**Temperature safe min**, **pH safe max**, and so
+on, under Configuration). Change it there and the graph line
+moves. Your tweaks survive restarts; picking a different preset
+in the options resets every line to that preset.
+
+Good to know:
+
+- Home Assistant's built-in graph card cannot draw shaded bands,
+  so the safe zone is shown as lines (Safe min / Safe max), not
+  a shaded gradient. That needs a custom card, which this
+  integration does not bundle.
+- Lines start from when graph ranges were first enabled (or the
+  line was last changed). There is no backfill: the part of a
+  graph from before the lines existed has no line on it.
+
 Good to know:
 
 - Graphs come from Home Assistant's own history, so they build up
   from when the integration started running. Old history cannot be
   pulled out of Seneye — Seneye's API only sends current readings.
-- The light **spectrum curve** from seneye.me is not included:
-  Seneye's API sends no wavelength data, so it cannot be drawn
-  here. PAR, lux and Kelvin graphs are included.
+- The light **spectrum curve** is included (see below).
 - If you edit the generated dashboard yourself, it becomes yours:
   the integration stops updating it and will not delete it. To get
   the generated one back, delete your edited dashboard in
   **Settings → Dashboards**, then reload the integration or change
   the Dashboard pick.
+
+### Light spectrum (red/green/blue + curve)
+
+Seneye's official API sends no colour data at all — only Kelvin.
+The red/green/blue percentages behind seneye.me's spectrum curve
+live in the website's dashboard data, so this integration also
+logs in to seneye.me with the same account login you already
+gave it, and reads them from there. You get:
+
+- **Light red / Light green / Light blue** sensors (%)
+- A **Light spectrum** curve picture on the dashboard, drawn
+  the seneye.me way (400–700 nm, blue/green/red points), plus a
+  24-hour RGB history graph
+
+Pick it in **Settings → Devices & services → Seneye → Configure
+→ Light spectrum**. It is **on by default**, but only tanks
+reporting PAR or lux ever use it, and it is fetched at most
+every 30 minutes in the background.
+
+Honest catch: this is an **unofficial website route**. If
+Seneye changes the seneye.me site, spectrum can break until the
+integration catches up. When that happens the spectrum sensors
+and curve go *unavailable* and a warning is logged — **your
+core readings are never affected**, because they come from the
+official API on a separate path. Pick **Off** if you never want
+the integration to log in to the website.
 
 ## Coming from the YAML package?
 
@@ -279,6 +346,13 @@ The two controls use the same calls as the Seneye app:
 `POST /v2/sud/{device}/slide` with the slide code, and
 `POST /v2/sud/{device}/maintenance` to toggle maintenance mode.
 Nothing else on your Seneye account is changed.
+
+Light spectrum (when on) additionally logs in to seneye.me the
+same way a browser does and reads the dashboard widget data
+that carries the red/green/blue percentages. It is read-only,
+fetched at most every 30 minutes in the background, and fully
+isolated: any website failure only makes the spectrum entities
+unavailable.
 
 ## Support
 

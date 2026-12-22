@@ -14,23 +14,31 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.aiohttp_client import (
+    async_create_clientsession,
+    async_get_clientsession,
+)
 
 from .api import SeneyeClient
 from .const import (
     CONF_EMAIL,
     CONF_PASSWORD,
+    CONF_SPECTRUM,
     REQUEST_TIMEOUT,
     validate_poll_interval,
+    validate_spectrum,
 )
 from .coordinator import SeneyeCoordinator
 from .dashboard import async_remove_dashboard, async_schedule_dashboard_sync
+from .web import SeneyeWebClient
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [
     Platform.SENSOR,
+    Platform.IMAGE,
     Platform.BINARY_SENSOR,
+    Platform.NUMBER,
     Platform.SWITCH,
     Platform.TEXT,
 ]
@@ -57,8 +65,33 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     # No email in this line: debug logs get pasted into bug reports.
     _LOGGER.debug("Setting up Seneye, polling every %d min", poll_minutes)
-    coordinator = SeneyeCoordinator(hass, entry, client, poll_minutes)
+    spectrum_enabled = (
+        validate_spectrum(entry.options.get(CONF_SPECTRUM)) == "on"
+    )
+    # Spectrum comes from the seneye.me website login, which needs
+    # its own cookie jar; core API polling keeps the shared session.
+    # Off means no website session is ever created.
+    web_client = (
+        SeneyeWebClient(
+            async_create_clientsession(hass),
+            email.strip(),
+            password,
+            timeout=REQUEST_TIMEOUT,
+        )
+        if spectrum_enabled
+        else None
+    )
+    coordinator = SeneyeCoordinator(
+        hass,
+        entry,
+        client,
+        poll_minutes,
+        spectrum_enabled=spectrum_enabled,
+        web_client=web_client,
+    )
 
+    # Close the website session even if setup fails below.
+    entry.async_on_unload(coordinator.async_close)
     # Raises ConfigEntryNotReady if the cloud is unreachable at
     # startup (HA retries), ConfigEntryAuthFailed if the login is
     # rejected (HA asks the user to re-enter it).
@@ -90,6 +123,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     _LOGGER.debug("Unloading Seneye")
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    coordinator = getattr(entry, "runtime_data", None)
+    if coordinator is not None:
+        await coordinator.async_close()
     if unload_ok:
         entry.runtime_data = None
     return unload_ok
