@@ -187,7 +187,9 @@ means two pollers against a rate-limited API.
 
 Your password is never written to the log, and the diagnostics file
 has your email and password removed, along with tank names and slide
-serials. Check the log before posting anyway, as with any log.
+serials. The diagnostics tool also lists the field names Seneye
+sent for each device, names only, so missing readings can be found.
+Check the log before posting anyway, as with any log.
 
 <details>
 <summary>Manual logger setup (only if the integration will not start)</summary>
