@@ -28,8 +28,10 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .api import SLIDE_READINGS, SeneyeDevice
 from .const import (
     CONF_CONCENTRATION_UNIT,
+    CONF_NH4_UNIT,
     CONF_TEMPERATURE_UNIT,
     validate_concentration_unit,
+    validate_nh4_unit,
     validate_temperature_unit,
 )
 from .coordinator import SeneyeCoordinator
@@ -71,7 +73,8 @@ READING_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
         key="nh4",
         name="Ammonium (NH4)",
         state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement="mg/L",
+        # Seneye sends NH4 in ppb; options can switch to ppm.
+        native_unit_of_measurement="ppb",
         precision=2,
     ),
     SeneyeReadingDescription(
@@ -136,15 +139,24 @@ async def async_setup_entry(
     temperature_unit = validate_temperature_unit(
         entry.options.get(CONF_TEMPERATURE_UNIT)
     )
+    nh4_unit = validate_nh4_unit(entry.options.get(CONF_NH4_UNIT))
 
     def with_unit(
         description: SeneyeReadingDescription,
     ) -> SeneyeReadingDescription:
-        # NH3/NH4/O2: ppm or mg/L, same number either way.
-        if description.key in ("nh3", "nh4", "o2"):
+        # NH3/O2: ppm or mg/L, same number either way.
+        if description.key in ("nh3", "o2"):
             return replace(
                 description,
                 native_unit_of_measurement=concentration_unit,
+            )
+        # NH4: Seneye sends ppb; ppm divides by 1000 (see _convert)
+        # and needs more decimals (14.49 ppb = 0.01449 ppm).
+        if description.key == "nh4":
+            return replace(
+                description,
+                native_unit_of_measurement=nh4_unit,
+                precision=5 if nh4_unit == "ppm" else 2,
             )
         if description.key == "temperature":
             return replace(
@@ -243,7 +255,11 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
         return True
 
     def _convert(self, value: float | None) -> float | None:
-        """Seneye reports Celsius; convert only if user picked °F."""
+        """Convert only where the picked unit changes the number.
+
+        Seneye reports Celsius (°F converts) and NH4 in ppb
+        (ppm divides by 1000). Everything else passes through raw.
+        """
         if value is None:
             return None
         if (
@@ -252,6 +268,11 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
             == UnitOfTemperature.FAHRENHEIT
         ):
             return value * 9 / 5 + 32
+        if (
+            self.entity_description.key == "nh4"
+            and self.entity_description.native_unit_of_measurement == "ppm"
+        ):
+            return value / 1000
         return value
 
     @property

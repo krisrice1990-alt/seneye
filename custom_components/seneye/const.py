@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.3.4"
+VERSION = "0.3.5"
 
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"  # noqa: S105 - config key name, not a secret
@@ -38,7 +38,7 @@ def validate_poll_interval(value: object) -> int:
         min(MAX_POLL_INTERVAL_MINUTES, minutes),
     )
 
-# NH3/NH4/O2 concentration unit. seneye.me shows ppm; mg/L is the
+# NH3/O2 concentration unit. seneye.me shows ppm; mg/L is the
 # same number in water (1 mg/L = 1 ppm), so this only changes the
 # label, never the value. User picks in options.
 CONF_CONCENTRATION_UNIT = "concentration_unit"
@@ -49,6 +49,18 @@ DEFAULT_CONCENTRATION_UNIT = "ppm"
 def validate_concentration_unit(value: object) -> str:
     """Return a safe concentration unit from stored options."""
     return value if value in CONCENTRATION_UNITS else DEFAULT_CONCENTRATION_UNIT
+
+# NH4 unit. Seneye sends NH4 in ppb, so ppb (the default) shows the
+# raw number; ppm divides by 1000 so NH4 reads 1:1 with NH3.
+# User picks in options.
+CONF_NH4_UNIT = "nh4_unit"
+NH4_UNITS = ("ppb", "ppm")
+DEFAULT_NH4_UNIT = "ppb"
+
+
+def validate_nh4_unit(value: object) -> str:
+    """Return a safe NH4 unit from stored options."""
+    return value if value in NH4_UNITS else DEFAULT_NH4_UNIT
 
 # Temperature unit. Seneye reports Celsius; Fahrenheit converts the
 # value. User picks in options.

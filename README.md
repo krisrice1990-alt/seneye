@@ -72,7 +72,7 @@ One device per tank, with the readings your model reports:
 | Temperature | °C |
 | pH | Needs an active slide |
 | Ammonia (NH3) | ppm or mg/L (options), needs an active slide |
-| Ammonium (NH4) | ppm or mg/L (options), calculated by Seneye |
+| Ammonium (NH4) | ppb or ppm (options; Seneye sends ppb, ppm = ppb ÷ 1000), calculated by Seneye |
 | Oxygen (O2) | ppm or mg/L (options), calculated by Seneye |
 | Light | % |
 | Lux / PAR / Kelvin | Reef (or light upgrade) models |
@@ -93,10 +93,12 @@ Good to know:
 - **Readings update every 30 minutes** on the device. Polling faster
   does not make fresher data. Default poll is 5 minutes (adjustable
   3–30 in the integration options); one request covers all tanks.
-- **Units are in the integration options.** NH3, NH4 and O2:
+- **Units are in the integration options.** NH3 and O2:
   ppm (default, same as seneye.me) or mg/L, same number either
-  way. Temperature: °C (default) or °F. pH, light %, lux, PAR and
-  Kelvin only come in one unit.
+  way. NH4: ppb (default — that is what Seneye sends) or ppm
+  (ppb ÷ 1000, so NH4 reads 1:1 with NH3). Temperature: °C
+  (default) or °F. pH, light %, lux, PAR and Kelvin only come in
+  one unit.
 - **pH and NH3 need an active slide.** Slides last about 30 days.
   When a slide expires or the wrong slide is fitted, pH and NH3 go
   *unavailable* instead of showing numbers you should not trust, and

@@ -208,6 +208,10 @@ def _install_stubs():
             self.coordinator = coordinator
 
         @property
+        def unique_id(self):
+            return getattr(self, "_attr_unique_id", None)
+
+        @property
         def available(self):
             return self.coordinator.last_update_success
 
@@ -532,6 +536,100 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(const.validate_concentration_unit(None), "ppm")
         self.assertEqual(const.validate_temperature_unit("°F"), "°F")
         self.assertEqual(const.validate_temperature_unit("bad"), "°C")
+        self.assertEqual(const.validate_nh4_unit("ppb"), "ppb")
+        self.assertEqual(const.validate_nh4_unit("ppm"), "ppm")
+        self.assertEqual(const.validate_nh4_unit("bad"), "ppb")
+        self.assertEqual(const.validate_nh4_unit(None), "ppb")
+
+    def test_nh4_unit_option_ppb_raw_ppm_divides(self):
+        # Seneye sends NH4 in ppb. Default ppb shows the raw number;
+        # ppm divides by 1000 (curr and avg/max attributes), so NH4
+        # reads 1:1 with NH3. NH3 itself must not move either way.
+        device = api.SeneyeDevice(
+            device_id="1",
+            description="Tank",
+            type_code="3",
+            last_experiment=datetime.now(timezone.utc),
+            readings={
+                "nh3": api.Reading("nh3", curr=0.014, avg=0.015),
+                "nh4": api.Reading(
+                    "nh4", curr=14.49, avg=15.0, max_value=20.0
+                ),
+            },
+        )
+
+        def build(options):
+            entry = FakeEntry(options=options)
+            coordinator = types.SimpleNamespace(
+                data={"1": device},
+                last_update_success=True,
+                async_add_listener=lambda callback: lambda: None,
+            )
+            entry.runtime_data = coordinator
+            added = []
+            asyncio.run(
+                sensor_mod.async_setup_entry(
+                    FakeHass([entry]), entry, added.extend
+                )
+            )
+            return {
+                entity.entity_description.key: entity
+                for entity in added
+                if isinstance(entity, sensor_mod.SeneyeReadingSensor)
+            }
+
+        # No option stored: ppb default, raw number, precision 2.
+        sensors = build({})
+        nh4 = sensors["nh4"]
+        self.assertEqual(
+            nh4.entity_description.native_unit_of_measurement, "ppb"
+        )
+        self.assertEqual(nh4._attr_suggested_display_precision, 2)
+        self.assertEqual(nh4.native_value, 14.49)
+        self.assertEqual(nh4.extra_state_attributes["avg"], 15.0)
+        self.assertEqual(nh4.extra_state_attributes["max_value"], 20.0)
+        nh3 = sensors["nh3"]
+        self.assertEqual(
+            nh3.entity_description.native_unit_of_measurement, "ppm"
+        )
+        self.assertEqual(nh3.native_value, 0.014)
+
+        # ppm picked: value/1000 everywhere, precision 5, NH3 same.
+        sensors = build({"nh4_unit": "ppm"})
+        nh4 = sensors["nh4"]
+        self.assertEqual(
+            nh4.entity_description.native_unit_of_measurement, "ppm"
+        )
+        self.assertEqual(nh4._attr_suggested_display_precision, 5)
+        self.assertAlmostEqual(nh4.native_value, 0.01449)
+        self.assertAlmostEqual(
+            nh4.extra_state_attributes["avg"], 0.015
+        )
+        self.assertAlmostEqual(
+            nh4.extra_state_attributes["max_value"], 0.02
+        )
+        nh3 = sensors["nh3"]
+        self.assertEqual(
+            nh3.entity_description.native_unit_of_measurement, "ppm"
+        )
+        self.assertEqual(nh3.native_value, 0.014)
+        self.assertEqual(nh3.extra_state_attributes["avg"], 0.015)
+
+        # Bad stored option falls back to ppb, never crashes.
+        sensors = build({"nh4_unit": "bad"})
+        self.assertEqual(sensors["nh4"].native_value, 14.49)
+
+        # Options flow saves the pick through the validator.
+        entry = FakeEntry(options={"nh4_unit": "ppm"})
+        flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
+        created = asyncio.run(
+            flow.async_step_init({"nh4_unit": "ppm"})
+        )
+        self.assertEqual(created["data"]["nh4_unit"], "ppm")
+        created = asyncio.run(
+            flow.async_step_init({"nh4_unit": "bad"})
+        )
+        self.assertEqual(created["data"]["nh4_unit"], "ppb")
 
     def test_coordinator_no_devices_backs_off(self):
         class EmptyClient:

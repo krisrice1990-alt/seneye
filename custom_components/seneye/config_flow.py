@@ -50,14 +50,17 @@ from .const import (
     CONCENTRATION_UNITS,
     CONF_CONCENTRATION_UNIT,
     CONF_EMAIL,
+    CONF_NH4_UNIT,
     CONF_PASSWORD,
     CONF_TEMPERATURE_UNIT,
     DOMAIN,
+    NH4_UNITS,
     TEMPERATURE_UNITS,
     MAX_POLL_INTERVAL_MINUTES,
     MIN_POLL_INTERVAL_MINUTES,
     REQUEST_TIMEOUT,
     validate_concentration_unit,
+    validate_nh4_unit,
     validate_poll_interval,
     validate_temperature_unit,
 )
@@ -381,6 +384,9 @@ class SeneyeOptionsFlow(OptionsFlow):
                     CONF_TEMPERATURE_UNIT: validate_temperature_unit(
                         user_input.get(CONF_TEMPERATURE_UNIT)
                     ),
+                    CONF_NH4_UNIT: validate_nh4_unit(
+                        user_input.get(CONF_NH4_UNIT)
+                    ),
                 }
             )
         current = validate_poll_interval(
@@ -391,6 +397,9 @@ class SeneyeOptionsFlow(OptionsFlow):
         )
         current_temp_unit = validate_temperature_unit(
             self._seneye_entry.options.get(CONF_TEMPERATURE_UNIT)
+        )
+        current_nh4_unit = validate_nh4_unit(
+            self._seneye_entry.options.get(CONF_NH4_UNIT)
         )
         return self.async_show_form(
             step_id="init",
@@ -420,6 +429,14 @@ class SeneyeOptionsFlow(OptionsFlow):
                     ): SelectSelector(
                         SelectSelectorConfig(
                             options=list(TEMPERATURE_UNITS),
+                            mode=SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    vol.Required(
+                        CONF_NH4_UNIT, default=current_nh4_unit
+                    ): SelectSelector(
+                        SelectSelectorConfig(
+                            options=list(NH4_UNITS),
                             mode=SelectSelectorMode.DROPDOWN,
                         )
                     ),
