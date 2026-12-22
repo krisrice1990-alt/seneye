@@ -358,6 +358,14 @@ def _install_stubs():
         add_extra_js_url=lambda hass, url: hass.extra_js.append(url),
     )
 
+    def _async_call_later(hass, delay, callback):
+        hass.call_later.append((delay, callback))
+
+    _module(
+        "homeassistant.helpers.event",
+        async_call_later=_async_call_later,
+    )
+
     class NumberMode(enum.Enum):
         BOX = "box"
         SLIDER = "slider"
@@ -485,6 +493,7 @@ class FakeHass:
     def __init__(self, entries=None):
         self.config_entries = FakeConfigEntries(entries)
         self.data = {}
+        self.call_later = []
 
 
 class WiringTests(unittest.TestCase):
@@ -1610,10 +1619,15 @@ class DashboardTests(unittest.TestCase):
         # frontend extra JS, lovelace dashboard) must be declared,
         # and async_setup needs a CONFIG_SCHEMA.
         manifest = json.loads((COMPONENT / "manifest.json").read_text())
+        # frontend/http are hard dependencies so both are set
+        # up before Seneye registers its card JS; lovelace is
+        # after-only (resource registration retries if absent).
         self.assertEqual(
-            manifest["after_dependencies"],
-            ["frontend", "http", "lovelace"],
+            manifest["dependencies"], ["frontend", "http"]
         )
+        self.assertEqual(manifest["after_dependencies"], ["lovelace"])
+        self.assertEqual(manifest["version"], "0.5.2")
+        self.assertEqual(const.VERSION, "0.5.2")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -1650,9 +1664,16 @@ class DashboardTests(unittest.TestCase):
             self.assertIn(token, js)
         self.assertNotIn('language: "auto"', js)
         self.assertNotIn('c.language || "auto"', js)
+        # HA 2026.8+ scoped registry: defining must wait for
+        # <home-assistant>, not run at module load.
+        self.assertIn("defineSeneyeCards", js)
+        self.assertIn(
+            'customElements.whenDefined("home-assistant")', js
+        )
+        self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.1",
+            "/seneye-card/seneye-card.js?v=0.5.2",
         )
 
         registered = []
@@ -1661,26 +1682,121 @@ class DashboardTests(unittest.TestCase):
             async def async_register_static_paths(self, configs):
                 registered.extend(configs)
 
+        class _Resources:
+            loaded = True
+
+            def __init__(self, items=None):
+                self.items = list(items or [])
+                self.created = []
+                self.updated = []
+                self.deleted = []
+
+            def async_items(self):
+                return list(self.items)
+
+            async def async_create_item(self, data):
+                self.created.append(data)
+                item = {"id": "new", **data}
+                self.items.append(item)
+                return item
+
+            async def async_update_item(self, item_id, data):
+                self.updated.append((item_id, data))
+
+            async def async_delete_item(self, item_id):
+                self.deleted.append(item_id)
+
+        class _Lovelace:
+            mode = "storage"
+
+            def __init__(self, resources):
+                self.resources = resources
+
         hass = FakeHass()
         hass.http = _Http()
         hass.extra_js = []
+        resources = _Resources()
+        hass.data["lovelace"] = _Lovelace(resources)
+        self.assertTrue(
+            asyncio.run(frontend_mod.async_register_card(hass))
+        )
+        # Static path serves the card FOLDER at the URL prefix
+        # (documented shape), not a single file.
+        self.assertEqual(len(registered), 1)
+        self.assertEqual(registered[0].url_path, "/seneye-card")
+        self.assertTrue(registered[0].path.endswith("frontend"))
+        self.assertEqual(
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.2"]
+        )
+        # Lovelace module resource created for dashboards.
+        self.assertEqual(
+            resources.created,
+            [{"res_type": "module",
+              "url": "/seneye-card/seneye-card.js?v=0.5.2"}],
+        )
+        # Second call: static path once per run, no duplicate
+        # resource (extra-JS stub appends; real HA dedupes).
         self.assertTrue(
             asyncio.run(frontend_mod.async_register_card(hass))
         )
         self.assertEqual(len(registered), 1)
-        self.assertEqual(
-            registered[0].url_path, "/seneye-card/seneye-card.js"
-        )
-        self.assertTrue(registered[0].path.endswith("seneye-card.js"))
-        self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.1"]
-        )
-        # Second call is a no-op (once per HA run).
+        self.assertEqual(len(resources.created), 1)
+
+        # Stale resource from an older version is updated in
+        # place, duplicates removed.
+        hass2 = FakeHass()
+        hass2.http = _Http()
+        hass2.extra_js = []
+        stale = _Resources([
+            {"id": "a", "res_type": "module",
+             "url": "/seneye-card/seneye-card.js?v=0.5.1"},
+            {"id": "b", "res_type": "module",
+             "url": "/seneye-card/seneye-card.js?v=0.5.0"},
+            {"id": "c", "res_type": "module",
+             "url": "/hacsfiles/other/other.js"},
+        ])
+        hass2.data["lovelace"] = _Lovelace(stale)
         self.assertTrue(
-            asyncio.run(frontend_mod.async_register_card(hass))
+            asyncio.run(frontend_mod.async_register_card(hass2))
         )
-        self.assertEqual(len(registered), 1)
-        self.assertEqual(len(hass.extra_js), 1)
+        self.assertEqual(
+            stale.updated,
+            [("a", {"res_type": "module",
+                     "url": "/seneye-card/seneye-card.js?v=0.5.2"})],
+        )
+        self.assertEqual(stale.deleted, ["b"])
+        self.assertEqual(stale.created, [])
+
+        # Lovelace not ready yet: extra-JS still registered and
+        # a resource retry is scheduled, never raises.
+        hass3 = FakeHass()
+        hass3.http = _Http()
+        hass3.extra_js = []
+        self.assertTrue(
+            asyncio.run(frontend_mod.async_register_card(hass3))
+        )
+        self.assertEqual(len(hass3.extra_js), 1)
+        self.assertEqual(len(hass3.call_later), 1)
+        self.assertEqual(hass3.call_later[0][0], 5)
+        # Retry once Lovelace appears registers the resource.
+        late = _Resources()
+        hass3.data["lovelace"] = _Lovelace(late)
+        asyncio.run(hass3.call_later[0][1]())
+        self.assertEqual(len(late.created), 1)
+
+        # YAML resource mode: no write attempted, no retry.
+        hass4 = FakeHass()
+        hass4.http = _Http()
+        hass4.extra_js = []
+        # YAML mode collection is not writable in real HA.
+        lovelace_yaml = _Lovelace(object())
+        lovelace_yaml.mode = "yaml"
+        hass4.data["lovelace"] = lovelace_yaml
+        self.assertTrue(
+            asyncio.run(frontend_mod.async_register_card(hass4))
+        )
+        self.assertEqual(hass4.call_later, [])
+
         # No http component: guarded False, never raises.
         bare = FakeHass()
         self.assertFalse(

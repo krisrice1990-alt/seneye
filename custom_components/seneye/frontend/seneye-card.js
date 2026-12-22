@@ -1218,25 +1218,48 @@ const SENEYE_CARDS = [
     { reading: "temperature" }],
 ];
 
-for (const [tag, kind, , , stubExtra] of SENEYE_CARDS) {
-  const editorTag = `${tag}-editor`;
-  if (!customElements.get(tag)) {
-    customElements.define(tag,
-      seneyeCardClass(kind, editorTag, stubExtra));
+// HA 2026.8+ installs a scoped custom-element registry while
+// the frontend boots. A module loaded early (extra-JS URL)
+// that defines elements immediately registers them in the
+// wrong registry, and dashboards then fail with "Custom
+// element doesn't exist" / Configuration error. Defer defining
+// until <home-assistant> exists (registry installed), looking
+// up the global customElements fresh at define time. The
+// timeout is only a fallback for non-HA pages (demo HTML);
+// inside HA the whenDefined path fires first. The Lovelace
+// resource load path runs after boot and defines at once.
+let seneyeCardsDefined = false;
+function defineSeneyeCards() {
+  if (seneyeCardsDefined) return;
+  seneyeCardsDefined = true;
+  for (const [tag, kind, , , stubExtra] of SENEYE_CARDS) {
+    const editorTag = `${tag}-editor`;
+    if (!customElements.get(tag)) {
+      customElements.define(tag,
+        seneyeCardClass(kind, editorTag, stubExtra));
+    }
+    if (!customElements.get(editorTag)) {
+      customElements.define(editorTag, seneyeEditorClass(kind));
+    }
   }
-  if (!customElements.get(editorTag)) {
-    customElements.define(editorTag, seneyeEditorClass(kind));
+  window.customCards = window.customCards || [];
+  for (const [tag, , name, description] of SENEYE_CARDS) {
+    if (!window.customCards.some((card) => card.type === tag)) {
+      window.customCards.push({
+        type: tag,
+        name,
+        description,
+        preview: true,
+        documentationURL: "https://github.com/krisrice1990-alt/seneye",
+      });
+    }
   }
 }
-window.customCards = window.customCards || [];
-for (const [tag, , name, description] of SENEYE_CARDS) {
-  if (!window.customCards.some((card) => card.type === tag)) {
-    window.customCards.push({
-      type: tag,
-      name,
-      description,
-      preview: true,
-      documentationURL: "https://github.com/krisrice1990-alt/seneye",
-    });
-  }
+if (customElements.get("home-assistant")) {
+  defineSeneyeCards();
+} else {
+  customElements.whenDefined("home-assistant")
+    .then(defineSeneyeCards)
+    .catch(defineSeneyeCards);
+  setTimeout(defineSeneyeCards, 10000);
 }

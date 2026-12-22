@@ -20,8 +20,8 @@ account. No YAML, no Node-RED, no copying templates.
 A tester has confirmed readings, the automatic dashboard, the
 graph range lines and the light spectrum curve working on a
 real Reef tank (Home Assistant 2026.12.3). The separate Lux
-spectrum, safety blueprints, device triggers and the v0.5.0
-custom card have not been
+spectrum, safety blueprints, device triggers and the v0.5.2
+custom cards have not been
 confirmed on real hardware yet, and neither have the
 Maintenance switch and Activate slide controls.
 
@@ -267,9 +267,24 @@ covers the same options for hand-made cards:
   Polish, Japanese or Chinese for the card labels, English
   fallback. Integration settings stay English for now.
 
-The cards are new in v0.5.0 and not yet confirmed on a real
-Home Assistant — if they do not render, pick Seneye style
-above and report it with logs.
+The cards are new in v0.5.0. v0.5.1 could show
+**Configuration error** on the card dashboard (the card
+JavaScript was not loading into dashboards); v0.5.2 fixes the
+loading — the integration now registers the card as a
+Lovelace resource as well as serving it, and the card waits
+for Home Assistant's frontend before registering itself.
+
+**Card shows Configuration error / "Custom element doesn't
+exist"?** Update to v0.5.2 or newer, restart Home Assistant,
+then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
+companion app, clear the frontend cache or force-close and
+reopen) so the old cached page is dropped. Check
+**Settings → Dashboards → ⋮ → Resources** lists
+`/seneye-card/seneye-card.js?v=0.5.2` as a JavaScript module
+— the integration adds it automatically in storage mode; if
+your resources are in YAML mode, add that URL by hand with
+type `module`. Still broken? Pick Seneye style above as a
+fallback and report it with logs.
 
 ### Dashboard settings
 

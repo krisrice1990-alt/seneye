@@ -2,8 +2,6 @@
   "domain": "seneye",
   "name": "Seneye",
   "after_dependencies": [
-    "frontend",
-    "http",
     "lovelace"
   ],
   "categories": [
@@ -17,10 +15,14 @@
   "connectivity": [
     "cloud"
   ],
+  "dependencies": [
+    "frontend",
+    "http"
+  ],
   "documentation": "https://github.com/krisrice1990-alt/seneye",
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/krisrice1990-alt/seneye/issues",
   "requirements": [],
-  "version": "0.5.1"
+  "version": "0.5.2"
 }
