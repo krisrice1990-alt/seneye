@@ -1652,7 +1652,7 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn('c.language || "auto"', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.0",
+            "/seneye-card/seneye-card.js?v=0.5.1",
         )
 
         registered = []
@@ -1673,7 +1673,7 @@ class DashboardTests(unittest.TestCase):
         )
         self.assertTrue(registered[0].path.endswith("seneye-card.js"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.0"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.1"]
         )
         # Second call is a no-op (once per HA run).
         self.assertTrue(
