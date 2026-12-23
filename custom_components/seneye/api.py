@@ -131,7 +131,10 @@ READING_KEYS = (
 )
 
 # pH and free ammonia come from the consumable slide; when the slide
-# is expired or wrong those readings stop being recorded.
+# is expired or wrong those readings stop being recorded. NH4/O2
+# are calculated by Seneye (README), but nothing here or in the
+# tests shows that calculation is slide-fed, so they are not in
+# this tuple and are not slide-gated.
 SLIDE_READINGS = ("ph", "nh3")
 
 # (endpoint, auth) combinations in fallback order.
@@ -151,9 +154,12 @@ SUPPLEMENT_COOLDOWN_SECONDS = 3600
 MAX_RESPONSE_BYTES = 1_000_000
 MAX_DEVICES = 100
 
-# Readings are recorded every 30 minutes. After two hours without a
-# new experiment, the last values are stale even if the cloud still
-# reports the monitor as connected.
+# Slide experiments are recorded every 30 minutes. After two hours
+# without a new experiment, the slide readings (pH/NH3) are stale
+# even if the cloud still reports the monitor as connected. An old
+# last_experiment alone does not make the other readings stale:
+# issue #1 showed temperature curr still updating in successful
+# polls after the slide (and its experiment time) stopped.
 STALE_AFTER = timedelta(hours=2)
 
 # Broad physical plausibility ranges. These are deliberately wider

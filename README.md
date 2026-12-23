@@ -95,7 +95,9 @@ One device per tank, with the readings your model reports:
 | Activate slide | Text — type the code from a new slide packet to activate it on that tank |
 | Disconnected / Out of water / Wrong slide / Slide expired / Stale readings | Problem sensors — on means attention needed |
 
-Reading sensors carry `trend`, `avg`, `status`, `critical_in`, and
+Reading sensors carry `last_experiment`, `reading_age_minutes`, and
+`stale` attributes (unknown when Seneye does not report the experiment
+time), plus `trend`, `avg`, `status`, `critical_in`, and
 `advises` attributes where Seneye provides them — everything the
 community YAML package exposed, plus NH4, O2, lux, PAR, Kelvin,
 proper problem sensors, and multiple tanks without duplicating YAML.
@@ -119,10 +121,15 @@ Good to know:
 - **pH and NH3 need an active slide.** Slides last about 30 days.
   When a slide expires or the wrong slide is fitted, pH and NH3 go
   *unavailable* instead of showing numbers you should not trust, and
-  the Slide expired / Wrong slide problem sensor turns on.
-- If a monitor disconnects, is out of water, or its last reading is
-  more than two hours old, readings go unavailable and the matching
-  problem sensor turns on. Nothing ever shows a fake value.
+  the Slide expired / Wrong slide problem sensor turns on. The same
+  applies when the last slide experiment is more than two hours old.
+  Temperature, light and the other non-slide readings keep showing
+  the values from the latest successful poll even then; their
+  `last_experiment` / `reading_age_minutes`
+  attributes show how old the slide experiment is.
+- If a monitor is known to be disconnected or out of water, readings
+  go unavailable and the matching problem sensor turns on, so an old
+  payload never looks live. Nothing ever shows a fake value.
 - A tank added to your Seneye account appears automatically on the
   next poll. Any other Seneye device on the account appears too,
   with whatever readings it reports.
@@ -677,9 +684,12 @@ logger:
   login, not a forum or app-store account.
 - **"That account has no Seneye devices"** — the monitor is not on
   this account yet, or has never uploaded. Check seneye.me first.
-- **Readings look old** — check Last reading. The device records
+- **Readings look old** — check Last reading and each reading's
+  `reading_age_minutes` attribute. The slide experiment records
   every 30 minutes, and only while it is uploading (Web Server
-  online, or Seneye app running).
+  online, or Seneye app running). An expired slide stops that
+  experiment time advancing and makes pH/NH3 unavailable, but
+  temperature and the other readings still show.
 - **pH/NH3 unavailable** — slide expired or wrong slide. Check the
   Slide expires / Slide days left sensors and the problem sensors.
 - **Everything unavailable** — Seneye cloud or your internet is down,

@@ -392,21 +392,28 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
             return False
         if reading.curr is None:
             return False
-        # A disconnected monitor's last values are stale, and pH/NH3
-        # stop being recorded when the slide expires or is wrong.
-        # Show unavailable rather than a number nobody should trust.
-        # Only a known problem blocks the reading: an unreported
+        # A known disconnected / out-of-water monitor's payload is
+        # its last values, not live data: hide every reading.
+        # Only a known problem blocks a reading: an unreported
         # flag is unknown on its own entity/attributes, and the
         # reported reading itself is still real data.
         if (
             device.disconnected is True
             or device.out_of_water is True
-            or device.is_stale() is True
         ):
             return False
-        if (
-            self.entity_description.key in SLIDE_READINGS
-            and device.slide_problem() is True
+        # Issue #1: last_experiment is the slide experiment time.
+        # When the slide expires it stops advancing, but a
+        # successful poll still carries current temperature/light
+        # (etc.) curr values. An old last_experiment must not hide
+        # those non-slide readings; their age attributes below
+        # disclose the experiment time instead of inventing
+        # freshness. pH/NH3 do come from that slide experiment, so
+        # they stay gated on a known slide problem and on a known
+        # stale experiment.
+        if self.entity_description.key in SLIDE_READINGS and (
+            device.slide_problem() is True
+            or device.is_stale() is True
         ):
             return False
         return True
@@ -444,10 +451,36 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
+        device = self.device
         reading = self._reading
-        if reading is None:
+        if device is None or reading is None:
             return {}
-        attributes: dict[str, Any] = {}
+        # Real experiment time/age on every reading, None when
+        # Seneye did not report it: unknown freshness is shown as
+        # unknown, never as fresh. This is what lets a non-slide
+        # reading stay available with an old last_experiment
+        # without pretending the value is newly measured.
+        age = device.reading_age()
+        attributes: dict[str, Any] = {
+            "last_experiment": (
+                device.last_experiment.isoformat()
+                if device.last_experiment is not None
+                else None
+            ),
+            "reading_age_minutes": (
+                round(age.total_seconds() / 60)
+                if age is not None
+                else None
+            ),
+            "stale": device.is_stale(),
+        }
+        if self.entity_description.key in ("nh4", "o2"):
+            # README: NH4/O2 are calculated by Seneye. Nothing in
+            # the code, comments, README or tests says that
+            # calculation is fed by the slide, so they are not
+            # slide-gated; the source is labelled as reported
+            # rather than presented as a direct measurement.
+            attributes["source"] = "calculated by Seneye"
         if reading.trend is not None:
             attributes["trend"] = reading.trend
         if reading.avg is not None:

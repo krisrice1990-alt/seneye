@@ -1060,39 +1060,187 @@ class WiringTests(unittest.TestCase):
         self.assertGreater(coordinator.update_interval, timedelta(minutes=5))
         self.assertEqual(coordinator.consecutive_failures, 1)
 
-    def test_stale_and_slide_zero_readings_unavailable(self):
+    def test_expired_slide_stale_experiment_keeps_non_slide_readings(self):
+        # Issue #1 regression (simulated): the slide expired and
+        # last_experiment stopped 3 hours ago, but the successful
+        # poll still carries current curr values. Temperature and
+        # the other non-slide readings stay available with the
+        # real experiment age disclosed; pH/NH3 go unavailable.
         now = datetime.now(timezone.utc)
-        stale = api.SeneyeDevice(
+        last_experiment = now - timedelta(hours=3)
+        curr = {
+            "temperature": 25.0, "ph": 8.0, "nh3": 0.001,
+            "nh4": 14.49, "o2": 8.2, "light": 12.0,
+            "lux": 130.0, "par": 40.0, "kelvin": 6500.0,
+        }
+        device = api.SeneyeDevice(
             device_id="1",
             description="Tank",
-            type_code="1",
-            last_experiment=now - timedelta(hours=3),
-            readings={"temperature": api.Reading("temperature", curr=25.0)},
-        )
-        slide_zero = api.SeneyeDevice(
-            device_id="2",
-            description="Tank",
-            type_code="1",
-            last_experiment=now,
+            type_code="3",
+            disconnected=False,
+            out_of_water=False,
+            wrong_slide=False,
             slide_days_left_reported=0,
-            readings={"ph": api.Reading("ph", curr=8.0)},
+            last_experiment=last_experiment,
+            readings={
+                key: api.Reading(key, curr=value)
+                for key, value in curr.items()
+            },
         )
         entry = FakeEntry()
-        for device, key in ((stale, "temperature"), (slide_zero, "ph")):
+
+        def entity_for(dev, key, success=True):
             coordinator = types.SimpleNamespace(
-                data={device.device_id: device},
-                last_update_success=True,
+                data={dev.device_id: dev},
+                last_update_success=success,
             )
             description = next(
                 item
                 for item in sensor_mod.READING_DESCRIPTIONS
                 if item.key == key
             )
-            entity = sensor_mod.SeneyeReadingSensor(
-                coordinator, entry, device.device_id, description
+            return sensor_mod.SeneyeReadingSensor(
+                coordinator, entry, dev.device_id, description
             )
-            self.assertFalse(entity.available)
 
+        for key in (
+            "temperature", "light", "lux", "par", "kelvin",
+            "nh4", "o2",
+        ):
+            entity = entity_for(device, key)
+            self.assertTrue(entity.available, key)
+            self.assertEqual(entity.native_value, curr[key], key)
+        for key in ("ph", "nh3"):
+            self.assertFalse(entity_for(device, key).available, key)
+
+        temperature = entity_for(device, "temperature")
+        attributes = temperature.extra_state_attributes
+        self.assertEqual(
+            attributes["last_experiment"],
+            last_experiment.isoformat(),
+        )
+        self.assertEqual(attributes["reading_age_minutes"], 180)
+        self.assertIs(attributes["stale"], True)
+        # NH4/O2: reported values kept, source labelled as
+        # calculated by Seneye (README); no slide derivation is
+        # documented in the repo, so they are not slide-gated.
+        for key in ("nh4", "o2"):
+            self.assertEqual(
+                entity_for(device, key).extra_state_attributes["source"],
+                "calculated by Seneye",
+                key,
+            )
+
+        # A stale slide experiment alone (slide itself known fine)
+        # still gates pH/NH3, never temperature.
+        stale_slide = api.SeneyeDevice(
+            device_id="2",
+            description="Tank",
+            type_code="1",
+            disconnected=False,
+            out_of_water=False,
+            wrong_slide=False,
+            slide_expires=now + timedelta(days=10),
+            last_experiment=last_experiment,
+            readings={
+                "temperature": api.Reading("temperature", curr=25.0),
+                "ph": api.Reading("ph", curr=8.0),
+                "nh3": api.Reading("nh3", curr=0.001),
+            },
+        )
+        self.assertTrue(entity_for(stale_slide, "temperature").available)
+        self.assertFalse(entity_for(stale_slide, "ph").available)
+        self.assertFalse(entity_for(stale_slide, "nh3").available)
+
+        # Known disconnected / out of water still hides every
+        # reading, and a failed poll hides them too: an old
+        # payload must not look live.
+        for flag in ("disconnected", "out_of_water"):
+            offline = api.SeneyeDevice(
+                device_id="3",
+                description="Tank",
+                type_code="1",
+                last_experiment=now,
+                readings={
+                    "temperature": api.Reading(
+                        "temperature", curr=25.0
+                    )
+                },
+                **{flag: True},
+            )
+            self.assertFalse(
+                entity_for(offline, "temperature").available, flag
+            )
+        self.assertFalse(
+            entity_for(device, "temperature", success=False).available
+        )
+
+        # No curr is unavailable, and an unreported experiment
+        # time is unknown age, never invented freshness.
+        unknown_age = api.SeneyeDevice(
+            device_id="4",
+            description="Tank",
+            type_code="1",
+            readings={
+                "temperature": api.Reading("temperature", curr=25.0),
+                "light": api.Reading("light", curr=None),
+            },
+        )
+        temperature = entity_for(unknown_age, "temperature")
+        self.assertTrue(temperature.available)
+        attributes = temperature.extra_state_attributes
+        self.assertIsNone(attributes["last_experiment"])
+        self.assertIsNone(attributes["reading_age_minutes"])
+        self.assertIsNone(attributes["stale"])
+        self.assertFalse(entity_for(unknown_age, "light").available)
+
+    def test_reading_entities_follow_reported_keys_per_model(self):
+        # Reef reports PAR/Lux/Kelvin and no Light %; Home/Pond
+        # report Light % and no PAR. Entities follow the reported
+        # readings, so neither gains the other's sensors.
+        now = datetime.now(timezone.utc)
+
+        def reading_keys(type_code, keys):
+            device = api.SeneyeDevice(
+                device_id="1",
+                description="Tank",
+                type_code=type_code,
+                last_experiment=now,
+                readings={
+                    key: api.Reading(key, curr=1.0) for key in keys
+                },
+            )
+            entry = FakeEntry(options={})
+            coordinator = types.SimpleNamespace(
+                data={"1": device},
+                last_update_success=True,
+                async_add_listener=lambda callback: lambda: None,
+            )
+            entry.runtime_data = coordinator
+            added = []
+            asyncio.run(
+                sensor_mod.async_setup_entry(
+                    FakeHass([entry]), entry, added.extend
+                )
+            )
+            return {
+                entity.entity_description.key
+                for entity in added
+                if isinstance(entity, sensor_mod.SeneyeReadingSensor)
+            }
+
+        reef = reading_keys(
+            "3", ("temperature", "ph", "nh3", "nh4", "o2",
+                  "lux", "par", "kelvin")
+        )
+        self.assertTrue({"par", "lux", "kelvin"} <= reef)
+        self.assertNotIn("light", reef)
+        for type_code in ("1", "2"):
+            home_pond = reading_keys(
+                type_code, ("temperature", "ph", "nh3", "light")
+            )
+            self.assertIn("light", home_pond)
+            self.assertFalse({"par", "lux", "kelvin"} & home_pond)
 
     def test_unknown_flags_render_unknown_not_off(self):
         # Audit group 1: unreported flags are unknown on every
