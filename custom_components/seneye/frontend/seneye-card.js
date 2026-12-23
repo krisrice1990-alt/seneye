@@ -510,12 +510,17 @@ function curveSvg(rgb, kind, title) {
   const fill = `${line} L${px(700).toFixed(1)} ${py(0)} L${px(400).toFixed(1)} ${py(0)} Z`;
   const byNm = Object.fromEntries(pts);
   const colours = { blue: "#42a5f5", green: "#66bb6a", red: "#ef5350" };
+  // Marker label is the curve height at the channel centre,
+  // so the number matches the graph (raw green can be 100%
+  // while the PAR curve dips near zero at green). The raw
+  // Seneye channel percentages are captioned under the graph.
   const markers = CURVE_CHANNELS[kind].map(([centre, channel]) => {
-    const y = py(byNm[centre] || 0);
+    const curvePct = byNm[centre] || 0;
+    const y = py(curvePct);
     return `<circle cx="${px(centre)}" cy="${y}" r="4" fill="${colours[channel]}"/>
       <text x="${px(centre)}" y="${Math.max(y - 8, 11)}" fill="${colours[channel]}"
         font-size="11" font-weight="700" text-anchor="middle">
-        ${channel[0].toUpperCase()} ${Math.round(rgb[channel])}%</text>`;
+        ${channel[0].toUpperCase()} ${Math.round(curvePct)}%</text>`;
   }).join("");
   const ticks = (kind === "par" ? [400, 450, 550, 660, 700]
     : [400, 465, 545, 620, 700])
@@ -537,7 +542,10 @@ function curveSvg(rgb, kind, title) {
       <path d="${fill}" fill="url(#${grad})" opacity=".28"/>
       <path d="${line}" fill="none" stroke="url(#${grad})" stroke-width="2.5"/>
       ${markers}${ticks}
-    </svg></figure>`;
+    </svg>
+    <p class="curve-note">Seneye R ${Math.round(rgb.red)}% ·
+      G ${Math.round(rgb.green)}% · B ${Math.round(rgb.blue)}%</p>
+    </figure>`;
 }
 
 function historySvg(points, min, max, accent) {
@@ -1118,6 +1126,7 @@ class SeneyeBaseCard extends HTMLElement {
       .history-head { display: flex; justify-content: space-between;
         align-items: center; gap: 10px; flex-wrap: wrap; }
       .curve-empty { opacity: .75; margin: 8px 0 4px; }
+      .curve-note { opacity: .75; margin: 2px 0 4px; font-size: 12px; }
       .curves { display: grid; gap: 12px; margin-top: 10px;
         grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
       figure.curve { margin: 0; padding: 10px 8px 2px; border-radius: 16px;

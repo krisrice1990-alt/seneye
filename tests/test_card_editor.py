@@ -317,6 +317,12 @@ out.spectrum = {
     .includes("PAR spectrum"),
   realCurve: spectrumCard({ entities: rgbEntities }, "50")
     .includes("spectrum curve"),
+  // Marker % matches curve height (PAR green dip ~2% for
+  // 50/50/50), raw Seneye channels captioned under graph.
+  dipLabel: spectrumCard({ entities: rgbEntities }, "50")
+    .includes("G 2%"),
+  rawCaption: spectrumCard({ entities: rgbEntities }, "50")
+    .includes("Seneye R 50%"),
   unavailable: spectrumCard({ entities: rgbEntities }, "unavailable")
     .includes("No spectrum data yet"),
   none: spectrumCard({ entities: { par: "sensor.reef_par" } }, null)
@@ -551,6 +557,8 @@ class CardEditorTests(unittest.TestCase):
         spec = self.out["spectrum"]
         self.assertTrue(spec["real"])
         self.assertTrue(spec["realCurve"])
+        self.assertTrue(spec["dipLabel"])
+        self.assertTrue(spec["rawCaption"])
         self.assertTrue(spec["unavailable"])
         self.assertFalse(spec["none"])
         self.assertFalse(spec["hidden"])

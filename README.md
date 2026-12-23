@@ -500,7 +500,11 @@ behind its login, so the shapes are a documented
 approximation (photosynthesis-weighted channels for PAR,
 human-eye-weighted for Lux) matched to seneye.me's graphs,
 not Seneye's own maths. The red/green/blue percentages
-themselves are Seneye's real numbers.
+themselves are Seneye's real numbers, captioned on each
+curve as "Seneye R ..% \u00b7 G ..% \u00b7 B ..%"; the R/G/B labels
+on the curve itself are the curve height at that colour, so
+the PAR green dip reads low even when Seneye's green channel
+is the strongest at 100%.
 
 The RGB history lines grow from when the sensors first
 record — there is no past colour history to backfill, so a

@@ -284,9 +284,14 @@ class WebParsingTests(unittest.TestCase):
         svg = web.spectrum_svg(reading, "Tank <b>spectrum</b>")
         text = svg.decode()
         self.assertIn("<svg", text)
-        self.assertIn("B 100%", text)
-        self.assertIn("G 85%", text)
-        self.assertIn("R 50%", text)
+        # Marker labels are the curve height at each channel
+        # centre, not the raw channel %: raw green 85% sits in
+        # the PAR dip, so the dip label reads G 4%. The raw
+        # Seneye percentages are captioned on the graph.
+        self.assertIn(">B 100%</text>", text)
+        self.assertIn(">G 4%</text>", text)
+        self.assertIn(">R 90%</text>", text)
+        self.assertIn("Seneye R 50% \u00b7 G 85% \u00b7 B 100%", text)
         for nm in ("400", "450", "550", "660", "700"):
             self.assertIn(f">{nm}</text>", text)
         self.assertNotIn("<b>spectrum</b>", text)  # title escaped
@@ -297,6 +302,19 @@ class WebParsingTests(unittest.TestCase):
         ).decode()
         for nm in ("400", "465", "545", "620", "700"):
             self.assertIn(f">{nm}</text>", lux)
+        # Tester 2026-12-22: "green dip ... saying 100% does
+        # not make sense even though the graph shows
+        # correctly" (R50 G100 B83). PAR dip label must match
+        # the dip; Lux bell peaks at green, so G 100% there.
+        par = web.spectrum_svg(
+            web.SpectrumReading(
+                red=50, green=100, blue=83, source="par"
+            )
+        ).decode()
+        self.assertIn(">G 4%</text>", par)
+        self.assertNotIn(">G 100%</text>", par)
+        self.assertIn("Seneye R 50% \u00b7 G 100% \u00b7 B 83%", par)
+        self.assertIn(">G 100%</text>", lux)
 
     def test_spectrum_curve_shapes(self):
         # Tester seneye.me screenshots 2026-12-22, R50 G100

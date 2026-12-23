@@ -653,15 +653,19 @@ def spectrum_svg(
     by_nm = dict(points)
     markers = []
     for centre, channel, _gain, _sigma in _CURVE_CHANNELS[kind]:
-        pct = getattr(reading, channel)
         colour = {
             "blue": "#42a5f5",
             "green": "#66bb6a",
             "red": "#ef5350",
         }[channel]
         label = channel[0].upper()
-        # Marker sits on the drawn curve at the channel centre;
-        # the label is the raw channel percentage.
+        # Marker sits on the drawn curve at the channel centre
+        # and the label is the curve height there, so the number
+        # matches the graph: the raw green channel can be 100%
+        # (strongest channel) while the PAR curve dips near zero
+        # at green, and labelling that dip "G 100%" read as a
+        # bug (tester, 2026-12-22). The raw Seneye channel
+        # percentages are captioned on the graph instead.
         curve_pct = by_nm.get(centre, 0.0)
         markers.append(
             f'<circle cx="{px(centre):.1f}" cy="{py(curve_pct):.1f}" '
@@ -669,14 +673,20 @@ def spectrum_svg(
             f'<text x="{px(centre):.1f}" '
             f'y="{max(py(curve_pct) - 10, 14):.1f}" '
             f'fill="{colour}" font-size="13" font-weight="bold" '
-            f'text-anchor="middle">{label} {pct:g}%</text>'
+            f'text-anchor="middle">{label} {curve_pct:.0f}%</text>'
         )
+    caption = (
+        f'<text x="{left}" y="18" fill="#9aa3b2" font-size="12">'
+        f"Seneye R {reading.red:g}% · G {reading.green:g}% "
+        f"· B {reading.blue:g}%</text>"
+    )
     safe_title = html.escape(title)
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" '
         f'height="{height}" viewBox="0 0 {width} {height}">'
         f"<title>{safe_title}</title>"
         f'<rect width="{width}" height="{height}" fill="#14171d"/>'
+        + caption
         + "".join(grid)
         + f'<path d="{fill_path}" fill="#7e57c2" fill-opacity="0.35"/>'
         + f'<path d="{path}" fill="none" stroke="#b39ddb" '
