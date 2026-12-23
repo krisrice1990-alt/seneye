@@ -23,6 +23,9 @@ class Multigraph(unittest.TestCase):
         self.assertIn('class="spectrum-info"', JS)
         self.assertIn("rgbHistorySvg", JS)
         self.assertIn('"RAW RGB"', JS)
+        self.assertIn("_chipLabel", JS)
+        self.assertIn('ph: "pH"', JS)
+        self.assertIn('rgb: "RGB"', JS)
     def test_history_sends_end_time(self):
         # Home Assistant defaults end_time to one day after
         # the start; without it the 7d graph only fetched

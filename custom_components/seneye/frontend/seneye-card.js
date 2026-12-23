@@ -238,7 +238,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.15";
+const SENEYE_CARD_VERSION = "0.5.16";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -2070,6 +2070,17 @@ class SeneyeBaseCard extends HTMLElement {
       : (TITLES[key] || seneyeGenericTitle(key));
   }
 
+  // Short chip labels; the graph header still shows the
+  // full name once a chip is picked.
+  _chipLabel(key) {
+    if (key === "temperature") {
+      return this._state(key)?.unit || "°C";
+    }
+    return { ph: "pH", nh3: "NH3", nh4: "NH4", o2: "O2",
+      par: "PAR", lux: "Lux", kelvin: "Kelvin",
+      rgb: "RGB", light: "Light" }[key] || this._title(key);
+  }
+
   _presetKey() {
     const preset = typeof this._config.preset === "string"
       ? this._config.preset.trim().toLowerCase() : null;
@@ -2558,7 +2569,7 @@ class SeneyeBaseCard extends HTMLElement {
       return `<button class="chip ${key === graphKey ? "active" : ""}${reason ? " unavailable" : ""}"
           data-graph-reading="${key}"
           ${reason ? `data-missing="${esc(reason)}" title="${esc(reason)}"` : ""}
-          aria-label="${esc(this._title(key))}${reason ? ` ${esc(reason)}` : ""}">${esc(this._title(key))}${reason ? " ?" : ""}</button>`;
+          aria-label="${esc(this._title(key))}${reason ? ` ${esc(reason)}` : ""}">${esc(this._chipLabel(key))}${reason ? " ?" : ""}</button>`;
     }).join("");
     const graphState = graphKey && graphKey !== "rgb"
       ? this._state(graphKey) : null;
