@@ -1026,17 +1026,34 @@ function historySvg(points, min, max, accent,
     }
   }
   if (segment.length) segments.push(segment);
+  // Zone colours from the user's confirmed limits only:
+  // inside min-max green, outside red. Unconfirmed limits
+  // never judge, so the plain accent is kept.
+  const zoneColour = (v) => !confirmed ||
+      (min === null && max === null) ? accent
+    : (min !== null && v < min) || (max !== null && v > max)
+      ? "#e53935" : "#43a047";
+  const zoneBands = confirmed && (min !== null || max !== null)
+    ? `<rect x="${left}" y="${top}" width="${pw}" height="${ph}" fill="#e53935" opacity=".07"/>` +
+      (min !== null && max !== null
+        ? `<rect x="${left}" y="${py(max)}" width="${pw}" height="${Math.max(0, py(min) - py(max))}" fill="#43a047" opacity=".13"/>`
+        : min !== null
+          ? `<rect x="${left}" y="${top}" width="${pw}" height="${Math.max(0, py(min) - top)}" fill="#43a047" opacity=".13"/>`
+          : `<rect x="${left}" y="${py(max)}" width="${pw}" height="${Math.max(0, top + ph - py(max))}" fill="#43a047" opacity=".13"/>`)
+    : "";
   const paths = segments.map((seg) => {
     if (seg.length === 1) {
-      return `<circle cx="${px(seg[0][0])}" cy="${py(seg[0][1])}" r="5" fill="${esc(accent)}"/>`;
+      return `<circle cx="${px(seg[0][0])}" cy="${py(seg[0][1])}" r="5" fill="${zoneColour(seg[0][1])}"/>`;
     }
-    const line = seg.map(([t, v], i) =>
-      `${i ? "L" : "M"}${px(t).toFixed(1)} ${py(v).toFixed(1)}`
-    ).join(" ");
-    const fill = `${line} L${px(seg[seg.length - 1][0]).toFixed(1)} ${py(y0)} L${px(seg[0][0]).toFixed(1)} ${py(y0)} Z`;
-    return `<path d="${fill}" fill="${esc(accent)}" opacity=".16"/>
-      <path d="${line}" fill="none" stroke="${esc(accent)}" stroke-width="3.5"
-        stroke-linejoin="round" stroke-linecap="round"/>`;
+    // Colour each pair by its zone, shading kept under it.
+    let out = "";
+    for (let i = 1; i < seg.length; i++) {
+      const [tA, vA] = seg[i - 1], [tB, vB] = seg[i];
+      const colour = zoneColour((vA + vB) / 2);
+      out += `<path d="M${px(tA).toFixed(1)} ${py(vA).toFixed(1)} L${px(tB).toFixed(1)} ${py(vB).toFixed(1)} L${px(tB).toFixed(1)} ${py(y0)} L${px(tA).toFixed(1)} ${py(y0)} Z" fill="${colour}" opacity=".16"/>` +
+        `<path d="M${px(tA).toFixed(1)} ${py(vA).toFixed(1)} L${px(tB).toFixed(1)} ${py(vB).toFixed(1)}" fill="none" stroke="${colour}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>`;
+    }
+    return out;
   }).join("");
   const fmt = (v) => Math.abs(v) >= 100 ? Math.round(v)
     : Math.abs(v) >= 10 ? v.toFixed(1)
@@ -1056,7 +1073,8 @@ function historySvg(points, min, max, accent,
   const last = numeric[numeric.length - 1];
   const timeLabel = (t) => new Date(t).toLocaleTimeString(
     [], { hour: "2-digit", minute: "2-digit" });
-  return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="24 hour history graph">
+  return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="history graph">
+    ${zoneBands}
     ${grid}
     ${rangeLine(min, "min")}${rangeLine(max, "max")}
     ${paths}
@@ -2017,7 +2035,7 @@ class SeneyeBaseCard extends HTMLElement {
     try {
       let points;
       const windowEnd = Date.now();
-      const windowStart = windowEnd - 86400000;
+      const windowStart = windowEnd - (this._historyHours || 24) * 3600000;
       {
         const start = new Date(windowStart).toISOString();
         const result = await this._hass.callApi(
@@ -2070,7 +2088,7 @@ class SeneyeBaseCard extends HTMLElement {
       body = historySvg(this._history.points, min, max,
         this._accent(), !this._rangeInfo(key).unconfirmed,
         this._history.windowStart, this._history.windowEnd);
-    } else body = "";
+    } else body = `<p>${esc(this._t("loading"))}</p>`;
     const entityId = this._entities()[key];
     const rangeNote = showLines && RANGES[key] &&
         this._history?.points
@@ -2093,11 +2111,15 @@ class SeneyeBaseCard extends HTMLElement {
             `in range.</p>`;
         })()
       : "";
+    const hours = this._historyHours || 24;
     return `<div class="history">
-      <div class="history-head"><strong>${esc(this._title(key))} — ${esc(this._t("last_24h"))}</strong>
+      <div class="history-head"><span class="range-picker" role="group" aria-label="Graph range">
+          <button class="action range ${hours === 24 ? "active" : ""}" data-history-hours="24" aria-pressed="${hours === 24}">24h</button>
+          <button class="action range ${hours === 168 ? "active" : ""}" data-history-hours="168" aria-pressed="${hours === 168}">7d</button>
+        </span>
         <span>
-          <button class="action" data-refresh-history>↻</button>
-          ${entityId ? `<button class="action" data-more-info="${esc(entityId)}">${esc(this._t("more_info"))}</button>` : ""}
+          <button class="action" data-refresh-history aria-label="Refresh graph">↻</button>
+          ${entityId ? `<button class="action info" data-more-info="${esc(entityId)}" aria-label="${esc(this._t("more_info"))}" title="${esc(this._t("more_info"))}">i</button>` : ""}
           ${this.kind === "graph" ? "" :
             `<button class="action" data-close-history aria-label="Close graph">✕</button>`}
         </span></div>
@@ -2500,7 +2522,7 @@ class SeneyeBaseCard extends HTMLElement {
       .tile-title { font-size: .82rem; opacity: .78; font-weight: 650; }
       .section { margin-top: 20px; font-size: .82rem; font-weight: 800;
         letter-spacing: .12em; text-transform: uppercase; opacity: .68; }
-      .history { margin-top: 16px; padding: 14px; border-radius: 16px;
+      .history { min-height: 180px; margin-top: 16px; padding: 14px; border-radius: 16px;
         border: 1px solid var(--accent); background: rgba(127,127,127,.07); }
       .history-head { display: flex; justify-content: space-between;
         align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -2626,7 +2648,9 @@ class SeneyeBaseCard extends HTMLElement {
       ${genericTiles ? `<div class="grid ${tileSize}">${genericTiles}</div>` : ""}
       ${strip ? `<div class="strip">${strip}</div>` : ""}
       ${kind === "graph" ? `<div class="chips">${graphChips}</div>${graphNow}` : ""}
-      ${this._historyPanel()}
+      ${kind === "graph" && !this._historyKey
+        ? `<div class="history"><p>${esc(this._t("loading"))}</p></div>`
+        : this._historyPanel()}
       ${spectrumCurve ? `<div class="spectrum-graphs">${spectrumCurve}</div>` : ""}
       ${slideSection}
       ${problemPills}
@@ -2666,6 +2690,11 @@ class SeneyeBaseCard extends HTMLElement {
       "click", () => {
         if (this._historyKey) this._loadHistory(this._historyKey);
       });
+    this.shadowRoot.querySelectorAll("[data-history-hours]")
+      .forEach((btn) => btn.addEventListener("click", () => {
+        this._historyHours = Number(btn.dataset.historyHours);
+        if (this._historyKey) this._loadHistory(this._historyKey);
+      }));
     const more = this.shadowRoot.querySelector("[data-more-info]");
     if (more) more.addEventListener("click", () => {
       this.dispatchEvent(new CustomEvent("hass-more-info", {
