@@ -598,7 +598,7 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         """
         if not self.spectrum_enabled:
             return (
-                "Light spectrum is off in Configure -> "
+                "RAW Spectrum is off in Configure -> "
                 "Readings"
             )
         reading = self.spectrum.get(device_id)

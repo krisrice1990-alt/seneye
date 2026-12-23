@@ -112,11 +112,11 @@ class SeneyeSpectrumImage(SeneyeEntity, ImageEntity):
         if self._lux or (
             spectrum is not None and spectrum.source == "lux"
         ):
-            self._attr_name = "Lux spectrum"
+            self._attr_name = "RAW Spectrum (Lux)"
         elif spectrum is not None and spectrum.source == "par":
-            self._attr_name = "PAR spectrum"
+            self._attr_name = "RAW Spectrum (PAR)"
         else:
-            self._attr_name = "Light spectrum"
+            self._attr_name = "RAW Spectrum"
 
     def _spectrum_time(self) -> datetime:
         # Measured time first, then fetch time: never "now",

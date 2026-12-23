@@ -181,12 +181,12 @@ const ENTITY_FIELDS = {
     ["lux", "Lux entity", ["sensor"], ["lux"]],
     ["kelvin", "Kelvin entity", ["sensor"], ["kelvin"]],
     ["light", "Light entity", ["sensor"], ["light"]],
-    ["light_red", "Spectrum red entity (PAR or Lux, as reported)", ["sensor"], ["light_red"]],
-    ["light_green", "Spectrum green entity (PAR or Lux, as reported)", ["sensor"], ["light_green"]],
-    ["light_blue", "Spectrum blue entity (PAR or Lux, as reported)", ["sensor"], ["light_blue"]],
-    ["lux_light_red", "Lux spectrum red entity", ["sensor"], ["lux_light_red"]],
-    ["lux_light_green", "Lux spectrum green entity", ["sensor"], ["lux_light_green"]],
-    ["lux_light_blue", "Lux spectrum blue entity", ["sensor"], ["lux_light_blue"]],
+    ["light_red", "RAW Spectrum red entity (PAR or Lux, as reported)", ["sensor"], ["light_red"]],
+    ["light_green", "RAW Spectrum green entity (PAR or Lux, as reported)", ["sensor"], ["light_green"]],
+    ["light_blue", "RAW Spectrum blue entity (PAR or Lux, as reported)", ["sensor"], ["light_blue"]],
+    ["lux_light_red", "RAW Spectrum (Lux) red entity", ["sensor"], ["lux_light_red"]],
+    ["lux_light_green", "RAW Spectrum (Lux) green entity", ["sensor"], ["lux_light_green"]],
+    ["lux_light_blue", "RAW Spectrum (Lux) blue entity", ["sensor"], ["lux_light_blue"]],
   ],
   ranges: [
     ["temperature_safe_min", "Temperature user limit min entity", ["sensor", "number"], ["temperature_safe_min", "temperature_safe_min_setting"]],
@@ -238,7 +238,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.14";
+const SENEYE_CARD_VERSION = "0.5.15";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -545,8 +545,8 @@ const I18N = {
     freshwater: "Freshwater", pond: "Pond",
     out_of_range: "Outside your user limits", low: "low", high: "high",
     safe_min: "your limit min", safe_max: "your limit max",
-    par_spectrum: "PAR spectrum", lux_spectrum: "Lux spectrum",
-    light_spectrum: "Light spectrum",
+    par_spectrum: "RAW Spectrum (PAR)", lux_spectrum: "RAW Spectrum (Lux)",
+    light_spectrum: "RAW Spectrum",
     no_spectrum_data: "No spectrum data yet",
     slide_life: "Slide life", days_left: "days left",
     day_left: "day left", maintenance: "Maintenance", on: "on", unknown: "unknown",
@@ -560,12 +560,12 @@ const I18N = {
     disconnected: "Disconnected", out_of_water: "Out of water",
     wrong_slide: "Wrong slide", slide_expired: "Slide expired",
     stale_readings: "Stale readings", unavailable: "unavailable" },
-  es: { unknown: "desconocido", unavailable: "no disponible", light_spectrum: "Espectro de luz", no_spectrum_data: "Aún no hay datos de espectro", temperature: "Temperatura", nh3: "Amoníaco NH3",
+  es: { unknown: "desconocido", unavailable: "no disponible", light_spectrum: "RAW Spectrum", no_spectrum_data: "Aún no hay datos de espectro", temperature: "Temperatura", nh3: "Amoníaco NH3",
     nh4: "Amonio NH4", o2: "Oxígeno O2", light: "Luz",
     reef: "Arrecife", freshwater: "Agua dulce", pond: "Estanque",
     out_of_range: "Fuera de tus límites", low: "bajo", high: "alto",
     safe_min: "tu límite mín.", safe_max: "tu límite máx.",
-    par_spectrum: "Espectro PAR", lux_spectrum: "Espectro Lux",
+    par_spectrum: "RAW Spectrum (PAR)", lux_spectrum: "RAW Spectrum (Lux)",
     slide_life: "Vida de la lámina", days_left: "días restantes",
     day_left: "día restante", maintenance: "Mantenimiento",
     on: "activado", off: "desactivado",
@@ -578,12 +578,12 @@ const I18N = {
     disconnected: "Desconectado", out_of_water: "Fuera del agua",
     wrong_slide: "Lámina incorrecta", slide_expired: "Lámina caducada",
     stale_readings: "Lecturas antiguas" },
-  fr: { unknown: "inconnu", unavailable: "indisponible", light_spectrum: "Spectre lumineux", no_spectrum_data: "Pas encore de données de spectre", temperature: "Température", nh3: "Ammoniac NH3",
+  fr: { unknown: "inconnu", unavailable: "indisponible", light_spectrum: "RAW Spectrum", no_spectrum_data: "Pas encore de données de spectre", temperature: "Température", nh3: "Ammoniac NH3",
     nh4: "Ammonium NH4", o2: "Oxygène O2", light: "Lumière",
     reef: "Récifal", freshwater: "Eau douce", pond: "Bassin",
     out_of_range: "Hors de vos limites", low: "bas", high: "haut",
     safe_min: "votre limite min", safe_max: "votre limite max",
-    par_spectrum: "Spectre PAR", lux_spectrum: "Spectre Lux",
+    par_spectrum: "RAW Spectrum (PAR)", lux_spectrum: "RAW Spectrum (Lux)",
     slide_life: "Durée de la lame", days_left: "jours restants",
     day_left: "jour restant", maintenance: "Maintenance",
     on: "activée", off: "désactivée",
@@ -596,13 +596,13 @@ const I18N = {
     disconnected: "Déconnecté", out_of_water: "Hors de l'eau",
     wrong_slide: "Mauvaise lame", slide_expired: "Lame expirée",
     stale_readings: "Mesures anciennes" },
-  de: { unknown: "unbekannt", unavailable: "nicht verfügbar", light_spectrum: "Lichtspektrum", no_spectrum_data: "Noch keine Spektrumdaten", temperature: "Temperatur", nh3: "Ammoniak NH3",
+  de: { unknown: "unbekannt", unavailable: "nicht verfügbar", light_spectrum: "RAW Spectrum", no_spectrum_data: "Noch keine Spektrumdaten", temperature: "Temperatur", nh3: "Ammoniak NH3",
     nh4: "Ammonium NH4", o2: "Sauerstoff O2", light: "Licht",
     reef: "Riff", freshwater: "Süßwasser", pond: "Teich",
     out_of_range: "Außerhalb Ihrer Limits",
     low: "niedrig", high: "hoch",
     safe_min: "Ihr Limit Min.", safe_max: "Ihr Limit Max.",
-    par_spectrum: "PAR-Spektrum", lux_spectrum: "Lux-Spektrum",
+    par_spectrum: "RAW Spectrum (PAR)", lux_spectrum: "RAW Spectrum (Lux)",
     slide_life: "Slide-Lebensdauer", days_left: "Tage übrig",
     day_left: "Tag übrig", maintenance: "Wartung",
     on: "an", off: "aus", activate_slide: "Slide aktivieren",
@@ -615,13 +615,13 @@ const I18N = {
     disconnected: "Getrennt", out_of_water: "Außerhalb des Wassers",
     wrong_slide: "Falscher Slide", slide_expired: "Slide abgelaufen",
     stale_readings: "Veraltete Messungen" },
-  it: { unknown: "sconosciuto", unavailable: "non disponibile", light_spectrum: "Spettro luminoso", no_spectrum_data: "Nessun dato spettrale ancora", temperature: "Temperatura", nh3: "Ammoniaca NH3",
+  it: { unknown: "sconosciuto", unavailable: "non disponibile", light_spectrum: "RAW Spectrum", no_spectrum_data: "Nessun dato spettrale ancora", temperature: "Temperatura", nh3: "Ammoniaca NH3",
     nh4: "Ammonio NH4", o2: "Ossigeno O2", light: "Luce",
     reef: "Barriera", freshwater: "Acqua dolce", pond: "Laghetto",
     out_of_range: "Fuori dai tuoi limiti",
     low: "basso", high: "alto",
     safe_min: "tuo limite min", safe_max: "tuo limite max",
-    par_spectrum: "Spettro PAR", lux_spectrum: "Spettro Lux",
+    par_spectrum: "RAW Spectrum (PAR)", lux_spectrum: "RAW Spectrum (Lux)",
     slide_life: "Durata lamina", days_left: "giorni rimasti",
     day_left: "giorno rimasto", maintenance: "Manutenzione",
     on: "attiva", off: "disattiva",
@@ -634,12 +634,12 @@ const I18N = {
     disconnected: "Disconnesso", out_of_water: "Fuori dall'acqua",
     wrong_slide: "Lamina errata", slide_expired: "Lamina scaduta",
     stale_readings: "Letture vecchie" },
-  pt: { unknown: "desconhecido", unavailable: "indisponível", light_spectrum: "Espectro de luz", no_spectrum_data: "Ainda sem dados de espectro", temperature: "Temperatura", nh3: "Amônia NH3",
+  pt: { unknown: "desconhecido", unavailable: "indisponível", light_spectrum: "RAW Spectrum", no_spectrum_data: "Ainda sem dados de espectro", temperature: "Temperatura", nh3: "Amônia NH3",
     nh4: "Amônio NH4", o2: "Oxigênio O2", light: "Luz",
     reef: "Recife", freshwater: "Água doce", pond: "Lago",
     out_of_range: "Fora dos seus limites", low: "baixo", high: "alto",
     safe_min: "seu limite mín.", safe_max: "seu limite máx.",
-    par_spectrum: "Espectro PAR", lux_spectrum: "Espectro Lux",
+    par_spectrum: "RAW Spectrum (PAR)", lux_spectrum: "RAW Spectrum (Lux)",
     slide_life: "Vida da lâmina", days_left: "dias restantes",
     day_left: "dia restante", maintenance: "Manutenção",
     on: "ligado", off: "desligado",
@@ -652,12 +652,12 @@ const I18N = {
     disconnected: "Desconectado", out_of_water: "Fora da água",
     wrong_slide: "Lâmina errada", slide_expired: "Lâmina vencida",
     stale_readings: "Leituras antigas" },
-  nl: { unknown: "onbekend", unavailable: "niet beschikbaar", light_spectrum: "Lichtspectrum", no_spectrum_data: "Nog geen spectrumgegevens", temperature: "Temperatuur", nh3: "Ammoniak NH3",
+  nl: { unknown: "onbekend", unavailable: "niet beschikbaar", light_spectrum: "RAW Spectrum", no_spectrum_data: "Nog geen spectrumgegevens", temperature: "Temperatuur", nh3: "Ammoniak NH3",
     nh4: "Ammonium NH4", o2: "Zuurstof O2", light: "Licht",
     reef: "Rif", freshwater: "Zoetwater", pond: "Vijver",
     out_of_range: "Buiten uw limieten", low: "laag", high: "hoog",
     safe_min: "uw limiet min.", safe_max: "uw limiet max.",
-    par_spectrum: "PAR-spectrum", lux_spectrum: "Lux-spectrum",
+    par_spectrum: "RAW Spectrum (PAR)", lux_spectrum: "RAW Spectrum (Lux)",
     slide_life: "Slide-levensduur", days_left: "dagen over",
     day_left: "dag over", maintenance: "Onderhoud",
     on: "aan", off: "uit", activate_slide: "Slide activeren",
@@ -670,13 +670,13 @@ const I18N = {
     disconnected: "Niet verbonden", out_of_water: "Buiten het water",
     wrong_slide: "Verkeerde slide", slide_expired: "Slide verlopen",
     stale_readings: "Verouderde metingen" },
-  pl: { unknown: "nieznane", unavailable: "niedostępne", light_spectrum: "Widmo światła", no_spectrum_data: "Brak danych widma", temperature: "Temperatura", nh3: "Amoniak NH3",
+  pl: { unknown: "nieznane", unavailable: "niedostępne", light_spectrum: "RAW Spectrum", no_spectrum_data: "Brak danych widma", temperature: "Temperatura", nh3: "Amoniak NH3",
     nh4: "Amon NH4", o2: "Tlen O2", light: "Światło",
     reef: "Rafa", freshwater: "Słodkowodne", pond: "Staw",
     out_of_range: "Poza Twoimi limitami",
     low: "niski", high: "wysoki",
     safe_min: "Twój limit min.", safe_max: "Twój limit maks.",
-    par_spectrum: "Widmo PAR", lux_spectrum: "Widmo Lux",
+    par_spectrum: "RAW Spectrum (PAR)", lux_spectrum: "RAW Spectrum (Lux)",
     slide_life: "Żywotność płytki", days_left: "dni pozostało",
     day_left: "dzień pozostał", maintenance: "Konserwacja",
     on: "wł.", off: "wył.", activate_slide: "Aktywuj płytkę",
@@ -689,12 +689,12 @@ const I18N = {
     disconnected: "Rozłączono", out_of_water: "Poza wodą",
     wrong_slide: "Zła płytka", slide_expired: "Płytka wygasła",
     stale_readings: "Nieaktualne odczyty" },
-  ja: { unknown: "不明", unavailable: "利用不可", light_spectrum: "光スペクトル", no_spectrum_data: "スペクトルデータはまだありません", temperature: "水温", nh3: "アンモニア NH3",
+  ja: { unknown: "不明", unavailable: "利用不可", light_spectrum: "RAW Spectrum", no_spectrum_data: "スペクトルデータはまだありません", temperature: "水温", nh3: "アンモニア NH3",
     nh4: "アンモニウム NH4", o2: "酸素 O2", light: "ライト",
     reef: "リーフ", freshwater: "淡水", pond: "池",
     out_of_range: "ユーザーリミット外", low: "低い", high: "高い",
     safe_min: "リミット最小", safe_max: "リミット最大",
-    par_spectrum: "PARスペクトル", lux_spectrum: "Luxスペクトル",
+    par_spectrum: "RAW Spectrum (PAR)", lux_spectrum: "RAW Spectrum (Lux)",
     slide_life: "スライド寿命", days_left: "日残り",
     day_left: "日残り", maintenance: "メンテナンス",
     on: "オン", off: "オフ", activate_slide: "スライドを有効化",
@@ -707,12 +707,12 @@ const I18N = {
     disconnected: "切断", out_of_water: "水外",
     wrong_slide: "スライド違い", slide_expired: "スライド期限切れ",
     stale_readings: "古い測定値" },
-  zh: { unknown: "未知", unavailable: "不可用", light_spectrum: "光谱", no_spectrum_data: "暂无光谱数据", temperature: "温度", nh3: "氨 NH3",
+  zh: { unknown: "未知", unavailable: "不可用", light_spectrum: "RAW Spectrum", no_spectrum_data: "暂无光谱数据", temperature: "温度", nh3: "氨 NH3",
     nh4: "铵 NH4", o2: "氧气 O2", light: "光照",
     reef: "珊瑚礁", freshwater: "淡水", pond: "池塘",
     out_of_range: "超出用户限值", low: "过低", high: "过高",
     safe_min: "限值最小", safe_max: "限值最大",
-    par_spectrum: "PAR 光谱", lux_spectrum: "Lux 光谱",
+    par_spectrum: "RAW Spectrum (PAR)", lux_spectrum: "RAW Spectrum (Lux)",
     slide_life: "测试片寿命", days_left: "天剩余",
     day_left: "天剩余", maintenance: "维护",
     on: "开", off: "关", activate_slide: "激活测试片",
@@ -774,7 +774,7 @@ function spectrumCaption(rgb) {
   return `${base}no reported points to show${tail}`;
 }
 
-function spectrumCurveSvg(rgb, title, note, labels) {
+function spectrumCurveSvg(rgb, title, note, labels, disclaimer) {
   // Curve through Seneye's reported percentages, ordered
   // blue, green, red: each point sits at exactly its
   // reported % (label and point always agree, no rounding,
@@ -880,13 +880,16 @@ function spectrumCurveSvg(rgb, title, note, labels) {
     `<line x1="${left}" y1="${py(pct)}" x2="${w - right}" y2="${py(pct)}" class="grid"/>
      <text x="${left - 4}" y="${py(pct) + 4}" class="tick" text-anchor="end">${pct}</text>`
   ).join("");
+  const info = disclaimer
+    ? ` <span class="spectrum-info" tabindex="0" role="note" title="${esc(disclaimer)}" aria-label="${esc(disclaimer)}">i</span>`
+    : "";
   return `<figure class="spectrum-curve">
-    <figcaption>${esc(title)}</figcaption>
+    <figcaption>${esc(title)}${info}</figcaption>
     <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(title)} blue green red percentages">
       <defs><linearGradient id="seneye-spectrum-gradient" x1="${centres[0]}" y1="0" x2="${centres[2]}" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#42a5f5"/><stop offset="0.5" stop-color="#66bb6a"/><stop offset="1" stop-color="#ef5350"/></linearGradient></defs>
       ${grid}${curve}${anchors}${marks}
     </svg>
-    <p class="spectrum-note">${esc(note || spectrumCaption(rgb))}</p>
+    ${note ? `<p class="spectrum-note">${esc(note)}</p>` : ""}
     </figure>`;
 }
 // YAML config normalisation: hand-written YAML shapes are
@@ -1033,29 +1036,28 @@ function historySvg(points, min, max, accent,
     }
   }
   if (segment.length) segments.push(segment);
-  // Zone colours from the user's confirmed limits only:
-  // inside min-max green, outside red. Unconfirmed limits
-  // never judge, so the plain accent is kept.
-  const zoneColour = (v) => !confirmed ||
-      (min === null && max === null) ? accent
-    : (min !== null && v < min) || (max !== null && v > max)
-      ? "#e53935" : "#43a047";
-  // No horizontal zone bands: shading is vertical, under
-  // the curve only (reporter: shading was on horizontal
-  // values, not vertical).
+  // Shading is a smooth vertical value gradient under the
+  // curve (reporter example: green low, through yellow, to
+  // orange/red high), coloured by height at each point.
+  // Never flat per-segment in/out columns: an excursion
+  // must not paint the whole column under it one colour.
+  // The user's limit lines stay drawn and labelled; the
+  // gradient itself does not judge against them.
   const paths = segments.map((seg) => {
     if (seg.length === 1) {
-      return `<circle cx="${px(seg[0][0])}" cy="${py(seg[0][1])}" r="5" fill="${zoneColour(seg[0][1])}"/>`;
+      return `<circle cx="${px(seg[0][0])}" cy="${py(seg[0][1])}" r="5" fill="url(#seneye-history-gradient)"/>`;
     }
-    // Colour each pair by its zone, shading kept under it.
-    let out = "";
-    for (let i = 1; i < seg.length; i++) {
-      const [tA, vA] = seg[i - 1], [tB, vB] = seg[i];
-      const colour = zoneColour((vA + vB) / 2);
-      out += `<path d="M${px(tA).toFixed(1)} ${py(vA).toFixed(1)} L${px(tB).toFixed(1)} ${py(vB).toFixed(1)} L${px(tB).toFixed(1)} ${py(y0)} L${px(tA).toFixed(1)} ${py(y0)} Z" fill="${colour}" opacity=".22"/>` +
-        `<path d="M${px(tA).toFixed(1)} ${py(vA).toFixed(1)} L${px(tB).toFixed(1)} ${py(vB).toFixed(1)}" fill="none" stroke="${colour}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>`;
-    }
-    return out;
+    const line = seg.map(([t, v], i) =>
+      `${i ? "L" : "M"}${px(t).toFixed(1)} ${py(v).toFixed(1)}`
+    ).join(" ");
+    const shade = `${line} L${px(seg[seg.length - 1][0]).toFixed(1)} ` +
+      `${py(y0).toFixed(1)} L${px(seg[0][0]).toFixed(1)} ` +
+      `${py(y0).toFixed(1)} Z`;
+    return `<path class="history-shade" d="${shade}" ` +
+      `fill="url(#seneye-history-gradient)" opacity=".38"/>` +
+      `<path d="${line}" fill="none" ` +
+      `stroke="url(#seneye-history-gradient)" stroke-width="3.5" ` +
+      `stroke-linejoin="round" stroke-linecap="round"/>`;
   }).join("");
   const fmt = (v) => Math.abs(v) >= 100 ? Math.round(v)
     : Math.abs(v) >= 10 ? v.toFixed(1)
@@ -1076,6 +1078,7 @@ function historySvg(points, min, max, accent,
   const timeLabel = (t) => new Date(t).toLocaleTimeString(
     [], { hour: "2-digit", minute: "2-digit" });
   return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="history graph">
+    <defs><linearGradient id="seneye-history-gradient" x1="0" y1="${py(y0).toFixed(1)}" x2="0" y2="${py(y1).toFixed(1)}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#00897b"/><stop offset="0.38" stop-color="#43a047"/><stop offset="0.62" stop-color="#fdd835"/><stop offset="0.82" stop-color="#fb8c00"/><stop offset="1" stop-color="#e53935"/></linearGradient></defs>
     ${grid}
     ${rangeLine(min, "min")}${rangeLine(max, "max")}
     ${paths}
@@ -1085,6 +1088,68 @@ function historySvg(points, min, max, accent,
     <text x="${left}" y="${h - 8}" class="tick">${esc(timeLabel(t0))}</text>
     <text x="${left + pw / 2}" y="${h - 8}" class="tick" text-anchor="middle">${esc(timeLabel(t0 + (t1 - t0) / 2))}</text>
     <text x="${w - right}" y="${h - 8}" class="tick" text-anchor="end">${esc(timeLabel(t1))}</text>
+  </svg>`;
+}
+function rgbHistorySvg(series, windowStart, windowEnd) {
+  // RAW RGB history: the three reported spectrum sensors
+  // as three lines (red/green/blue), each with a faint
+  // fill of its own colour. Gaps break a line; a channel
+  // with no points is named in the legend as no data,
+  // never drawn as zero.
+  const w = 640, h = 230, left = 56, right = 14, top = 22,
+    bottom = 28;
+  const pw = w - left - right, ph = h - top - bottom;
+  const channels = [["red", "R", "#ef5350"],
+    ["green", "G", "#66bb6a"], ["blue", "B", "#42a5f5"]];
+  const values = channels.flatMap(([c]) =>
+    (series[c] || []).filter(([, v]) => v !== null)
+      .map(([, v]) => v));
+  const lo = Math.min(0, ...values), hi = Math.max(100, ...values);
+  const px = (t) => left +
+    ((t - windowStart) / Math.max(1, windowEnd - windowStart)) * pw;
+  const py = (v) => top + ((hi - v) / (hi - lo || 1)) * ph;
+  const paths = channels.map(([channel, , colour]) => {
+    const segments = [];
+    let segment = [];
+    for (const point of series[channel] || []) {
+      if (point[1] === null) {
+        if (segment.length) segments.push(segment);
+        segment = [];
+      } else segment.push(point);
+    }
+    if (segment.length) segments.push(segment);
+    return segments.map((seg) => {
+      if (seg.length === 1) {
+        return `<circle cx="${px(seg[0][0]).toFixed(1)}" cy="${py(seg[0][1]).toFixed(1)}" r="5" fill="${colour}"/>`;
+      }
+      const line = seg.map(([t, v], i) =>
+        `${i ? "L" : "M"}${px(t).toFixed(1)} ${py(v).toFixed(1)}`
+      ).join(" ");
+      const shade = `${line} L${px(seg[seg.length - 1][0]).toFixed(1)} ` +
+        `${py(lo).toFixed(1)} L${px(seg[0][0]).toFixed(1)} ` +
+        `${py(lo).toFixed(1)} Z`;
+      return `<path class="rgb-shade" d="${shade}" fill="${colour}" opacity=".16"/>` +
+        `<path d="${line}" fill="none" stroke="${colour}" ` +
+        `stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`;
+    }).join("");
+  }).join("");
+  const legend = channels.map(([channel, label, colour], i) => {
+    const has = (series[channel] || []).some(([, v]) => v !== null);
+    return `<text x="${left + i * 92}" y="14" fill="${colour}" ` +
+      `font-size="13" font-weight="700">${label} ${channel}` +
+      `${has ? "" : " (no data)"}</text>`;
+  }).join("");
+  const grid = [lo, (lo + hi) / 2, hi].map((v) =>
+    `<line x1="${left}" y1="${py(v)}" x2="${w - right}" y2="${py(v)}" class="grid"/>
+     <text x="${left - 6}" y="${py(v) + 5}" class="tick" text-anchor="end">${Math.round(v)}</text>`
+  ).join("");
+  const timeLabel = (t) => new Date(t).toLocaleTimeString(
+    [], { hour: "2-digit", minute: "2-digit" });
+  return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="RAW RGB history graph">
+    ${legend}${grid}${paths}
+    <text x="${left}" y="${h - 8}" class="tick">${esc(timeLabel(windowStart))}</text>
+    <text x="${left + pw / 2}" y="${h - 8}" class="tick" text-anchor="middle">${esc(timeLabel(windowStart + (windowEnd - windowStart) / 2))}</text>
+    <text x="${w - right}" y="${h - 8}" class="tick" text-anchor="end">${esc(timeLabel(windowEnd))}</text>
   </svg>`;
 }
 class SeneyeBaseCard extends HTMLElement {
@@ -1192,12 +1257,14 @@ class SeneyeBaseCard extends HTMLElement {
     // substituted. Only with nothing picked does the first
     // configured reading (then temperature) apply.
     if (this._graphPick &&
-        (Object.hasOwn(TITLES, this._graphPick) ||
+        (this._graphPick === "rgb" ||
+         Object.hasOwn(TITLES, this._graphPick) ||
          seneyeIsGenericKey(this._graphPick))) {
       return this._graphPick;
     }
     const picked = this._config?.reading;
-    if ((typeof picked === "string" &&
+    if (picked === "rgb" ||
+        (typeof picked === "string" &&
         Object.hasOwn(TITLES, picked)) ||
         seneyeIsGenericKey(picked)) {
       return picked;
@@ -1642,23 +1709,24 @@ class SeneyeBaseCard extends HTMLElement {
   _spectrumAgeNote(states, rgb) {
     const measuredAts = [...new Set(states
       .map((state) => state?.measuredAt).filter(Boolean))];
-    const base = spectrumCaption(rgb || {});
+    // The disclaimer itself lives in the little "i" beside
+    // the RAW Spectrum title; this note is age only.
     // Channels measured at different times have no single
     // honest age; say so instead of ageing them all by
     // the first channel.
     if (measuredAts.length > 1) {
-      return `${base} · channels measured at different times`;
+      return "channels measured at different times";
     }
     const measuredAt = measuredAts[0];
-    if (!measuredAt) return base;
+    if (!measuredAt) return "";
     const ageMs = Date.now() - Date.parse(measuredAt);
-    if (!Number.isFinite(ageMs)) return base;
+    if (!Number.isFinite(ageMs)) return "";
     const minutes = Math.floor(ageMs / 60000);
     const age = minutes < 1 ? "measured just now"
       : minutes < 60 ? `measured ${minutes} min ago`
       : `measured ${Math.floor(minutes / 60)}h ` +
         `${minutes % 60}min ago`;
-    let note = `${base} · ${age}`;
+    let note = age;
     const unchanged = states.map((s) => s?.unchangedSince)
       .filter(Boolean).sort()[0];
     if (unchanged) {
@@ -1691,7 +1759,7 @@ class SeneyeBaseCard extends HTMLElement {
       if (prefix !== "light_" || allCleared) return "";
       const title = this._spectrumTitle([]);
       return `<figure class="spectrum-curve"><figcaption>${esc(title)}</figcaption>
-             <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))} — spectrum entities are not set up for this tank yet. Check Light spectrum is on in Configure → Readings and the spectrum sensors on the device page; diagnostics show why.</p>
+             <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))} — spectrum entities are not set up for this tank yet. Check RAW Spectrum is on in Configure → Readings and the spectrum sensors on the device page; diagnostics show why.</p>
              </figure>`;
     }
     const rgb = {};
@@ -1727,12 +1795,13 @@ class SeneyeBaseCard extends HTMLElement {
     }
     const widgets = this._spectrumWidgets(presentStates);
     const mixed = widgets.length > 1
-      ? " · channels from mixed widgets (PAR + Lux), " +
+      ? "channels from mixed widgets (PAR + Lux), " +
         "not one spectrum"
       : "";
-    return spectrumCurveSvg(rgb, title,
-      this._spectrumAgeNote(presentStates, rgb) + mixed,
-      labels);
+    const note = [this._spectrumAgeNote(presentStates, rgb),
+      mixed].filter(Boolean).join(" · ");
+    return spectrumCurveSvg(rgb, title, note, labels,
+      spectrumCaption(rgb));
   }
 
   // Which spectrum graphs this tank gets, titled by source
@@ -1996,6 +2065,7 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   _title(key) {
+    if (key === "rgb") return "RAW RGB";
     return this._t(key) !== key ? this._t(key)
       : (TITLES[key] || seneyeGenericTitle(key));
   }
@@ -2029,6 +2099,7 @@ class SeneyeBaseCard extends HTMLElement {
 
   async _loadHistory(key) {
     this._historyKey = key;
+    if (key === "rgb") return this._loadRgbHistory();
     if (!this._supported(key)) {
       this._history = { error:
         `${this._title(key)} is not a ${this._model() || ""} ` +
@@ -2098,6 +2169,71 @@ class SeneyeBaseCard extends HTMLElement {
     this._render();
   }
 
+  async _loadRgbHistory() {
+    // RAW RGB graph: history of the three RAW Spectrum
+    // sensors, one request each (end_time sent, as the
+    // single-reading graph does). A channel with no entity
+    // or no points stays empty and is named no data in
+    // the legend; only all three empty is an error.
+    const entities = this._entities();
+    const channels = ["red", "green", "blue"];
+    if (!channels.some((c) => entities[`light_${c}`])) {
+      this._history = { retryable: true, error:
+        "RAW RGB: spectrum entities not picked — " +
+        "no history to load." };
+      this._render();
+      return;
+    }
+    if (!this._hass?.callApi) {
+      this._history = { retryable: true,
+        error: this._t("history_error") };
+      this._render();
+      return;
+    }
+    this._history = { loading: true };
+    this._render();
+    try {
+      const windowEnd = Date.now();
+      const windowStart = windowEnd -
+        (this._historyHours || 24) * 3600000;
+      const start = new Date(windowStart).toISOString();
+      const end = encodeURIComponent(
+        new Date(windowEnd).toISOString());
+      const series = {};
+      await Promise.all(channels.map(async (channel) => {
+        const entityId = entities[`light_${channel}`];
+        if (!entityId) { series[channel] = []; return; }
+        const result = await this._hass.callApi(
+          "GET",
+          `history/period/${start}?filter_entity_id=${entityId}` +
+            `&end_time=${end}&minimal_response&no_attributes`
+        );
+        series[channel] = (result?.[0] || [])
+          .map((row) => {
+            const t = Date.parse(
+              row.last_changed || row.last_updated);
+            const v = Number(row.state);
+            return [t, Number.isFinite(v) ? v : null];
+          })
+          .filter(([t]) => Number.isFinite(t))
+          .sort((a, b) => a[0] - b[0]);
+      }));
+      if (this._historyKey === "rgb") {
+        const any = channels.some((c) =>
+          series[c].some(([, v]) => v !== null));
+        this._history = any
+          ? { series, windowStart, windowEnd }
+          : { error: this._t("no_history") };
+        this._historyLoadedAt = Date.now();
+      }
+    } catch (err) {
+      if (this._historyKey === "rgb") {
+        this._history = { error: this._t("history_error") };
+      }
+    }
+    this._render();
+  }
+
   _historyPanel() {
     const key = this._historyKey;
     if (!key) return "";
@@ -2111,7 +2247,10 @@ class SeneyeBaseCard extends HTMLElement {
     let body;
     if (this._history?.loading) body = `<p>${esc(this._t("loading"))}</p>`;
     else if (this._history?.error) body = `<p>${esc(this._history.error)}</p>`;
-    else if (this._history?.points) {
+    else if (this._history?.series) {
+      body = rgbHistorySvg(this._history.series,
+        this._history.windowStart, this._history.windowEnd);
+    } else if (this._history?.points) {
       body = historySvg(this._history.points, min, max,
         this._accent(), !this._rangeInfo(key).unconfirmed,
         this._history.windowStart, this._history.windowEnd);
@@ -2404,12 +2543,15 @@ class SeneyeBaseCard extends HTMLElement {
     // never swapped for a different reading.
     const graphChipKeys = kind === "graph"
       ? [...ALL_READINGS.map(([key]) => key),
+          ...(["red", "green", "blue"].some((c) =>
+            this._entities()[`light_${c}`]) ? ["rgb"] : []),
           ...this._genericKeys()].filter((key) =>
-          key === graphKey ||
+          key === graphKey || key === "rgb" ||
           (this._supported(key) && this._entities()[key]))
       : [];
     const graphChips = graphChipKeys.map((key) => {
-      const reason = !this._supported(key)
+      const reason = key === "rgb" ? null
+        : !this._supported(key)
         ? `not a ${this._model() || ""} reading`
         : this._missingReason(key) ||
           (this._state(key)?.value === null ? "not a number" : null);
@@ -2418,16 +2560,24 @@ class SeneyeBaseCard extends HTMLElement {
           ${reason ? `data-missing="${esc(reason)}" title="${esc(reason)}"` : ""}
           aria-label="${esc(this._title(key))}${reason ? ` ${esc(reason)}` : ""}">${esc(this._title(key))}${reason ? " ?" : ""}</button>`;
     }).join("");
-    const graphState = graphKey ? this._state(graphKey) : null;
-    const graphReason = graphKey
+    const graphState = graphKey && graphKey !== "rgb"
+      ? this._state(graphKey) : null;
+    const graphReason = graphKey && graphKey !== "rgb"
       ? (!this._supported(graphKey)
           ? `not a ${this._model() || ""} reading on this tank`
           : this._missingReason(graphKey) ||
             (graphState && graphState.value === null
               ? "not a number" : null))
       : null;
+    const rgbNow = ["red", "green", "blue"].map((c) => {
+      const state = this._state(`light_${c}`);
+      return `${c[0].toUpperCase()} ${state && state.value !== null
+        ? `${esc(state.raw)}%` : "no data"}`;
+    }).join(" · ");
     const graphNow = kind === "graph" && graphKey
-      ? `<div class="graph-now" data-graph-key="${graphKey}">${esc(this._title(graphKey))}: ${graphState && graphState.value !== null
+      ? `<div class="graph-now" data-graph-key="${graphKey}">${esc(this._title(graphKey))}: ${graphKey === "rgb"
+          ? rgbNow
+          : graphState && graphState.value !== null
           ? `${esc(graphState.raw)}<small>${esc(graphState.unit)}</small>`
           : `<span class="graph-missing">${esc(graphReason || "no data")}</span>`}</div>`
       : "";
@@ -2555,6 +2705,7 @@ class SeneyeBaseCard extends HTMLElement {
         align-items: center; gap: 10px; flex-wrap: wrap; }
       .spectrum-empty { opacity: .75; margin: 8px 0 4px; }
       .spectrum-note { opacity: .75; margin: 2px 0 4px; font-size: 12px; }
+      .spectrum-info { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 6px; border: 1px solid currentColor; border-radius: 50%; font-size: 11px; font-style: italic; font-weight: 700; opacity: .75; vertical-align: middle; cursor: help; }
       .spectrum-graphs { display: grid; gap: 12px; margin-top: 10px;
         grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
       figure.spectrum-curve { margin: 0; padding: 10px 8px 2px; border-radius: 16px;
@@ -2967,7 +3118,7 @@ class SeneyeCardEditor extends HTMLElement {
         if ((model === "home" || model === "pond") &&
             field[0].startsWith("light_")) {
           return [field[0],
-            field[1].replace("PAR spectrum", "Lux spectrum"),
+            field[1].replace("RAW Spectrum", "RAW Spectrum (Lux)"),
             field[2], field[3]];
         }
         return field;

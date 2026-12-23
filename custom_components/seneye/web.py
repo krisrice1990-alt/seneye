@@ -869,7 +869,7 @@ def _curve_path(points: list[tuple[float, float]]) -> str:
 
 def spectrum_svg(
     reading: SpectrumReading,
-    title: str = "Light spectrum",
+    title: str = "RAW Spectrum",
 ) -> bytes:
     """Curve through Seneye's reported B/G/R percentages.
 

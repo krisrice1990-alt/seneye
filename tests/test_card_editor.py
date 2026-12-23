@@ -428,7 +428,7 @@ out.demoReal = (() => {
 })();
 out.spectrum = {
   real: spectrumCard({ entities: rgbEntities }, "50")
-    .includes("PAR spectrum"),
+    .includes("RAW Spectrum (PAR)"),
   // Tester R50 G100 B83: curve through the points in
   // blue, green, red order at exactly those percentages,
   // no reference overlay, no nm axis.
@@ -459,11 +459,11 @@ out.spectrum = {
       { entities: { par: "sensor.reef_par" } }, null);
     return html.includes("No spectrum data yet")
       && html.includes("not set up")
-      && !html.includes("PAR spectrum");
+      && !html.includes("RAW Spectrum (PAR)");
   })(),
   hidden: spectrumCard(
     { entities: rgbEntities, show_spectrum: false }, "50")
-    .includes("PAR spectrum"),
+    .includes("RAW Spectrum (PAR)"),
   editorTick: (() => {
     const e = document.createElement("seneye-light-card-editor");
     e.hass = hass;
@@ -565,8 +565,8 @@ out.spectrumSource = (() => {
     return c.shadowRoot.innerHTML;
   })();
   return {
-    luxOnlyLux: luxOnly.includes("Lux spectrum"),
-    luxOnlyPar: luxOnly.includes("PAR spectrum"),
+    luxOnlyLux: luxOnly.includes("RAW Spectrum (Lux)"),
+    luxOnlyPar: luxOnly.includes("RAW Spectrum (PAR)"),
     age: luxOnly.includes("measured 12 min ago"),
     partialExact: partial.includes("R 50.6%"),
     partialMissing: partial.includes("G not reported"),
@@ -574,9 +574,9 @@ out.spectrumSource = (() => {
         "only the two reported points are shown")
       && !partial.includes("three reported points"),
     partialOver: partial.includes("B 120%"),
-    partialPar: partial.includes("PAR spectrum"),
-    noWidgetNeutral: noWidget.includes("Light spectrum")
-      && !noWidget.includes("PAR spectrum"),
+    partialPar: partial.includes("RAW Spectrum (PAR)"),
+    noWidgetNeutral: noWidget.includes("RAW Spectrum")
+      && !noWidget.includes("RAW Spectrum (PAR)"),
   };
 })();
 // No ha-entity-picker loaded: native selects still offer a
@@ -851,11 +851,11 @@ out.homeEditor = (() => {
     lightReading: r.html.includes('data-reading="light"'),
     luxReading: r.html.includes('data-reading="lux"'),
     kelvinReading: r.html.includes('data-reading="kelvin"'),
-    parSpectrumLabel: r.html.includes("PAR spectrum"),
+    parSpectrumLabel: r.html.includes("RAW Spectrum (PAR)"),
     // Picker label is source-neutral: the primary spectrum
     // is titled by whichever widget supplied it.
     luxSpectrumLabel: r.html.includes(
-      "Spectrum red entity (PAR or Lux, as reported)") };
+      "RAW Spectrum (Lux) red entity (PAR or Lux, as reported)") };
 })();
 out.homeLuxEditor = (() => {
   const r = editorWith(homeHass(["lux"]),
@@ -981,16 +981,16 @@ out.cardMinors = (() => {
   const hdHtml = homeDistinct.shadowRoot.innerHTML;
   return {
     mixedNeutralTitle:
-      mixedHtml.includes("<figcaption>Light spectrum</figcaption>"),
+      mixedHtml.includes("<figcaption>RAW Spectrum"),
     mixedNote: mixedHtml.includes("mixed widgets"),
     mixedNoParTitle: !mixedHtml.includes(
-      "<figcaption>PAR spectrum</figcaption>"),
+      "<figcaption>RAW Spectrum (PAR)"),
     mixedDifferentTimes:
       mixedHtml.includes("different times"),
     duplicateTiles:
       (dupHtml.match(/data-key="temperature"/g) || []).length,
     homePrimaryBars: hdHtml.includes("R 20%") &&
-      hdHtml.includes("Lux spectrum"),
+      hdHtml.includes("RAW Spectrum (Lux)"),
   };
 })();
 // Compact strip by model: Reef drops ticked Light, Home
@@ -1024,8 +1024,8 @@ out.homeSpectrum = (() => {
       light_blue: "sensor.reef_light_blue" } });
   c.hass = { language: "en", states };
   const html = c.shadowRoot.innerHTML;
-  return { lux: html.includes("Lux spectrum"),
-    par: html.includes("PAR spectrum"),
+  return { lux: html.includes("RAW Spectrum (Lux)"),
+    par: html.includes("RAW Spectrum (PAR)"),
     parTile: html.includes('data-key="par"') };
 })();
 

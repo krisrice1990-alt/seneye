@@ -616,10 +616,10 @@ def _spectrum_title(device: dict) -> str:
     """
     source = str(device.get("spectrum_source") or "").lower()
     if source == "par":
-        return "PAR spectrum"
+        return "RAW Spectrum (PAR)"
     if source == "lux" or _model_key(device) in ("home", "pond"):
-        return "Lux spectrum"
-    return "Light spectrum"
+        return "RAW Spectrum (Lux)"
+    return "RAW Spectrum"
 
 
 def _spectrum_history_card(entities, keys, title, settings):
@@ -656,7 +656,7 @@ def _spectrum_note_card(device: dict) -> dict:
     return {
         "type": "markdown",
         "content": (
-            "## Light spectrum\n\n"
+            "## RAW Spectrum\n\n"
             "No spectrum data yet — " + reason + ".\n\n"
             "Spectrum comes from the seneye.me website "
             "(the official API sends no colour data) and is "
@@ -703,7 +703,7 @@ def _spectrum_cards(
     # A Lux-primary spectrum plus stale distinct-Lux entities
     # would show the same Lux data twice: the primary already
     # is the Lux spectrum, so the duplicate set is dropped.
-    if title == "Lux spectrum" and device.get("spectrum_source"):
+    if title == "RAW Spectrum (Lux)" and device.get("spectrum_source"):
         entities = {
             key: value
             for key, value in entities.items()
@@ -712,7 +712,7 @@ def _spectrum_cards(
         }
     widgets = [
         (title, "spectrum_curve", SPECTRUM_KEYS),
-        ("Lux spectrum", "lux_spectrum_curve", LUX_SPECTRUM_KEYS),
+        ("RAW Spectrum (Lux)", "lux_spectrum_curve", LUX_SPECTRUM_KEYS),
     ]
     cards: list[dict] = []
     if settings.big_spectrum:

@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.14"
+VERSION = "0.5.15"
 
 def entry_identity(entry: object) -> str:
     """Stable identity prefix for device/entity unique ids.
@@ -620,7 +620,7 @@ DASHBOARD_CARD_KEYS = (
 DEFAULT_DASHBOARD_CARDS = DASHBOARD_CARD_KEYS
 DASHBOARD_CARD_LABELS = {
     "status": "Status",
-    "spectrum": "Light spectrum",
+    "spectrum": "RAW Spectrum",
     "temperature": "Temperature",
     "ph": "pH",
     "nh3": "Ammonia (NH3)",

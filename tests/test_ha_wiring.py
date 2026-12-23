@@ -2069,7 +2069,7 @@ class DashboardTests(unittest.TestCase):
         )
         self.assertEqual(graphs[0]["title"], "Temperature")
         self.assertNotIn(
-            "Light spectrum RGB", [c["title"] for c in graphs]
+            "RAW Spectrum RGB", [c["title"] for c in graphs]
         )
         self.assertTrue(dashboard_mod._is_managed(config, "entry-1"))
 
@@ -2424,8 +2424,8 @@ class DashboardTests(unittest.TestCase):
             manifest["dependencies"], ["frontend", "http"]
         )
         self.assertEqual(manifest["after_dependencies"], ["lovelace"])
-        self.assertEqual(manifest["version"], "0.5.14")
-        self.assertEqual(const.VERSION, "0.5.14")
+        self.assertEqual(manifest["version"], "0.5.15")
+        self.assertEqual(const.VERSION, "0.5.15")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -2471,7 +2471,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.14",
+            "/seneye-card/seneye-card.js?v=0.5.15",
         )
 
         registered = []
@@ -2524,13 +2524,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(registered[0].url_path, "/seneye-card")
         self.assertTrue(registered[0].path.endswith("frontend"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.14"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.15"]
         )
         # Lovelace module resource created for dashboards.
         self.assertEqual(
             resources.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.14"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.15"}],
         )
         # Second call: static path once per run, no duplicate
         # resource (extra-JS stub appends; real HA dedupes).
@@ -2556,11 +2556,11 @@ class DashboardTests(unittest.TestCase):
             {"id": "c", "res_type": "module",
              "url": "/hacsfiles/other/other.js"},
             {"id": "d", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.14"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.15"},
             {"id": "e", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.14"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.15"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.14"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.15"},
             {"id": "g", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=custom"},
         ])
@@ -2583,7 +2583,7 @@ class DashboardTests(unittest.TestCase):
             {"id": "a", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=0.5.1"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.14"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.15"},
         ])
         hass2b.data["lovelace"] = _Lovelace(different)
         self.assertTrue(
@@ -2593,7 +2593,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             different.updated,
             [("a", {"res_type": "module",
-                    "url": "/seneye-card/seneye-card.js?v=0.5.14"})],
+                    "url": "/seneye-card/seneye-card.js?v=0.5.15"})],
         )
         self.assertEqual(different.deleted, [])
 
@@ -2985,7 +2985,7 @@ class DashboardTests(unittest.TestCase):
                 else [card]
             )
             if card["type"] == "history-graph"
-            and card.get("title") != "Light spectrum RGB"
+            and card.get("title") != "RAW Spectrum RGB"
         ]
         self.assertTrue(all(
             len(g["entities"]) == 1 for g in graphs
@@ -3416,8 +3416,8 @@ class DashboardTests(unittest.TestCase):
                 c.get("title") for c in cards
                 if c["type"] == "history-graph"
             ]
-            self.assertNotIn("Light spectrum RGB", titles)
-            self.assertNotIn("Lux spectrum RGB", titles)
+            self.assertNotIn("RAW Spectrum RGB", titles)
+            self.assertNotIn("RAW Spectrum (Lux) RGB", titles)
             # In-card bars carry both widgets' entities.
             custom = [c for c in cards
                       if c["type"].startswith("custom:")]
@@ -3442,8 +3442,8 @@ class DashboardTests(unittest.TestCase):
                 c.get("title") for c in cards
                 if c["type"] == "history-graph"
             ]
-            self.assertEqual(titles.count("Light spectrum RGB"), 1)
-            self.assertEqual(titles.count("Lux spectrum RGB"), 1)
+            self.assertEqual(titles.count("RAW Spectrum RGB"), 1)
+            self.assertEqual(titles.count("RAW Spectrum (Lux) RGB"), 1)
         # Spectrum unticked: no in-card bars, no extra, even
         # with Big spectrum on.
         shown = [
@@ -3459,7 +3459,7 @@ class DashboardTests(unittest.TestCase):
         text = str(config)
         self.assertNotIn("spectrum_curve", text)
         self.assertNotIn("light_red", text)
-        self.assertNotIn("Light spectrum RGB", text)
+        self.assertNotIn("RAW Spectrum RGB", text)
 
     def test_options_flow_saves_dashboard_toggles(self):
         entry = FakeEntry(options={})
@@ -4122,7 +4122,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             [c for c in cards if c["type"] == "picture-entity"],
             [])
-        self.assertNotIn("Light spectrum RGB", str(cards))
+        self.assertNotIn("RAW Spectrum RGB", str(cards))
         config = dashboard_mod.build_dashboard_config(
             "card", "entry-1", devices,
             self._settings(
@@ -4131,7 +4131,7 @@ class DashboardTests(unittest.TestCase):
                 dashboard_big_spectrum="on"),
         )
         self.assertIn(
-            "Light spectrum RGB", str(self._all_cards(config)))
+            "RAW Spectrum RGB", str(self._all_cards(config)))
         # Photo: first set card only; built-in picture card;
         # grouped once (water view), never repeated.
         photo = "https://example.com/tank.jpg"
@@ -5398,7 +5398,7 @@ class SpectrumTests(unittest.TestCase):
         titles = [
             c.get("title") for c in config["views"][0]["cards"]
         ]
-        self.assertEqual(titles.count("Light spectrum RGB"), 1)
+        self.assertEqual(titles.count("RAW Spectrum RGB"), 1)
 
     def test_spectrum_sensors_and_image(self):
         device = self._device()
@@ -5542,10 +5542,10 @@ class SpectrumTests(unittest.TestCase):
         )
         self.assertEqual(
             {i._attr_name for i in images},
-            {"PAR spectrum", "Lux spectrum"},
+            {"RAW Spectrum (PAR)", "RAW Spectrum (Lux)"},
         )
         lux_image = next(
-            i for i in images if i._attr_name == "Lux spectrum"
+            i for i in images if i._attr_name == "RAW Spectrum (Lux)"
         )
         svg = asyncio.run(lux_image.async_image()).decode()
         self.assertIn("B 60%", svg)
@@ -5668,10 +5668,10 @@ class SpectrumTests(unittest.TestCase):
             spectrum["light_red"].extra_state_attributes["widget"],
             "lux",
         )
-        self.assertEqual(images[0]._attr_name, "Lux spectrum")
+        self.assertEqual(images[0]._attr_name, "RAW Spectrum (Lux)")
         svg = asyncio.run(images[0].async_image()).decode()
-        self.assertIn("lux spectrum", svg.lower())
-        self.assertNotIn("PAR spectrum", svg)
+        self.assertIn("raw spectrum (lux)", svg.lower())
+        self.assertNotIn("RAW Spectrum (PAR)", svg)
         # Dashboard titles follow the source too, with no
         # duplicate Lux set beside a Lux primary.
         entities = {
@@ -5692,8 +5692,8 @@ class SpectrumTests(unittest.TestCase):
             }],
         )
         text = str(config["views"][0]["cards"])
-        self.assertIn("Lux spectrum", text)
-        self.assertNotIn("PAR spectrum", text)
+        self.assertIn("RAW Spectrum (Lux)", text)
+        self.assertNotIn("RAW Spectrum (PAR)", text)
         self.assertNotIn("lux_spectrum_curve", text)
 
     def test_spectrum_partial_channels_and_model_sets(self):
@@ -5763,7 +5763,7 @@ class SpectrumTests(unittest.TestCase):
             home, lux
         )
         self.assertEqual(len(spectrum), 3)
-        self.assertEqual(images[0]._attr_name, "Lux spectrum")
+        self.assertEqual(images[0]._attr_name, "RAW Spectrum (Lux)")
 
     def test_current_model_gate_after_type_known_or_changes(self):
         # Simulated: entities created while the type was
@@ -5918,10 +5918,10 @@ class SpectrumTests(unittest.TestCase):
                 sub.get("name") for sub in stack["cards"]
                 if sub["type"] == "picture-entity"
             ],
-            ["Light spectrum", "Lux spectrum"],
+            ["RAW Spectrum", "RAW Spectrum (Lux)"],
         )
-        self.assertEqual(titles.count("Light spectrum RGB"), 1)
-        self.assertEqual(titles.count("Lux spectrum RGB"), 1)
+        self.assertEqual(titles.count("RAW Spectrum RGB"), 1)
+        self.assertEqual(titles.count("RAW Spectrum (Lux) RGB"), 1)
         # Spectrum tick off hides Lux cards too.
         settings = dashboard_mod.DashboardSettings.from_options(
             {
@@ -5980,7 +5980,7 @@ class SpectrumTests(unittest.TestCase):
             # Big spectrum default on: RGB history once.
             rgb = [
                 c for c in cards
-                if c.get("title") == "Light spectrum RGB"
+                if c.get("title") == "RAW Spectrum RGB"
             ]
             self.assertEqual(len(rgb), 1, form)
         # Without spectrum entities: honest note card with

@@ -9,12 +9,20 @@ class Multigraph(unittest.TestCase):
         self.assertIn('data-history-hours="24"', JS)
         self.assertIn('data-history-hours="168"', JS)
         self.assertNotIn('last_24h"))}</strong>', JS)
-    def test_zone_colours(self):
-        self.assertIn("zoneColour", JS)
-        # Shading is vertical under the curve, never
-        # horizontal zone bands across the graph.
+    def test_gradient_shading(self):
+        # Smooth vertical value gradient under the curve
+        # (green low -> yellow -> orange/red high), never
+        # flat per-segment in/out columns or zone bands.
+        self.assertIn("seneye-history-gradient", JS)
+        self.assertIn("smooth vertical value gradient", JS)
+        self.assertNotIn("zoneColour", JS)
         self.assertNotIn("zoneBands", JS)
-        self.assertIn("shading is vertical, under", JS)
+    def test_raw_spectrum_and_rgb_graph(self):
+        self.assertIn("RAW Spectrum (PAR)", JS)
+        self.assertIn("RAW Spectrum (Lux)", JS)
+        self.assertIn('class="spectrum-info"', JS)
+        self.assertIn("rgbHistorySvg", JS)
+        self.assertIn('"RAW RGB"', JS)
     def test_history_sends_end_time(self):
         # Home Assistant defaults end_time to one day after
         # the start; without it the 7d graph only fetched
