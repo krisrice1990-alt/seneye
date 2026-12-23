@@ -435,7 +435,7 @@ class WebParsingTests(unittest.TestCase):
         text = web.spectrum_svg(
             web.SpectrumReading(red=50, green=100, blue=0)
         ).decode()
-        self.assertIn('cy="168.0"', text)
+        self.assertIn('cy="284.0"', text)
         self.assertIn('cy="52.0"', text)
         self.assertIn('cy="284.0"', text)
         # Lights off: all zero is real reported data, flat
@@ -483,28 +483,25 @@ class WebParsingTests(unittest.TestCase):
         self.assertIn(">G 50%</text>", text)
 
     def test_spectrum_svg_anchors_and_shade(self):
-        # Anchors at the extremities: left edge (x=48) at
-        # the blue value, right edge (x=624) at the red
-        # value, area under the curve shaded with the
-        # blue-green-red gradient. B83 -> cy 91.4, R50 ->
-        # cy 168.0 (plot top 52, height 232).
+        # Anchors at the extremities sit at 0: left x=48,
+        # right x=624, both cy = py(0) = 284.0, shaded.
         text = web.spectrum_svg(
             web.SpectrumReading(red=50, green=100, blue=83)
         ).decode()
         self.assertEqual(text.count('class="spectrum-anchor"'), 2)
         self.assertIn(
             '<circle class="spectrum-anchor" cx="48.0" '
-            'cy="91.4"', text)
+            'cy="284.0"', text)
         self.assertIn(
             '<circle class="spectrum-anchor" cx="624.0" '
-            'cy="168.0"', text)
+            'cy="284.0"', text)
         self.assertEqual(text.count('class="spectrum-shade"'), 1)
         self.assertIn(
             'fill="url(#seneye-spectrum-gradient)" '
             'fill-opacity="0.28"', text)
         self.assertIn(
-            "edges anchor flat at the reported blue/red "
-            "values, not a measured wavelength spectrum", text)
+            "edges anchor at 0, not a measured wavelength "
+            "spectrum", text)
         # Missing blue: no left anchor or segment, right
         # anchor stays; caption names only the right edge.
         text = web.spectrum_svg(
@@ -513,7 +510,7 @@ class WebParsingTests(unittest.TestCase):
         self.assertEqual(text.count('class="spectrum-anchor"'), 1)
         self.assertNotIn('cx="48.0"', text)
         self.assertIn('cx="624.0"', text)
-        self.assertIn("right edge anchors flat", text)
+        self.assertIn("right edge anchors at 0", text)
         self.assertNotIn("left edge anchors", text)
         # Missing red: mirror image.
         text = web.spectrum_svg(
@@ -522,7 +519,7 @@ class WebParsingTests(unittest.TestCase):
         self.assertEqual(text.count('class="spectrum-anchor"'), 1)
         self.assertIn('cx="48.0"', text)
         self.assertNotIn('cx="624.0"', text)
-        self.assertIn("left edge anchors flat", text)
+        self.assertIn("left edge anchors at 0", text)
         # Missing green: both anchors, two shaded runs, no
         # segment across the missing channel.
         text = web.spectrum_svg(

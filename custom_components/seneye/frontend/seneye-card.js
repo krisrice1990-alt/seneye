@@ -117,7 +117,7 @@
  *
  * Spectrum graph: a curve through Seneye's three reported
  * B/G/R percentages, ordered blue, green, red, each point
- * at exactly its reported %, anchored flat to the graph
+ * at exactly its reported %, anchored at 0 at the graph
  * edges at the blue/red values and shaded underneath.
  * Seneye sends no wavelength data; the curve only connects
  * those reported points and is not a measured wavelength
@@ -238,7 +238,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.12";
+const SENEYE_CARD_VERSION = "0.5.13";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -253,7 +253,13 @@ function seneyeGenericTitle(key) {
   return title || String(key);
 }
 function seneyeIsGenericKey(key) {
-  return !TITLES[key] && !KNOWN_ENTITY_KEYS.has(key);
+  // An absent pick is not a generic reading: without this
+  // guard _graphReading() returned undefined for a graph
+  // card with no reading in config, so no pill was active
+  // and the panel sat on Loading forever.
+  return typeof key === "string" && key !== "" &&
+    !Object.hasOwn(TITLES, key) &&
+    !KNOWN_ENTITY_KEYS.has(key);
 }
 function seneyeReadingRow(key) {
   return ALL_READINGS.find(([k]) => k === key) ||
@@ -740,16 +746,17 @@ function spectrumCaption(rgb) {
         - order.indexOf(present[1])) === 1);
   const base = "Seneye reports only B/G/R %; ";
   const tail = ", not a measured wavelength spectrum";
-  // Edge anchors are the reported blue/red values carried
-  // flat to the graph edges, never extra measured channels.
+  // Edge anchors sit at 0 at the graph extremities (the
+  // reporter asked for anchor at 0), never extra measured
+  // channels and never the blue/red values carried flat.
   const hasBlue = present.includes("blue");
   const hasRed = present.includes("red");
   const anchor = hasBlue && hasRed
-    ? "; edges anchor flat at the reported blue/red values"
+    ? "; edges anchor at 0"
     : hasBlue
-      ? "; left edge anchors flat at the reported blue value"
+      ? "; left edge anchors at 0"
       : hasRed
-        ? "; right edge anchors flat at the reported red value"
+        ? "; right edge anchors at 0"
         : "";
   if (present.length === 3) {
     return `${base}curve connects those three reported points${anchor}${tail}`;
@@ -776,10 +783,10 @@ function spectrumCurveSvg(rgb, title, note, labels) {
   // connects reported points; Seneye sends no
   // wavelength data, so it is not a measured spectrum and
   // no reference/weighting shape is drawn. Two anchor
-  // points at the graph extremities carry the reported
-  // blue value flat to the left edge and the reported red
-  // value flat to the right edge (no anchor on a side
-  // whose channel was not reported), and the area under
+  // points at the graph extremities sit at 0, so the
+  // curve rises from 0 to blue and falls from red to 0
+  // (no anchor on a side whose channel was not
+  // reported), and the area under
   // the curve is shaded with the same blue-green-red
   // gradient. A channel Seneye did not report gets no
   // point, a "not reported" label, and no curve segment
@@ -808,10 +815,10 @@ function spectrumCurveSvg(rgb, title, note, labels) {
       if (run.length > 1) runs.push(run);
       run = [];
     } else {
-      // Anchor the extremities at the blue/red values.
-      if (channel === "blue") run.push([left, py(value)]);
+      // Anchor the extremities at 0.
+      if (channel === "blue") run.push([left, py(0)]);
       run.push([centres[i], py(value)]);
-      if (channel === "red") run.push([w - right, py(value)]);
+      if (channel === "red") run.push([w - right, py(0)]);
     }
   });
   if (run.length > 1) runs.push(run);
@@ -821,7 +828,7 @@ function spectrumCurveSvg(rgb, title, note, labels) {
       && rgb[channel] !== undefined)
     .map(([channel, x, colour]) =>
       `<circle class="spectrum-anchor" cx="${x.toFixed(1)}" ` +
-      `cy="${py(rgb[channel]).toFixed(1)}" r="3.5" ` +
+      `cy="${py(0).toFixed(1)}" r="3.5" ` +
       `fill="${colour}"/>`).join("");
   const baseline = py(Math.max(lo, 0));
   const curve = runs.map((points) => {
@@ -1033,14 +1040,9 @@ function historySvg(points, min, max, accent,
       (min === null && max === null) ? accent
     : (min !== null && v < min) || (max !== null && v > max)
       ? "#e53935" : "#43a047";
-  const zoneBands = confirmed && (min !== null || max !== null)
-    ? `<rect x="${left}" y="${top}" width="${pw}" height="${ph}" fill="#e53935" opacity=".07"/>` +
-      (min !== null && max !== null
-        ? `<rect x="${left}" y="${py(max)}" width="${pw}" height="${Math.max(0, py(min) - py(max))}" fill="#43a047" opacity=".13"/>`
-        : min !== null
-          ? `<rect x="${left}" y="${top}" width="${pw}" height="${Math.max(0, py(min) - top)}" fill="#43a047" opacity=".13"/>`
-          : `<rect x="${left}" y="${py(max)}" width="${pw}" height="${Math.max(0, top + ph - py(max))}" fill="#43a047" opacity=".13"/>`)
-    : "";
+  // No horizontal zone bands: shading is vertical, under
+  // the curve only (reporter: shading was on horizontal
+  // values, not vertical).
   const paths = segments.map((seg) => {
     if (seg.length === 1) {
       return `<circle cx="${px(seg[0][0])}" cy="${py(seg[0][1])}" r="5" fill="${zoneColour(seg[0][1])}"/>`;
@@ -1050,7 +1052,7 @@ function historySvg(points, min, max, accent,
     for (let i = 1; i < seg.length; i++) {
       const [tA, vA] = seg[i - 1], [tB, vB] = seg[i];
       const colour = zoneColour((vA + vB) / 2);
-      out += `<path d="M${px(tA).toFixed(1)} ${py(vA).toFixed(1)} L${px(tB).toFixed(1)} ${py(vB).toFixed(1)} L${px(tB).toFixed(1)} ${py(y0)} L${px(tA).toFixed(1)} ${py(y0)} Z" fill="${colour}" opacity=".16"/>` +
+      out += `<path d="M${px(tA).toFixed(1)} ${py(vA).toFixed(1)} L${px(tB).toFixed(1)} ${py(vB).toFixed(1)} L${px(tB).toFixed(1)} ${py(y0)} L${px(tA).toFixed(1)} ${py(y0)} Z" fill="${colour}" opacity=".22"/>` +
         `<path d="M${px(tA).toFixed(1)} ${py(vA).toFixed(1)} L${px(tB).toFixed(1)} ${py(vB).toFixed(1)}" fill="none" stroke="${colour}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/>`;
     }
     return out;
@@ -1074,7 +1076,6 @@ function historySvg(points, min, max, accent,
   const timeLabel = (t) => new Date(t).toLocaleTimeString(
     [], { hour: "2-digit", minute: "2-digit" });
   return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="history graph">
-    ${zoneBands}
     ${grid}
     ${rangeLine(min, "min")}${rangeLine(max, "max")}
     ${paths}
@@ -1099,6 +1100,22 @@ class SeneyeBaseCard extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     this._render();
+    // Graph card: a default reading is selected and its
+    // history loads as soon as Home Assistant data arrives,
+    // with no tap needed. A load attempted before hass (or
+    // before the entity existed) is retried here instead of
+    // leaving the panel stuck on Loading/error.
+    if (this.kind === "graph") {
+      const key = this._graphReading();
+      // Only pre-hass / entity-appeared errors retry; a
+      // real history API failure must not retry on every
+      // hass update (5-min stale refresh covers recovery).
+      const retryable = this._history?.retryable &&
+        this._entities()[key] && hass?.callApi;
+      if (this._historyKey !== key || retryable) {
+        this._loadHistory(key);
+      }
+    }
     // An open history graph refreshes itself when stale
     // (5 min), instead of showing old points as current.
     if (this._historyKey && !this._history?.loading &&
@@ -1175,12 +1192,14 @@ class SeneyeBaseCard extends HTMLElement {
     // substituted. Only with nothing picked does the first
     // configured reading (then temperature) apply.
     if (this._graphPick &&
-        (TITLES[this._graphPick] ||
+        (Object.hasOwn(TITLES, this._graphPick) ||
          seneyeIsGenericKey(this._graphPick))) {
       return this._graphPick;
     }
     const picked = this._config?.reading;
-    if (TITLES[picked] || seneyeIsGenericKey(picked)) {
+    if ((typeof picked === "string" &&
+        Object.hasOwn(TITLES, picked)) ||
+        seneyeIsGenericKey(picked)) {
       return picked;
     }
     const first = [...ALL_READINGS.map(([key]) => key),
@@ -2019,14 +2038,15 @@ class SeneyeBaseCard extends HTMLElement {
     }
     const entityId = this._entities()[key];
     if (!entityId) {
-      this._history = { error:
+      this._history = { retryable: true, error:
         `${this._title(key)}: entity not picked — ` +
         "no history to load, no other reading substituted." };
       this._render();
       return;
     }
     if (!this._hass?.callApi) {
-      this._history = { error: this._t("history_error") };
+      this._history = { retryable: true,
+        error: this._t("history_error") };
       this._render();
       return;
     }
@@ -2076,7 +2096,8 @@ class SeneyeBaseCard extends HTMLElement {
     const key = this._historyKey;
     if (!key) return "";
     const showLines = this._config?.show_range_lines !== false;
-    const [minKey, maxKey] = RANGES[key] || [null, null];
+    const [minKey, maxKey] = Array.isArray(RANGES[key])
+      ? RANGES[key] : [null, null];
     const min = showLines && minKey
       ? this._rangeState(minKey) : null;
     const max = showLines && maxKey
@@ -2672,12 +2693,6 @@ class SeneyeBaseCard extends HTMLElement {
         this._graphPick = chip.dataset.graphReading;
         this._loadHistory(this._graphPick);
       }));
-    if (kind === "graph" && graphKey &&
-        this._historyKey !== graphKey) {
-      queueMicrotask(() => {
-        if (this._historyKey !== graphKey) this._loadHistory(graphKey);
-      });
-    }
     const close = this.shadowRoot.querySelector("[data-close-history]");
     if (close) close.addEventListener("click", () => {
       this._historyKey = null;
@@ -2762,6 +2777,14 @@ class SeneyeBaseCard extends HTMLElement {
       this._callService(domain, service, { entity_id: entityId },
         this._config.feed_label || this._t("feed"));
     });
+    if (kind === "graph" && graphKey &&
+        this._historyKey !== graphKey && this._hass?.callApi) {
+      // Load the default/picked reading straight away on
+      // open — no tap, no microtask that can be lost when
+      // the dashboard view is still settling. Last, after
+      // listeners, so its re-render cannot double-attach.
+      this._loadHistory(graphKey);
+    }
   }
 }
 

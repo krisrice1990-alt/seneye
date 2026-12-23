@@ -11,6 +11,9 @@ class Multigraph(unittest.TestCase):
         self.assertNotIn('last_24h"))}</strong>', JS)
     def test_zone_colours(self):
         self.assertIn("zoneColour", JS)
-        self.assertIn("zoneBands", JS)
+        # Shading is vertical under the curve, never
+        # horizontal zone bands across the graph.
+        self.assertNotIn("zoneBands", JS)
+        self.assertIn("shading is vertical, under", JS)
 if __name__ == "__main__":
     unittest.main()

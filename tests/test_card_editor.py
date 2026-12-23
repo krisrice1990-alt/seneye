@@ -471,11 +471,9 @@ out.spectrum = {
     return e.shadowRoot.innerHTML.includes('id="show_spectrum"');
   })(),
 };
-// Anchors + shade: extremities anchored flat at the
-// blue/red values, gradient shade under the curve, no
+// Anchors + shade: extremities anchored at 0, gradient shade under the curve, no
 // anchor on a missing side, flat at 0 with lights off.
-// Card plot: left edge x=30, right edge x=312, B83 ->
-// cy 45.0, R50 -> cy 82.0.
+// Card plot: left edge x=30, right edge x=312, anchor cy = py(0) = 138.0.
 out.spectrumAnchors = (() => {
   const count = (html, needle) => html.split(needle).length - 1;
   const full = spectrumCard({ entities: rgbEntities },
@@ -497,22 +495,22 @@ out.spectrumAnchors = (() => {
   return {
     fullAnchors: count(full, 'class="spectrum-anchor"'),
     fullLeft: full.includes(
-      '<circle class="spectrum-anchor" cx="30.0" cy="45.0"'),
+      '<circle class="spectrum-anchor" cx="30.0" cy="138.0"'),
     fullRight: full.includes(
-      '<circle class="spectrum-anchor" cx="312.0" cy="82.0"'),
+      '<circle class="spectrum-anchor" cx="312.0" cy="138.0"'),
     fullShade: count(full, 'class="spectrum-shade"'),
     fullShadeFill: full.includes(
       'fill="url(#seneye-spectrum-gradient)" fill-opacity="0.28"'),
     fullCaption: full.includes(
-      "edges anchor flat at the reported blue/red values, "
+      "edges anchor at 0, "
       + "not a measured wavelength spectrum"),
     noBlueAnchors: count(noBlue, 'class="spectrum-anchor"'),
     noBlueLeft: noBlue.includes('cx="30.0"'),
-    noBlueCaption: noBlue.includes("right edge anchors flat")
+    noBlueCaption: noBlue.includes("right edge anchors at 0")
       && !noBlue.includes("left edge anchors"),
     noRedAnchors: count(noRed, 'class="spectrum-anchor"'),
     noRedRight: noRed.includes('cx="312.0"'),
-    noRedCaption: noRed.includes("left edge anchors flat"),
+    noRedCaption: noRed.includes("left edge anchors at 0"),
     noGreenAnchors: count(noGreen, 'class="spectrum-anchor"'),
     noGreenShade: count(noGreen, 'class="spectrum-shade"'),
     noGreenCaption: noGreen.includes(
@@ -1858,6 +1856,48 @@ out.group8a = (() => {
       .includes('class="tile unknown"');
   return result;
 })();
+// Graph card default: opening the dashboard selects a
+// reading by default and loads its graph with no tap
+// (reporter 2026-12-23: graph not loaded on open).
+out.graphDefault = await (async () => {
+  const calls = [];
+  const graphHass = { language: "en", states, entities,
+    devices: hass.devices,
+    callApi: async (method, path) => {
+      calls.push(path);
+      const now = Date.now();
+      return [[
+        { state: "27.5",
+          last_changed: new Date(now - 3600000).toISOString() },
+        { state: "28",
+          last_changed: new Date(now).toISOString() },
+      ]];
+    } };
+  const entitiesMap = {};
+  for (const key of ["temperature","ph","nh3","nh4","o2",
+      "par","lux","kelvin"]) {
+    entitiesMap[key] = `sensor.reef_${key}`;
+  }
+  // Config first, hass after (dashboard open order), and
+  // no reading picked in config.
+  const card = document.createElement("seneye-graph-card");
+  card.setConfig({ type: "custom:seneye-graph-card",
+    name: "Reef Tank", model: "reef", entities: entitiesMap });
+  card.hass = graphHass;
+  await new Promise((r) => setTimeout(r, 0));
+  const html = card.shadowRoot.innerHTML;
+  return {
+    calls: calls.length,
+    callIsTemperature: calls.length === 1 &&
+      calls[0].includes("filter_entity_id=sensor.reef_temperature"),
+    activeChip: html.includes(
+      'class="chip active"') &&
+      html.includes('data-graph-reading="temperature"'),
+    graphNow: html.includes('data-graph-key="temperature"'),
+    loaded: !html.includes("Loading 24h graph") &&
+      html.includes('aria-label="history graph"'),
+  };
+})();
 console.log(JSON.stringify(out));
 })();
 """
@@ -2290,6 +2330,11 @@ class CardEditorTests(unittest.TestCase):
         self.assertEqual(anch["fullShade"], 1)
         self.assertTrue(anch["fullShadeFill"])
         self.assertTrue(anch["fullCaption"])
+        graph = self.out["graphDefault"]
+        self.assertEqual(graph["calls"], 1)
+        for key in ("callIsTemperature", "activeChip",
+                    "graphNow", "loaded"):
+            self.assertTrue(graph[key], key)
         self.assertEqual(anch["noBlueAnchors"], 1)
         self.assertFalse(anch["noBlueLeft"])
         self.assertTrue(anch["noBlueCaption"])

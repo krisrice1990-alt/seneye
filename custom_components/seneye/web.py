@@ -879,9 +879,9 @@ def spectrum_svg(
     labels 50.6). A value above 100 (or below 0) rescales
     the axis so point and label still agree — never
     clamped. Two anchor points at the graph extremities
-    carry the reported blue value flat to the left edge
-    and the reported red value flat to the right edge (no
-    anchor on a side whose channel was not reported), and
+    sit at 0, so the curve rises from 0 to blue and falls
+    from red to 0 (no anchor on a side whose channel was
+    not reported), and
     the area under the curve is shaded with the same
     blue-green-red gradient. A channel Seneye did not
     report gets no point and a "not reported" label, and
@@ -921,10 +921,9 @@ def spectrum_svg(
     ]
     # Curve segments only between neighbouring reported
     # channels: a missing channel breaks the curve instead
-    # of the line implying a value for it. The blue/red
-    # ends anchor flat to the graph extremities at their
-    # reported values; a missing blue or red gets no
-    # anchor segment on that side.
+    # of the line implying a value for it. The extremities
+    # anchor at 0; a missing blue or red gets no anchor
+    # segment on that side.
     segments = []
     run: list[tuple[float, float]] = []
     for index, (channel, _label, _colour) in enumerate(
@@ -937,10 +936,10 @@ def spectrum_svg(
             run = []
         else:
             if channel == "blue":
-                run.append((left, py(value)))
+                run.append((left, py(0.0)))
             run.append((centres[index], py(value)))
             if channel == "red":
-                run.append((width - right, py(value)))
+                run.append((width - right, py(0.0)))
     if len(run) > 1:
         segments.append(run)
     baseline = py(max(axis_lo, 0.0))
@@ -958,7 +957,7 @@ def spectrum_svg(
     )
     anchors = "".join(
         f'<circle class="spectrum-anchor" cx="{x:.1f}" '
-        f'cy="{py(values[channel]):.1f}" r="5" '
+        f'cy="{py(0.0):.1f}" r="5" '
         f'fill="{colour}"/>'
         for channel, x, colour in (
             ("blue", left, "#42a5f5"),
@@ -999,23 +998,13 @@ def spectrum_svg(
         )
     # Count-aware caption: never claim three points (or a
     # connecting curve) when channels are missing. Edge
-    # anchors are the reported blue/red values carried
-    # flat to the graph edges, never extra channels.
+    # anchors sit at 0, never extra channels.
     if values["blue"] is not None and values["red"] is not None:
-        anchor_text = (
-            "; edges anchor flat at the reported blue/red "
-            "values"
-        )
+        anchor_text = "; edges anchor at 0"
     elif values["blue"] is not None:
-        anchor_text = (
-            "; left edge anchors flat at the reported blue "
-            "value"
-        )
+        anchor_text = "; left edge anchors at 0"
     elif values["red"] is not None:
-        anchor_text = (
-            "; right edge anchors flat at the reported red "
-            "value"
-        )
+        anchor_text = "; right edge anchors at 0"
     else:
         anchor_text = ""
     reported = len(present)
