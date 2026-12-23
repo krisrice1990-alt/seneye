@@ -59,7 +59,7 @@
     "step": {
       "init": {
         "title": "Seneye settings",
-        "description": "Pick a section. Each section saves on its own; changing one rebuilds the generated dashboard. A dashboard you edited yourself is never touched. If option names ever show as raw keys after an update, restart Home Assistant once so it reloads the new labels.",
+        "description": "Pick a section. Each section saves on its own; changing one rebuilds the generated dashboard. A dashboard you edited yourself is never touched, so dashboard options stop applying to it — a repair issue in Settings tells you, and deleting the edited dashboard brings the generated one back. If option names ever show as raw keys after an update, restart Home Assistant once so it reloads the new labels.",
         "menu_options": {
           "dashboard": "Dashboard",
           "card_look": "Card look",
@@ -84,21 +84,21 @@
           "dashboard_big_spectrum": "Dashboard big spectrum"
         },
         "data_description": {
-          "dashboard_form": "The integration builds the dashboard itself and puts it in the sidebar — pick a form, nothing to set up in Home Assistant. Full card and Card set use the shipped Seneye cards; Seneye style is stacked 24h graphs like seneye.me; HA built-in compact/grouped use Home Assistant's own cards. Pick None to remove the generated dashboard.",
-          "dashboard_cards": "Tick the cards the dashboard shows, per tank. Unticking a reading hides its card only — the sensor still exists and records history. Unticking Light spectrum hides its cards only; the Light spectrum option above still controls the website fetch. Compact has no spectrum cards, so that tick does nothing there.",
-          "dashboard_card_order": "What comes first: Status (default), Water readings, or Light readings and spectrum. In Grouped it picks which view opens first. In Compact, Water/Light split the tiles into water and light grids.",
-          "dashboard_header": "Current reading shown over each graph (default), or plain graph titles. Compact tiles always show current values; this only affects the graph header.",
-          "dashboard_alert_banner": "Warning card at the top of each tank, only visible while temperature, pH, ammonia (NH3) or oxygen (O2) is outside your confirmed user limits (on by default; invisible when everything is inside them). It follows your tweaked limit numbers. Until you confirm a preset in Safety ranges it shows a note that limits are unconfirmed and nothing is judged. With ranges Off there is nothing to judge against, so no warning shows.",
-          "dashboard_gauges": "Dial gauges for temperature, pH, ammonia (NH3) and oxygen (O2), green inside your confirmed user limits, red outside, no yellow warn zone (off by default). Colours follow your limit numbers; changing a number rebuilds the dashboard. The gauge axis extends past your limits as a display scale only. Needs confirmed limits. No NH4 gauge: its safety depends on pH and temperature, which the NH3 gauge covers.",
-          "dashboard_slide_countdown": "Big slide days-left dial at the top of each tank (off by default): red at 0/expired, yellow 1-7 days, green 8+. The 30-day full scale is an assumed slide life, labelled on the dial.",
-          "dashboard_long_term_stats": "30-day trend graphs under the readings (off by default). In Grouped they replace the 7-day trends instead of duplicating them.",
-          "dashboard_tank_compare": "Extra Compare tab with every tank's temperature and pH on shared graphs (off by default). Only appears with more than one tank.",
-          "dashboard_big_spectrum": "Spectrum bars with the red/green/blue numbers as tiles under them (off by default). The bars are Seneye's reported R/G/B percentages from the PAR or Lux widget that supplied them — not a measured wavelength spectrum. Only shows once spectrum data exists, needs the Light spectrum card ticked under Dashboard cards, and brings the spectrum into the Compact layout too."
+          "dashboard_form": "The integration builds the dashboard itself and puts it in the sidebar — pick a form, nothing to set up in Home Assistant. Full card and Card set use the shipped Seneye cards and are the same pick as Card look → Card set (changing either updates the other; the Compact strip card is the third choice there). Seneye style is stacked 24h graphs like seneye.me; HA built-in compact/grouped use Home Assistant's own cards and ignore the Card look settings except the tank photo. Pick None to remove the generated dashboard (an edited dashboard is left alone).",
+          "dashboard_cards": "Tick the cards the dashboard shows, per tank. This is the master pick: unticking a reading hides its graph, tile, gauge, compare series and 30-day trend; unticking Status hides the status card and slide countdown; unticking Light spectrum hides every spectrum presentation. The one exception is the out-of-limits warning below — unticking a reading never silences its warning. Unticking everything leaves no reading/status/spectrum cards (extra-card toggles below still follow this pick, except the warning). Sensors still exist and record history. Generic readings Seneye reports under a new key show by default and hide when everything is unticked. Compact built-in has no spectrum presentation unless Big spectrum is on.",
+          "dashboard_card_order": "What comes first: Status (default), Water readings, or Light readings and spectrum. In Grouped it picks which view opens first. In Compact built-in, Water/Light split the tiles into water and light grids. On the shipped-card forms it orders the history graphs below the card.",
+          "dashboard_header": "Current reading shown over each graph (default), or plain graph titles. HA built-in forms only — the shipped cards already show current values, so their graphs below stay plain titled. Compact tiles always show current values.",
+          "dashboard_alert_banner": "Out-of-limits warning, presented exactly once per tank (on by default): the alert strip on the Seneye card, or a warning card at the top of each tank on the built-in forms, only visible while temperature, pH, ammonia (NH3) or oxygen (O2) is outside your confirmed user limits. Unticking a reading's card or tile never silences its warning. It follows your tweaked limit numbers. Until you confirm a preset in Safety ranges it says limits are unconfirmed and nothing is judged. With ranges Off there is nothing to judge against, so no warning shows.",
+          "dashboard_gauges": "Dial gauges for temperature, pH, ammonia (NH3) and oxygen (O2), green inside your confirmed user limits, red outside, no yellow warn zone (off by default). Only for readings ticked under Dashboard cards shown — unticking a reading hides its gauge. Colours follow your limit numbers; changing a number rebuilds the dashboard. The gauge axis extends past your limits as a display scale only. Needs confirmed limits. No NH4 gauge: its safety depends on pH and temperature, which the NH3 gauge covers.",
+          "dashboard_slide_countdown": "Big slide days-left dial at the top of each tank (off by default): red at 0/expired, yellow 1-7 days, green 8+. Needs Status ticked under Dashboard cards shown. The 30-day full scale is an assumed slide life, labelled on the dial.",
+          "dashboard_long_term_stats": "30-day trend graphs under the ticked readings (off by default; unticking a reading hides its trend too). In Grouped they replace the 7-day trends instead of duplicating them.",
+          "dashboard_tank_compare": "Extra Compare tab with every tank's temperature and pH on shared graphs (off by default). Only appears with more than one tank, and only for readings ticked under Dashboard cards shown — unticking both removes the tab.",
+          "dashboard_big_spectrum": "Extra spectrum presentation (off by default): spectrum bars as a picture with the red/green/blue numbers as tiles under them, plus the R/G/B history graphs. By default the spectrum shows once — bars in the Seneye card, or the bar picture on built-in forms — with no duplicate picture/history beside it; turn this on for the extra presentation. The bars are Seneye's reported R/G/B percentages from the PAR or Lux widget that supplied them — not a measured wavelength spectrum. Only shows once spectrum data exists, needs the Light spectrum card ticked under Dashboard cards, and brings the spectrum into the Compact layouts too."
         }
       },
       "card_look": {
         "title": "Card look",
-        "description": "Which Seneye cards the generated dashboard stacks, and how they look: colour, theme, preset, language, tiles, photo and buttons. Applies to every tank.",
+        "description": "Which Seneye cards the generated dashboard stacks, and how they look: colour, theme, preset, language, tiles, photo and buttons. Applies to the shipped-card forms (Full card, Card set, Compact strip) on every tank. The HA built-in Seneye style, compact and grouped forms use Home Assistant's own cards and ignore these settings, except the tank photo, which they show as a picture card.",
         "data": {
           "dashboard_card_set": "Card set",
           "dashboard_accent": "Card accent colour",
@@ -110,20 +110,22 @@
           "dashboard_photo": "Tank photo URL",
           "dashboard_buttons": "Card buttons",
           "dashboard_feed_entity": "Feed shortcut entity",
-          "dashboard_card_look": "Card look (tiles / rings / gauges)"
+          "dashboard_card_look": "Card look (tiles / rings / gauges)",
+          "dashboard_accent_mode": "Card accent colour source"
         },
         "data_description": {
-          "dashboard_card_set": "What the Seneye cards stack per tank: Full card (default) is everything in one card, Card set stacks the separate readings, light, status and graph cards, Compact is the one-line strip card. The Dashboard form pick wins for Full card vs Card set; Compact applies under the Full card form. Every card shares the look settings below, and on your own dashboards you can add any of the six Seneye cards by hand.",
-          "dashboard_accent": "Colour for the card header line, buttons and graph lines. Pick any colour; it wins over a chosen preset's colour. Neutral teal is the default.",
+          "dashboard_card_set": "What the Seneye cards stack per tank: Full card (default) is everything in one card, Card set stacks the separate readings, light, status and graph cards, Compact is the one-line strip card (no spectrum or slide section). This is the same pick as Dashboard → Full card / Card set: changing it here switches the dashboard form to match, and changing the form there updates this pick — neither silently overrides the other. Every card shares the look settings below, and on your own dashboards you can add any of the six Seneye cards by hand.",
+          "dashboard_accent": "Custom accent colour for the card header line, buttons and graph lines. Only used when the accent source above is Custom colour.",
           "dashboard_theme": "Dark is the default. Light for bright dashboards, or Auto to follow your Home Assistant theme.",
-          "dashboard_preset": "None (default, no preset label), Reef, Freshwater or Pond: the card icon and label. Your accent colour above still wins for colour.",
+          "dashboard_preset": "None (default, no preset label), Reef, Freshwater or Pond: the card icon, label and — unless a custom accent colour is picked above — the accent colour.",
           "dashboard_language": "Language for the card labels. English is the default; Auto follows your Home Assistant language. Integration settings stay English.",
           "dashboard_tile_size": "Size of the reading tiles on the card: small, medium (default) or large.",
-          "dashboard_layout": "Full (default) shows spectrum bars and slide life. Compact shows tiles and buttons only, good for a wall tablet.",
-          "dashboard_photo": "Optional photo shown behind the tank name on the card. Paste an image link (http or https); leave empty for no photo.",
-          "dashboard_buttons": "Maintenance toggle, Activate slide and feed shortcut buttons on the card (on by default).",
+          "dashboard_layout": "Full (default) shows spectrum bars and slide life in the card. Compact shows tiles and buttons only — no spectrum bars or slide bar in the card, and no spectrum picture/history below it unless Big spectrum is on.",
+          "dashboard_photo": "Optional photo shown behind the tank name on the Seneye card (on the first card of a card set, never repeated), and as a picture card at the top of each tank on the HA built-in forms. Paste an image link (http or https); leave empty for no photo.",
+          "dashboard_buttons": "Maintenance toggle, Activate slide and feed shortcut buttons on the full/status cards (on by default). In a card set with Status unticked, the status card stays as the buttons host only — no status, slide or problem section. Built-in forms have no card buttons.",
           "dashboard_feed_entity": "Optional feeder entity shown as a Feed button on the card. Only button, switch, input_boolean, script or timer entities — anything else is ignored, never toggled. Leave empty for no feed button.",
-          "dashboard_card_look": "How readings draw on the card: Tiles (default), Rings (coloured ring per reading, green/red against your confirmed user limits with no orange warn zone, slide ring empties on an assumed 30-day scale and warns in the last 7 days), or Gauges (value in the middle). Ring fill is position between your limits, Light percent of 100%, or no fill where no honest scale exists (NH4, lux, PAR, Kelvin). Rings/gauges design inspired by Elwinmage ha-reef-card."
+          "dashboard_card_look": "How readings draw on the card: Tiles (default), Rings (coloured ring per reading, green/red against your confirmed user limits with no orange warn zone, slide ring empties on an assumed 30-day scale and warns in the last 7 days), or Gauges (value in the middle). Ring fill is position between your limits, Light percent of 100%, or no fill where no honest scale exists (NH4, lux, PAR, Kelvin). Rings/gauges design inspired by Elwinmage ha-reef-card.",
+          "dashboard_accent_mode": "Use preset colour (default): the card accent follows the preset below, or neutral teal with no preset. Custom colour: the colour picker below wins over the preset."
         }
       },
       "readings": {
@@ -145,7 +147,7 @@
           "nh4_unit": "Unit for ammonium (NH4). Seneye sends ppb; pick ppm to divide by 1000 so NH4 reads 1:1 with NH3.",
           "nh4_decimals": "Decimal places for the NH4 reading in ppb, for example 2 shows 52.12 ppb. In ppm mode three more places are added, so 2 shows 0.05212 ppm. The reading itself is rounded, so cards show the same number.",
           "spectrum": "Red/green/blue spectrum bars from the seneye.me website (the official API sends no colour data), titled PAR or Lux by the widget that supplied them. The bars are Seneye's reported percentages only — no wavelength data is sent, so no measured spectrum is drawn. On by default for tanks reporting PAR or lux (Home/Pond: lux only). This uses the website login and may break if Seneye changes the site; your other readings are never affected. Pick Off to never log in to the website.",
-          "dashboard_readings": "Tick the reading tiles the card shows, in the order you tick them. Unticking hides the tile only; the sensor and its history graph below the card stay. Spectrum bars follow the Light spectrum card tick in Dashboard."
+          "dashboard_readings": "Tick the reading tiles the Seneye card shows, in the order you tick them (shipped-card forms only; built-in graphs follow Dashboard cards shown). Unticking hides the tile only; the sensor, its history graph below the card and its out-of-limits warning stay. Spectrum bars follow the Light spectrum card tick in Dashboard."
         }
       },
       "graphs": {
@@ -156,8 +158,8 @@
           "dashboard_range_lines": "Dashboard range lines"
         },
         "data_description": {
-          "dashboard_graph_hours": "How many hours the dashboard graphs show: 12, 24 (default), 48 or 72. Applies to reading graphs and the spectrum RGB graph in every layout. The Grouped 7-day trend graphs do not change.",
-          "dashboard_range_lines": "Which graphs draw the user-limit lines: all graphs (default), water graphs only, or none. This hides lines on the dashboard only — your limit settings and tweaked numbers stay. Unconfirmed limits draw grey and judge nothing. Only water readings have lines today, so All and Water draw the same lines for now."
+          "dashboard_graph_hours": "How many hours the dashboard graphs show: 12, 24 (default), 48 or 72. Applies to reading graphs in every layout, and to the spectrum RGB history when Big spectrum is on. The Grouped 7-day trend graphs do not change.",
+          "dashboard_range_lines": "Which graphs draw the user-limit lines: all graphs (default), water graphs only, or none — built-in graphs and the Seneye card's in-card graph alike. This controls the lines only: hiding them does not turn off the out-of-limits warning, gauges or tile colours (those have their own picks), and your limit settings and tweaked numbers stay. Unconfirmed limits draw grey and judge nothing. Only water readings have lines today, so All and Water draw the same lines for now."
         }
       },
       "safety": {
@@ -193,6 +195,12 @@
       "name": "Clear settings backups (all accounts)",
       "description": "Delete the saved Seneye settings backups for ALL accounts from Home Assistant storage, including each saved login, options and tweaked user limits. Removing a config entry does not delete its backup, so run this after removing entries to remove their settings for good. While an entry is set up, its backup is saved again.",
       "fields": {}
+    }
+  },
+  "issues": {
+    "dashboard_edited": {
+      "title": "Seneye dashboard was edited — dashboard options no longer apply",
+      "description": "The dashboard at /{url_path} was edited (or is not the generated Seneye dashboard), so the integration leaves it alone and dashboard options in Settings → Devices & services → Seneye → Configure stop applying to it. To get the generated dashboard back, delete that dashboard in Settings → Dashboards, then reload the Seneye integration or change a dashboard option. Your sensors and readings are unaffected."
     }
   }
 }

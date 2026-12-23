@@ -97,7 +97,7 @@ One device per tank, with the readings your model reports:
 | Disconnected / Out of water / Wrong slide / Slide expired / Stale readings | Problem binary sensors — on means attention needed, unknown means Seneye did not report it |
 | Temperature / pH user limit min/max, Ammonia (NH3) user limit max, Oxygen (O2) user limit min | Hidden diagnostic line sensors for the graphs — your set limits, not measurements (no statistics/history points are faked for them); labelled *(unconfirmed)* until you confirm a preset in Safety ranges, and unavailable with the tank/poll like the reading |
 | Temperature / pH user limit min/max setting, Ammonia (NH3) user limit max setting, Oxygen (O2) user limit min setting | Number settings on the device page (Configuration) — tweak your limits here; same unconfirmed labelling and availability |
-| Any other reading Seneye reports | Plain sensor named from the reported key, no unit invented for it |
+| Any other reading Seneye reports | Plain sensor named from the reported key, no unit invented for it; it also gets a dashboard graph/tile and a card tile (generic readings show by default and hide when every Dashboard card is unticked) |
 
 Reading sensors carry `last_experiment`, `reading_age_minutes`, and
 `stale` attributes (unknown when Seneye does not report the experiment
@@ -283,6 +283,10 @@ Configure → Dashboard**:
 
 Nothing is removed: every form stays pickable, and the compact
 strip card is under **Configure → Card look → Card set**.
+Full card / Card set here and Card set there are the same pick:
+changing either updates the other, so neither silently
+overrides the other. The compact strip shows no spectrum or
+slide section.
 
 Changing the pick rebuilds the dashboard in the new layout. A tank
 added to your Seneye account gets its own tab automatically.
@@ -305,7 +309,9 @@ hand. There are six, all sharing the same look settings:
 - **Seneye status card** — status, slide life (days and expiry
   date; expired slides say by how many days), problem pills
   and the buttons. It never duplicates the out-of-range
-  alert strip.
+  alert strip. In a generated card set with Status unticked
+  but buttons on, this card stays as the buttons host only —
+  no status, slide or problem section.
 - **Seneye compact card** — one-line strip: name, status and
   the key readings, good for a wall tablet.
 - **Seneye graph card** — 24-hour graph with a reading picker
@@ -324,9 +330,11 @@ The graph card keeps a picked-but-missing reading as its own
 placeholder — it never substitutes a different reading.
 
 **Tap a tile** for its 24-hour graph in the card, user-limit
-lines included (grey while unconfirmed). The Dashboard form pick above chooses **Full
-card** vs **Card set**; **Configure → Card look → Card set**
-has the same pick plus the **Compact strip card**.
+lines included (grey while unconfirmed; the range-lines pick
+below can hide the lines). The Dashboard form pick above and
+**Configure → Card look → Card set** are the same pick —
+**Full card**, **Card set** or **Compact strip card** — kept
+in sync whichever place you change it.
 
 Use them on your own dashboard too: add a card, pick any
 **Seneye … card**, and open its editor. It starts with a
@@ -340,7 +348,13 @@ buttons). With
 one Seneye device its entities are filled in for you — and
 auto-fill keeps retrying as Home Assistant finishes loading,
 so an editor opened early still picks up late devices and
-entities; with
+entities. If you rename a Seneye entity in Home Assistant, a
+card with a picked device re-resolves it from that device at
+render time, so the card keeps showing your tank (a manual
+entity pick that still exists always wins, and a cleared
+picker stays cleared). The editor footer shows the card
+version (**Seneye cards v0.5.8**) so a stale cached card file
+is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
 taken from another integration. No YAML needed; picks save
@@ -391,14 +405,21 @@ covers the same options for hand-made cards:
   code here is our own; his card also reads this integration
   directly if you want his full card set.
 - **Preset** — None (default, no preset label), Reef,
-  Freshwater or Pond: accent colour and icon. A tank is
-  never labelled Reef unless you pick it.
-- **Accent colour** — overrides a chosen preset's colour.
+  Freshwater or Pond: icon, label and accent colour. A tank
+  is never labelled Reef unless you pick it.
+- **Accent colour** — in Configure, pick **Use preset colour**
+  (default; neutral teal with no preset) or **Custom colour**
+  to override the preset. In the card editor, **Use preset
+  colour** clears a custom accent back to the preset.
 - **Theme** — Dark (default in Configure), Light, or Auto (your
   Home Assistant theme).
-- **Tank photo URL** — photo header behind the tank name.
+- **Tank photo URL** — photo header behind the tank name, on
+  any Seneye card. In the generated dashboard it rides the
+  first card of a set (never repeated), and the HA built-in
+  forms show it as a picture card at the top of each tank.
 - **Layout** — Full (default) or Compact (tiles and buttons, no
-  spectrum bars or slide bar).
+  spectrum bars or slide bar in the card, and no spectrum
+  picture/history below it unless Big spectrum is on).
 - **Feed shortcut** — optional entity shown as a button on
   the full/status cards. Only button, switch, input_boolean,
   script or timer entities (press / toggle / toggle / start /
@@ -406,9 +427,11 @@ covers the same options for hand-made cards:
   the reason, never toggled. A button whose entity is
   missing or unavailable is disabled with the reason, and a
   failed service call shows its error on the card.
-- Alert strip, status section and buttons can each be
-  turned off (each editor only offers the toggles its card
-  actually renders).
+- Alert strip, status section, buttons and in-card
+  user-limit lines can each be turned off (each editor only
+  offers the toggles its card actually renders). Turning the
+  lines off hides the lines only; the alert strip and tile
+  colours still judge.
 - **Language** — English (default), Auto (your Home Assistant
   language), Spanish, French, German, Italian, Portuguese, Dutch,
   Polish, Japanese or Chinese for the card labels, English
@@ -430,10 +453,13 @@ reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
 `/seneye-card/seneye-card.js?v=0.5.8` as a JavaScript module
 — the integration adds that exact resource automatically in
-storage mode and removes older Seneye card resources beside
-it (an old copy loading first would bring back the old card
-editor with no entity pickers). Other resources are never
-touched. If your resources are in YAML
+storage mode, re-checks it on every setup/reload (a resource
+deleted by hand is added back), and removes any other
+module/js resource whose URL ends in `seneye-card.js` beside
+it — an old `/local/` copy, a legacy `js` type, an absolute
+URL (an old copy loading first would bring back the old card
+editor with no entity pickers; check the editor footer
+version). Other resources are never touched. If your resources are in YAML
 mode, add that URL by hand with type `module`. Still
 broken? Pick Seneye style above as a fallback and report it
 with logs.
@@ -449,15 +475,19 @@ touched.
 | Section | Settings |
 | --- | --- |
 | **Dashboard** | Layout form, cards shown (status, spectrum, each reading), card order, header reading, extra cards: out-of-limits warning, gauges, slide countdown, 30-day trends, tank compare, big spectrum |
-| **Card look** | Card set (full card / card set / compact strip), accent colour (colour picker), theme, preset, language, tile size, look (tiles / rings / gauges), layout, tank photo, buttons, feed shortcut entity |
+| **Card look** | Card set (full card / card set / compact strip), accent colour source + custom colour picker, theme, preset, language, tile size, look (tiles / rings / gauges), layout, tank photo, buttons, feed shortcut entity — shipped-card forms only, except the photo, which built-in forms show as a picture card |
 | **Readings** | Poll interval, NH3/O2 unit, temperature unit, NH4 unit and rounding, light spectrum fetch, card reading tiles shown and their order |
 | **Graphs** | Graph hours, user-limit line overlay |
 | **Safety ranges** | Confirm your user limits: Reef / Freshwater / Off (numbers tweaked on the tank's device page; unconfirmed until you save a pick here) |
 
 Card look defaults are clean: full card, English, dark theme,
-no preset label with a neutral teal accent, medium tiles,
-full layout,
+no preset label with the preset/neutral-teal accent, medium
+tiles, full layout,
 every reading shown, buttons on, no photo, no feed shortcut.
+Card look applies to the shipped-card forms on every tank;
+the HA built-in Seneye style, compact and grouped forms use
+Home Assistant's own cards and ignore it, except the tank
+photo.
 Spectrum bars on/off is the Light spectrum card tick in
 **Dashboard** (the website fetch itself is the Light spectrum
 toggle in **Readings**).
@@ -465,27 +495,39 @@ toggle in **Readings**).
 More detail on the Dashboard and Graphs picks:
 
 - **Dashboard graph hours** — 12, 24 (default), 48 or 72 hours
-  on the reading graphs and the spectrum RGB graph, in every
-  layout. The Grouped 7-day trend graphs do not change.
-- **Dashboard cards shown** — tick which cards show: Status,
-  Light spectrum, and each reading. Unticking a reading hides
-  its card only; the sensor still exists and records history.
-  Unticking Light spectrum hides its cards only — the **Light
-  spectrum** option below still controls the website fetch.
-  Compact has no spectrum cards, so that tick does nothing
-  there.
+  on the reading graphs in every layout, and on the spectrum
+  RGB history when Big spectrum is on. The Grouped 7-day
+  trend graphs do not change.
+- **Dashboard cards shown** — the master pick: tick which
+  cards show: Status, Light spectrum, and each reading.
+  Unticking a reading hides its graph, tile, gauge, compare
+  series and 30-day trend; unticking Status hides the status
+  card and slide countdown; unticking Light spectrum hides
+  every spectrum presentation (the **Light spectrum** option
+  in Readings still controls the website fetch). The one
+  exception is the out-of-limits warning: unticking a reading
+  never silences its warning. Unticking everything leaves no
+  reading/status/spectrum cards and no empty card shell — the
+  warning and the tank photo, if picked, are all that remain.
+  Sensors still exist and record history. Generic readings
+  show by default and hide when everything is unticked.
+  Compact built-in has no spectrum presentation unless Big
+  spectrum is on.
 - **Dashboard card order** — Status first (default), Water
   first, or Light first. In Grouped it picks which view opens
   first (Water also moves status below the water graphs). In
   Compact, Water/Light split the tiles into water and light
   grids.
 - **Dashboard header reading** — current reading over each
-  graph (default), or plain graph titles. Compact tiles always
-  show current values; this only affects the graph header.
+  graph (default), or plain graph titles. HA built-in forms
+  only; the shipped cards already show current values.
+  Compact tiles always show current values.
 - **Dashboard range lines** — user-limit lines on all graphs
-  (default), water graphs only, or none. This hides lines on
-  the dashboard only: your limit preset and tweaked numbers
-  stay, and turning lines back on brings them straight back.
+  (default), water graphs only, or none, on the built-in
+  graphs and the Seneye card's in-card graph alike. This
+  controls the lines only: **None** hides the lines but does
+  not turn off the out-of-limits warning, gauges or tile
+  colours, and your limit preset and tweaked numbers stay.
   Unconfirmed limits draw grey, named unconfirmed. Only
   water readings have lines today, so All and Water draw
   the same lines for now.
@@ -493,20 +535,24 @@ More detail on the Dashboard and Graphs picks:
 Extra cards, each its own on/off pick, so you can make the
 dashboard the way you want:
 
-- **Dashboard out-of-limits warning** — on by default. A
-  warning card at the top of each tank that only appears
-  while temperature, pH, NH3 or O2 is outside your confirmed
-  user limits; while everything is inside them it is
-  invisible. It follows your tweaked limit numbers, and
-  hiding a reading's graph never hides its warning. While
-  limits are unconfirmed it shows a note saying so instead
-  of judging; with ranges Off there is nothing to judge
-  against, so no warning shows.
+- **Dashboard out-of-limits warning** — on by default, and
+  presented exactly once per tank: the alert strip on the
+  Seneye card, or a warning card at the top of each tank on
+  the built-in forms (and on a card set with no alert-bearing
+  card). It only appears while temperature, pH, NH3 or O2 is
+  outside your confirmed user limits; while everything is
+  inside them it is invisible. It follows your tweaked limit
+  numbers, and hiding a reading's graph or tile never hides
+  its warning. While limits are unconfirmed it says so
+  instead of judging; with ranges Off there is nothing to
+  judge against, so no warning shows.
 - **Dashboard gauges** — off by default. Dial gauges for
   temperature, pH, NH3 and O2, green inside your confirmed
   user limits and red outside — no yellow warn zone. The
   colours follow your limit numbers; changing a number
-  rebuilds the dashboard. The gauge axis extends past your
+  rebuilds the dashboard. Only readings ticked under
+  **Dashboard cards shown** get a gauge. The gauge axis
+  extends past your
   limits (temperature/pH: 60% of the limit span each side;
   NH3: 0 to twice your max; O2: 0 to 1.6× your min) as a
   display scale only so an out-of-limits needle still
@@ -516,20 +562,25 @@ dashboard the way you want:
 - **Dashboard slide countdown** — off by default. A big slide
   days-left dial at the top of each tank: red at 0/expired,
   yellow 1–7 days, green 8+ — the same scheme as the card
-  slide bar/ring. Its 30-day full scale is an assumed slide
+  slide bar/ring. Needs Status ticked. Its 30-day full scale
+  is an assumed slide
   life, labelled on the dial.
 - **Dashboard 30-day trends** — off by default. 30-day trend
-  graphs under the readings. In Grouped they replace the 7-day
-  trends instead of duplicating them.
+  graphs under the ticked readings. In Grouped they replace
+  the 7-day trends instead of duplicating them.
 - **Dashboard tank compare** — off by default. An extra Compare
   tab with every tank's temperature and pH on shared graphs.
-  Only appears when you have more than one tank.
-- **Dashboard big spectrum** — off by default. The spectrum
-  bars with the red/green/blue numbers as tiles under them.
-  Only shows once spectrum data exists, and needs the Light
-  spectrum card ticked under Dashboard cards. It brings the
-  spectrum into the Compact layout too (Compact normally has
-  no spectrum cards).
+  Only appears when you have more than one tank, and only for
+  readings ticked under Dashboard cards shown.
+- **Dashboard big spectrum** — off by default. The extra
+  spectrum presentation: the bars as a picture with the
+  red/green/blue numbers as tiles under them, plus the R/G/B
+  history graphs. By default the spectrum shows once (below);
+  turn this on only if you want the extra picture/history as
+  well. Only shows once spectrum data exists, and needs the
+  Light spectrum card ticked under Dashboard cards. It brings
+  the spectrum into the Compact layouts too (they normally
+  show none).
 
 ### Graph ranges (your user limits)
 
@@ -610,10 +661,13 @@ Good to know:
   when Home Assistant starts recording.
 - The light **spectrum bars** are included (see below).
 - If you edit the generated dashboard yourself, it becomes yours:
-  the integration stops updating it and will not delete it. To get
-  the generated one back, delete your edited dashboard in
-  **Settings → Dashboards**, then reload the integration or change
-  the Dashboard pick.
+  the integration stops updating it, will not delete it, and
+  dashboard options stop applying to it. That is surfaced as a
+  repair issue in **Settings** (not just a log line), and it
+  clears on the next successful sync. To get the generated one
+  back, delete your edited dashboard in **Settings →
+  Dashboards**, then reload the integration or change a
+  dashboard option.
 
 ### Light spectrum (red/green/blue bars)
 
@@ -632,23 +686,26 @@ posts your login anywhere except Seneye's own hosts. You get:
   from the PAR widget and Lux bars only from the LUX widget:
   if Seneye only gives your tank the Lux values, you get a
   Lux spectrum and no PAR graph is made up from it.
-- A **PAR spectrum** or **Lux spectrum** bar picture near
-  the top of the dashboard — bars (red, green, blue) at
-  exactly the percentages Seneye reports, with the measured
-  time — plus a 24-hour RGB history graph. The full and
-  light cards also draw the bars in-card with how long ago
-  the point was measured; if spectrum data has not landed
-  yet the card says "No spectrum data yet" in place of the
-  bars instead of hiding them. Hand-made cards can turn the
-  in-card bars off with the editor's **Spectrum graphs**
-  tick (or `show_spectrum: false` in YAML).
+- The spectrum bars **once** by default: in-card on the full
+  and light Seneye cards (with how long ago the point was
+  measured), or as a **PAR spectrum** / **Lux spectrum** bar
+  picture on the HA built-in forms — bars (red, green, blue)
+  at exactly the percentages Seneye reports. No duplicate
+  picture or RGB history graph sits beside them unless you
+  turn on **Dashboard big spectrum**, the opt-in extra
+  presentation (picture + R/G/B tiles + RGB history). The
+  compact strip and compact layout show no spectrum by
+  default. If spectrum data has not landed yet the card says
+  "No spectrum data yet" in place of the bars instead of
+  hiding them. Hand-made cards can turn the in-card bars off
+  with the editor's **Spectrum graphs** tick (or
+  `show_spectrum: false` in YAML).
 - When the seneye.me board exposes **both** PAR and Lux
-  widgets, a separate **Lux spectrum** bar picture with its
-  own **Lux light red / green / blue** sensors and RGB
-  history graph sits next to the PAR spectrum. If only one
-  widget exists, only that one spectrum is shown and no
-  duplicate copy is made. A Reef can show both; a Home or
-  Pond shows the Lux spectrum only.
+  widgets, each widget's bars show once, with separate
+  **Lux light red / green / blue** sensors for the Lux widget.
+  If only one widget exists, only that one spectrum is shown
+  and no duplicate copy is made. A Reef can show both; a Home
+  or Pond shows the Lux spectrum only.
 
 **PAR vs Lux, honestly:** they are different weightings of
 light, not two names for one number. PAR

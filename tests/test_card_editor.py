@@ -1376,6 +1376,184 @@ out.group6 = (() => {
   };
 })();
 
+// ---- Group 8A (simulated): footer version, renamed-entity
+// re-resolution, generic readings, alert consolidation,
+// range-lines judging scope.
+out.group8a = (() => {
+  const result = {};
+  // Editor footer carries the JS version stamp.
+  const footerEditor = document.createElement("seneye-card-editor");
+  footerEditor.hass = hass;
+  footerEditor.setConfig({ type: "custom:seneye-card" });
+  result.footer = footerEditor.shadowRoot.innerHTML
+    .match(/Seneye cards v[0-9.]+/)?.[0] || null;
+  result.rangeLinesEditor = footerEditor.shadowRoot.innerHTML
+    .includes('id="show_range_lines"');
+
+  // Renamed entity: saved id is gone, device_id re-resolves
+  // from the device at render time; a manual pick that still
+  // exists wins; a cleared picker stays cleared; the saved
+  // config is not mutated.
+  const renamedStates = {
+    "sensor.reef_temperature":
+      { state: "26.5", attributes: { unit_of_measurement: "°C" } },
+    "sensor.manual_ph":
+      { state: "7.1", attributes: {} },
+    "sensor.reef_ph":
+      { state: "8.8", attributes: {} },
+  };
+  const renamedEntities = {
+    "sensor.reef_temperature":
+      { platform: "seneye", device_id: "dev-reef" },
+    "sensor.reef_ph":
+      { platform: "seneye", device_id: "dev-reef" },
+    "sensor.manual_ph":
+      { platform: "seneye", device_id: "dev-reef" },
+  };
+  const renamedHass = { language: "en", states: renamedStates,
+    entities: renamedEntities,
+    devices: { "dev-reef": { name: "Seneye Reef",
+      model: "Seneye Reef" } } };
+  const renamedConfig = { type: "custom:seneye-card",
+    device_id: "dev-reef", model: "reef",
+    readings: ["temperature", "ph"],
+    entities: { temperature: "sensor.old_temperature",
+      ph: "sensor.manual_ph" } };
+  const renamedCard = document.createElement("seneye-card");
+  renamedCard.setConfig(renamedConfig);
+  renamedCard.hass = renamedHass;
+  const renamedHtml = renamedCard.shadowRoot.innerHTML;
+  result.renamedShows = renamedHtml.includes("26.5");
+  result.manualPickWins = renamedHtml.includes("7.1")
+    && !renamedHtml.includes("8.8");
+  result.configUnmutated =
+    renamedConfig.entities.temperature
+      === "sensor.old_temperature";
+  const clearedCard = document.createElement("seneye-card");
+  clearedCard.setConfig({ type: "custom:seneye-card",
+    device_id: "dev-reef", model: "reef",
+    readings: ["temperature"], entities: {},
+    cleared_entities: ["temperature"] });
+  clearedCard.hass = renamedHass;
+  result.clearedStaysCleared =
+    !clearedCard.shadowRoot.innerHTML.includes("26.5");
+
+  // Generic reading: tile on full + compact, graph title,
+  // editor picker + readings tick.
+  const genericStates = {
+    "sensor.reef_temperature":
+      { state: "25.0", attributes: { unit_of_measurement: "°C" } },
+    "sensor.reef_co2_level":
+      { state: "12.5", attributes: {} },
+  };
+  const genericEntities = { temperature: "sensor.reef_temperature",
+    co2_level: "sensor.reef_co2_level" };
+  const genericCard = document.createElement("seneye-card");
+  genericCard.setConfig({ type: "custom:seneye-card",
+    model: "reef", readings: ["temperature", "co2_level"],
+    entities: genericEntities });
+  genericCard.hass = { language: "en", states: genericStates };
+  const genericHtml = genericCard.shadowRoot.innerHTML;
+  result.genericTile = genericHtml.includes("Co2 Level")
+    && genericHtml.includes("12.5");
+  const genericCompact = document.createElement(
+    "seneye-compact-card");
+  genericCompact.setConfig({ type: "custom:seneye-compact-card",
+    model: "reef", readings: ["temperature", "co2_level"],
+    entities: genericEntities });
+  genericCompact.hass = { language: "en", states: genericStates };
+  result.genericCompact =
+    genericCompact.shadowRoot.innerHTML.includes("Co2 Level");
+  const genericGraph = document.createElement("seneye-graph-card");
+  genericGraph.setConfig({ type: "custom:seneye-graph-card",
+    model: "reef", reading: "co2_level",
+    entities: genericEntities });
+  genericGraph.hass = { language: "en", states: genericStates };
+  result.genericGraph =
+    genericGraph.shadowRoot.innerHTML.includes("Co2 Level");
+  const genericEditor = document.createElement(
+    "seneye-card-editor");
+  genericEditor.hass = { language: "en", states: genericStates,
+    entities: {
+      "sensor.reef_temperature":
+        { platform: "seneye", device_id: "dev-reef" },
+      "sensor.reef_co2_level":
+        { platform: "seneye", device_id: "dev-reef" },
+    },
+    devices: { "dev-reef": { name: "Seneye Reef",
+      model: "Seneye Reef" } } };
+  genericEditor.setConfig({ type: "custom:seneye-card",
+    device_id: "dev-reef", model: "reef",
+    readings: ["temperature", "co2_level"],
+    entities: genericEntities });
+  const genericEditorHtml = genericEditor.shadowRoot.innerHTML;
+  result.genericEditorPicker =
+    genericEditorHtml.includes('data-entity-key="co2_level"');
+  result.genericEditorReading =
+    genericEditorHtml.includes('data-reading="co2_level"');
+
+  // Alert: temperature tile unticked still warns; unknowns
+  // consolidate to one unconfirmed + one not-checked line.
+  const alertCard = document.createElement("seneye-card");
+  alertCard.setConfig({ type: "custom:seneye-card",
+    model: "reef", readings: ["ph"],
+    entities: {
+      temperature: "sensor.a_temperature",
+      temperature_safe_min: "sensor.a_temperature_safe_min",
+      temperature_safe_max: "sensor.a_temperature_safe_max",
+      ph: "sensor.a_ph",
+      ph_safe_min: "sensor.a_ph_safe_min",
+      ph_safe_max: "sensor.a_ph_safe_max",
+      nh3: "sensor.a_nh3",
+      o2: "sensor.a_o2",
+    } });
+  alertCard.hass = { language: "en", states: {
+    "sensor.a_temperature":
+      { state: "30", attributes: { unit_of_measurement: "°C" } },
+    "sensor.a_temperature_safe_min":
+      { state: "24", attributes: {} },
+    "sensor.a_temperature_safe_max":
+      { state: "27", attributes: {} },
+    "sensor.a_ph": { state: "7", attributes: {} },
+    "sensor.a_ph_safe_min":
+      { state: "6", attributes: { confirmed: false } },
+    "sensor.a_ph_safe_max":
+      { state: "8", attributes: { confirmed: false } },
+    "sensor.a_nh3": { state: "0.001", attributes: {} },
+    "sensor.a_o2": { state: "unavailable", attributes: {} },
+  } };
+  const alertHtml = alertCard.shadowRoot.innerHTML;
+  const count = (text) => alertHtml.split(text).length - 1;
+  result.alertUntickedWarns = count("Temperature high") === 1;
+  result.alertUnconfirmedOnce =
+    count("user limits unconfirmed — not judged; confirm") === 1;
+  result.alertUncheckedOnce =
+    count("not checked, not shown as in range") === 1;
+  result.alertUnknownStripOnce =
+    count('class="alert unknown"') === 1;
+
+  // Range lines off alone still judges (tile unknown with no
+  // limits); lines + alert both off suppresses judgement.
+  function judgeHtml(extra) {
+    const c = document.createElement("seneye-card");
+    c.setConfig({ type: "custom:seneye-card", model: "reef",
+      readings: ["temperature"],
+      entities: { temperature: "sensor.a_temperature" },
+      ...extra });
+    c.hass = { language: "en", states: {
+      "sensor.a_temperature":
+        { state: "25", attributes: { unit_of_measurement: "°C" } },
+    } };
+    return c.shadowRoot.innerHTML;
+  }
+  result.linesOffStillJudges =
+    judgeHtml({ show_range_lines: false })
+      .includes('class="tile unknown"');
+  result.linesAndAlertOffNoJudge =
+    !judgeHtml({ show_range_lines: false, show_alert: false })
+      .includes('class="tile unknown"');
+  return result;
+})();
 console.log(JSON.stringify(out));
 })();
 """
@@ -1854,6 +2032,26 @@ class CardEditorTests(unittest.TestCase):
         self.assertEqual(empty["reopenedChecked"], 0)
         self.assertEqual(empty["cardTiles"], 0)
         self.assertEqual(empty["reefPruned"], [])
+
+    def test_group8a_footer_rename_generic_alert_lines(self):
+        # Simulated node render (no live HA).
+        group = self.out["group8a"]
+        import json as _json
+        manifest = _json.loads(
+            (CARD_JS.parents[1] / "manifest.json").read_text())
+        self.assertEqual(
+            group["footer"],
+            f"Seneye cards v{manifest['version']}")
+        for key in (
+            "rangeLinesEditor", "renamedShows", "manualPickWins",
+            "configUnmutated", "clearedStaysCleared",
+            "genericTile", "genericCompact", "genericGraph",
+            "genericEditorPicker", "genericEditorReading",
+            "alertUntickedWarns", "alertUnconfirmedOnce",
+            "alertUncheckedOnce", "alertUnknownStripOnce",
+            "linesOffStillJudges", "linesAndAlertOffNoJudge",
+        ):
+            self.assertTrue(group[key], key)
 
     def test_feed_picker_fallback_and_domains(self):
         feed = self.out["feedFallback"]

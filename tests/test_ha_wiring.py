@@ -885,6 +885,7 @@ class WiringTests(unittest.TestCase):
             },
             "card_look": {
                 "dashboard_card_set",
+                "dashboard_accent_mode",
                 "dashboard_accent", "dashboard_theme",
                 "dashboard_preset", "dashboard_language",
                 "dashboard_tile_size", "dashboard_layout",
@@ -957,6 +958,7 @@ class WiringTests(unittest.TestCase):
             },
             "card_look": {
                 "dashboard_card_set": "SelectSelector",
+                "dashboard_accent_mode": "SelectSelector",
                 "dashboard_accent": "ColorRGBSelector",
                 "dashboard_theme": "SelectSelector",
                 "dashboard_language": "SelectSelector",
@@ -997,6 +999,7 @@ class WiringTests(unittest.TestCase):
         flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
         created = asyncio.run(flow.async_step_card_look({
             "dashboard_card_set": "set",
+            "dashboard_accent_mode": "custom",
             "dashboard_accent": [255, 0, 128],
             "dashboard_theme": "light",
             "dashboard_preset": "pond",
@@ -1010,6 +1013,9 @@ class WiringTests(unittest.TestCase):
         }))
         data = created["data"]
         self.assertEqual(data["dashboard_card_set"], "set")
+        # Changing card set syncs the dashboard form.
+        self.assertEqual(data["dashboard_form"], "card_set")
+        self.assertEqual(data["dashboard_accent_mode"], "custom")
         self.assertEqual(data["dashboard_accent"], "#ff0080")
         self.assertEqual(data["dashboard_theme"], "light")
         self.assertEqual(data["dashboard_preset"], "pond")
@@ -1027,7 +1033,8 @@ class WiringTests(unittest.TestCase):
         created = asyncio.run(flow.async_step_card_look({}))
         data = created["data"]
         self.assertEqual(data["dashboard_card_set"], "full")
-        self.assertEqual(data["dashboard_accent"], "#26a69a")
+        self.assertEqual(data["dashboard_accent_mode"], "auto")
+        self.assertEqual(data["dashboard_accent"], "")
         self.assertEqual(data["dashboard_theme"], "dark")
         self.assertEqual(data["dashboard_preset"], "none")
         self.assertEqual(data["dashboard_language"], "en")
@@ -1047,7 +1054,8 @@ class WiringTests(unittest.TestCase):
         }))
         data = created["data"]
         self.assertEqual(data["dashboard_card_set"], "full")
-        self.assertEqual(data["dashboard_accent"], "#26a69a")
+        self.assertEqual(data["dashboard_accent_mode"], "auto")
+        self.assertEqual(data["dashboard_accent"], "")
         self.assertEqual(data["dashboard_theme"], "dark")
         self.assertEqual(data["dashboard_photo"], "")
         self.assertEqual(data["dashboard_feed_entity"], "")
@@ -1707,16 +1715,17 @@ class DashboardTests(unittest.TestCase):
         ):
             self.assertIn(key, entities)
         self.assertNotIn("spectrum_curve", entities)
-        # Spectrum curve picture right after the card, then
-        # history graphs below, plain titled.
-        self.assertEqual(cards[1]["type"], "picture-entity")
-        self.assertEqual(cards[1]["name"], "Light spectrum")
-        graphs = cards[2:]
+        # Group 8A: spectrum shows once by default (in-card
+        # bars); no duplicate picture or RGB history below.
+        # History graphs below, plain titled.
+        graphs = cards[1:]
         self.assertTrue(
             all(c["type"] == "history-graph" for c in graphs)
         )
         self.assertEqual(graphs[0]["title"], "Temperature")
-        self.assertEqual(graphs[-1]["title"], "Light spectrum RGB")
+        self.assertNotIn(
+            "Light spectrum RGB", [c["title"] for c in graphs]
+        )
         self.assertTrue(dashboard_mod._is_managed(config, "entry-1"))
 
     def test_card_form_respects_settings(self):
@@ -1769,7 +1778,10 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(card["language"], "en")
         self.assertEqual(card["theme"], "dark")
         self.assertNotIn("preset", card)
-        self.assertEqual(card["accent"], "#26a69a")
+        # Group 8A: accent auto = omitted, so the preset
+        # colour (or neutral teal) applies instead of a
+        # pinned teal killing the preset colour.
+        self.assertNotIn("accent", card)
         self.assertEqual(card["tile_size"], "medium")
         self.assertEqual(card["layout"], "full")
         self.assertTrue(card["show_buttons"])
@@ -1783,6 +1795,7 @@ class DashboardTests(unittest.TestCase):
         config = dashboard_mod.build_dashboard_config(
             "card", "entry-1", devices,
             dashboard_mod.DashboardSettings.from_options({
+                "dashboard_accent_mode": "custom",
                 "dashboard_accent": [255, 0, 128],
                 "dashboard_theme": "light",
                 "dashboard_preset": "pond",
@@ -1829,7 +1842,8 @@ class DashboardTests(unittest.TestCase):
             "dashboard_readings": "everything",
             "dashboard_card_look": "neon",
         })
-        self.assertEqual(settings.accent, "#26a69a")
+        self.assertEqual(settings.accent, "")
+        self.assertEqual(settings.accent_mode, "auto")
         self.assertEqual(settings.theme, "dark")
         self.assertEqual(settings.language, "en")
         self.assertEqual(
@@ -1868,6 +1882,7 @@ class DashboardTests(unittest.TestCase):
         # when no form overrides it (checked below).
         _, cards, custom = top_types({
             "dashboard_language": "fr",
+            "dashboard_accent_mode": "custom",
             "dashboard_accent": [255, 0, 128],
         }, form="card_set")
         self.assertEqual(
@@ -1911,11 +1926,18 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(
             any(c["type"] == "history-graph" for c in cards)
         )
-        # Full card form wins over a stale set pick in
-        # Card look; compact pick under it is the strip.
+        # Group 8A: an explicit card-set pick is never
+        # overridden by a stale Full card form value (the
+        # options flow keeps the two in sync on save).
         _, _, custom = top_types({"dashboard_card_set": "set"})
         self.assertEqual(
-            [c["type"] for c in custom], ["custom:seneye-card"]
+            [c["type"] for c in custom],
+            [
+                "custom:seneye-readings-card",
+                "custom:seneye-light-card",
+                "custom:seneye-status-card",
+                "custom:seneye-graph-card",
+            ],
         )
         _, _, custom = top_types({"dashboard_card_set": "compact"})
         self.assertEqual(
@@ -2988,9 +3010,10 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(len(self._cards(config)), 9)
 
     def test_dashboard_card_form_spectrum_graphs(self):
-        # Tester 2026-12-22: "missing the spectrum graphs" on
-        # the default card dashboard — curve picture cards were
-        # only in the other forms, RGB history alone here.
+        # Group 8A: spectrum once by default. Card forms draw
+        # bars in-card; no duplicate picture or RGB history
+        # below. Big spectrum opts into the extra picture +
+        # RGB history presentation, once per widget.
         devices = self._full_devices()[:1]
         entities = devices[0]["entities"]
         for key in dashboard_mod.LUX_SPECTRUM_KEYS:
@@ -3003,22 +3026,43 @@ class DashboardTests(unittest.TestCase):
                 self._settings(dashboard_form=form),
             )
             cards = config["views"][0]["cards"]
-            pictures = [
-                c for c in cards if c["type"] == "picture-entity"
-            ]
             self.assertEqual(
-                [c["name"] for c in pictures],
-                ["Light spectrum", "Lux spectrum"], form,
+                [c for c in cards
+                 if c["type"] == "picture-entity"], [], form)
+            titles = [
+                c.get("title") for c in cards
+                if c["type"] == "history-graph"
+            ]
+            self.assertNotIn("Light spectrum RGB", titles)
+            self.assertNotIn("Lux spectrum RGB", titles)
+            # In-card bars carry both widgets' entities.
+            custom = [c for c in cards
+                      if c["type"].startswith("custom:")]
+            self.assertTrue(any(
+                "light_red" in c["entities"]
+                and "lux_light_red" in c["entities"]
+                for c in custom), form)
+            # Big spectrum: extra presentation once each.
+            config = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices,
+                self._settings(
+                    dashboard_form=form,
+                    dashboard_big_spectrum="on"),
             )
-            # RGB history once each, never duplicated by the
-            # curve cards.
+            cards = config["views"][0]["cards"]
+            text = str(cards)
+            self.assertEqual(
+                text.count("image.reef_spectrum_curve"), 1)
+            self.assertEqual(
+                text.count("image.reef_lux_spectrum_curve"), 1)
             titles = [
                 c.get("title") for c in cards
                 if c["type"] == "history-graph"
             ]
             self.assertEqual(titles.count("Light spectrum RGB"), 1)
             self.assertEqual(titles.count("Lux spectrum RGB"), 1)
-        # Spectrum unticked: no curve pictures, no RGB history.
+        # Spectrum unticked: no in-card bars, no extra, even
+        # with Big spectrum on.
         shown = [
             key for key in const.DASHBOARD_CARD_KEYS
             if key != "spectrum"
@@ -3026,10 +3070,12 @@ class DashboardTests(unittest.TestCase):
         config = dashboard_mod.build_dashboard_config(
             "card", "entry-1", devices,
             self._settings(
-                dashboard_form="card", dashboard_cards=shown),
+                dashboard_form="card", dashboard_cards=shown,
+                dashboard_big_spectrum="on"),
         )
         text = str(config)
         self.assertNotIn("spectrum_curve", text)
+        self.assertNotIn("light_red", text)
         self.assertNotIn("Light spectrum RGB", text)
 
     def test_options_flow_saves_dashboard_toggles(self):
@@ -3265,6 +3311,848 @@ class DashboardTests(unittest.TestCase):
         dashboard_mod.async_schedule_dashboard_sync(
             hass, entry, self._coordinator()
         )
+
+
+    # ---- Group 8A: dashboard toggles + frontend (simulated) ----
+
+    def _8a_devices(self, count=1):
+        devices = copy.deepcopy(self._full_devices()[:count])
+        for device in devices:
+            slug = "reef" if device["name"].startswith("Reef") else "home"
+            for key in dashboard_mod.LUX_SPECTRUM_KEYS:
+                device["entities"][key] = f"sensor.{slug}_{key}"
+            device["entities"]["lux_spectrum_curve"] = (
+                f"image.{slug}_lux_spectrum_curve"
+            )
+            device["entities"]["maintenance_switch"] = (
+                f"switch.{slug}_maintenance"
+            )
+            device["entities"]["activate_slide"] = (
+                f"text.{slug}_activate_slide"
+            )
+        return devices
+
+    @staticmethod
+    def _all_cards(config):
+        cards = []
+
+        def walk(card):
+            cards.append(card)
+            for nested in card.get("cards") or []:
+                walk(nested)
+
+        for view in config["views"]:
+            for card in view["cards"]:
+                walk(card)
+        return cards
+
+    def test_8a_warning_independent_of_cards_tick_and_once(self):
+        devices = self._8a_devices()
+        shown = [
+            key for key in const.DASHBOARD_CARD_KEYS
+            if key != "temperature"
+        ]
+        for form in ("card", "card_set"):
+            config = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices,
+                self._settings(
+                    dashboard_form=form, dashboard_cards=shown),
+            )
+            cards = self._all_cards(config)
+            custom = [
+                c for c in cards if c["type"].startswith("custom:")
+            ]
+            # Unticked temperature still reaches the alert
+            # strip's entity map with both limit entities.
+            self.assertTrue(any(
+                "temperature" in c["entities"]
+                and "temperature_safe_min" in c["entities"]
+                and "temperature_safe_max" in c["entities"]
+                for c in custom), form)
+            # ...but its tile is not shown.
+            for card in custom:
+                self.assertNotIn(
+                    "temperature", card.get("readings") or [], form)
+            # Alert strip is the one presentation: no banner.
+            self.assertEqual(
+                [c for c in cards if c["type"] == "conditional"],
+                [], form)
+        # Compact strip: same warning independence.
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", devices,
+            self._settings(
+                dashboard_form="card",
+                dashboard_card_set="compact",
+                dashboard_cards=shown),
+        )
+        compact = [
+            c for c in self._all_cards(config)
+            if c["type"] == "custom:seneye-compact-card"
+        ]
+        self.assertEqual(len(compact), 1)
+        self.assertIn("temperature", compact[0]["entities"])
+        self.assertEqual(
+            [c for c in self._all_cards(config)
+             if c["type"] == "conditional"], [])
+        # Built-in form: exactly one conditional banner, and
+        # no temperature graph/tile.
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(
+                dashboard_form="seneye", dashboard_cards=shown),
+        )
+        cards = self._all_cards(config)
+        banners = [c for c in cards if c["type"] == "conditional"]
+        self.assertEqual(len(banners), 1)
+        self.assertIn(
+            "sensor.reef_temperature", str(banners[0]))
+        self.assertNotIn(
+            '"title": "Temperature"', str(cards).replace("'", '"'))
+        # Card set with no alert-bearing card (light/status/
+        # graph only): banner is the one presentation.
+        config = dashboard_mod.build_dashboard_config(
+            "card_set", "entry-1", devices,
+            self._settings(
+                dashboard_form="card_set",
+                dashboard_cards=["status", "spectrum", "par"]),
+        )
+        banners = [
+            c for c in self._all_cards(config)
+            if c["type"] == "conditional"
+        ]
+        self.assertEqual(len(banners), 1)
+        self.assertIn("sensor.reef_temperature", str(banners[0]))
+        # Warning off + temperature unticked: no warning
+        # entities are handed over at all.
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", devices,
+            self._settings(
+                dashboard_form="card", dashboard_cards=shown,
+                dashboard_alert_banner="off"),
+        )
+        custom = [
+            c for c in self._all_cards(config)
+            if c["type"].startswith("custom:")
+        ][0]
+        self.assertNotIn("temperature", custom["entities"])
+        self.assertNotIn(
+            "temperature_safe_min", custom["entities"])
+
+    def test_8a_master_tick_extras_and_cards_none(self):
+        devices = self._8a_devices(count=2)
+        extras = {
+            "dashboard_gauges": "on",
+            "dashboard_slide_countdown": "on",
+            "dashboard_long_term_stats": "on",
+            "dashboard_tank_compare": "on",
+            "dashboard_big_spectrum": "on",
+        }
+        # Cards none: no shell, gauge, compare, countdown,
+        # trend or spectrum -- only the warning banner (and
+        # the photo, an explicit separate pick).
+        for form in ("card", "card_set", "seneye", "compact",
+                     "grouped"):
+            config = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices[:1],
+                self._settings(
+                    dashboard_form=form, dashboard_cards=[],
+                    **extras),
+            )
+            cards = self._all_cards(config)
+            self.assertEqual(
+                [c["type"] for c in cards], ["conditional"], form)
+            self.assertEqual(
+                [v["title"] for v in config["views"]
+                 if v["title"] == "Compare"], [], form)
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", devices[:1],
+            self._settings(
+                dashboard_form="card", dashboard_cards=[],
+                dashboard_photo="https://example.com/tank.jpg",
+                **extras),
+        )
+        self.assertEqual(
+            sorted(c["type"] for c in self._all_cards(config)),
+            ["conditional", "picture"],
+        )
+        # Gauges only for ticked readings.
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices[:1],
+            self._settings(
+                dashboard_form="seneye",
+                dashboard_cards=["status", "ph"],
+                dashboard_gauges="on"),
+        )
+        gauges = [
+            c for c in self._all_cards(config)
+            if c["type"] == "gauge"
+        ]
+        self.assertEqual(
+            [c["entity"] for c in gauges], ["sensor.reef_ph"])
+        # Compare only for ticked temperature/pH.
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(
+                dashboard_form="seneye",
+                dashboard_cards=["status", "ph"],
+                dashboard_tank_compare="on"),
+        )
+        compare = [
+            v for v in config["views"] if v["title"] == "Compare"
+        ]
+        self.assertEqual(len(compare), 1)
+        self.assertEqual(
+            [c["title"] for c in compare[0]["cards"]],
+            ["pH compare"])
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(
+                dashboard_form="seneye",
+                dashboard_cards=["status"],
+                dashboard_tank_compare="on"),
+        )
+        self.assertEqual(
+            [v for v in config["views"]
+             if v["title"] == "Compare"], [])
+        # Slide countdown follows the Status tick; trends
+        # follow the reading tick.
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices[:1],
+            self._settings(
+                dashboard_form="seneye",
+                dashboard_cards=["ph"],
+                dashboard_slide_countdown="on",
+                dashboard_long_term_stats="on"),
+        )
+        cards = self._all_cards(config)
+        self.assertNotIn("Slide countdown", str(cards))
+        self.assertEqual(
+            [c["title"] for c in cards
+             if c["type"] == "statistics-graph"],
+            ["pH (30 days)"])
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices[:1],
+            self._settings(
+                dashboard_form="seneye",
+                dashboard_cards=["status", "ph"],
+                dashboard_slide_countdown="on"),
+        )
+        self.assertIn(
+            "Slide countdown", str(self._all_cards(config)))
+
+    def test_8a_status_buttons_host_compact_photo_accent_lines(self):
+        devices = self._8a_devices()
+        shown = [
+            key for key in const.DASHBOARD_CARD_KEYS
+            if key != "status"
+        ]
+        # Status unticked + buttons on: buttons host only.
+        config = dashboard_mod.build_dashboard_config(
+            "card_set", "entry-1", devices,
+            self._settings(
+                dashboard_form="card_set", dashboard_cards=shown,
+                dashboard_buttons="on"),
+        )
+        status = [
+            c for c in self._all_cards(config)
+            if c["type"] == "custom:seneye-status-card"
+        ]
+        self.assertEqual(len(status), 1)
+        self.assertIs(status[0]["show_status"], False)
+        for key in (
+            list(dashboard_mod.STATUS_KEYS)
+            + list(dashboard_mod.PROBLEM_KEYS)
+        ):
+            self.assertNotIn(key, status[0]["entities"])
+        self.assertIn("maintenance_switch", status[0]["entities"])
+        # Buttons off too: no status card at all.
+        config = dashboard_mod.build_dashboard_config(
+            "card_set", "entry-1", devices,
+            self._settings(
+                dashboard_form="card_set", dashboard_cards=shown,
+                dashboard_buttons="off"),
+        )
+        self.assertEqual(
+            [c for c in self._all_cards(config)
+             if c["type"] == "custom:seneye-status-card"], [])
+        # Compact strip: no spectrum/slide/problem entities.
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", devices,
+            self._settings(
+                dashboard_form="card",
+                dashboard_card_set="compact"),
+        )
+        compact = [
+            c for c in self._all_cards(config)
+            if c["type"] == "custom:seneye-compact-card"
+        ][0]
+        for key in (
+            list(dashboard_mod.SPECTRUM_KEYS)
+            + list(dashboard_mod.LUX_SPECTRUM_KEYS)
+            + list(dashboard_mod.PROBLEM_KEYS)
+            + ["slide_days_left", "slide_expires",
+               "spectrum_curve", "lux_spectrum_curve"]
+        ):
+            self.assertNotIn(key, compact["entities"])
+        # Compact layout full card: no spectrum in-card or
+        # below by default; Big spectrum opts back in.
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", devices,
+            self._settings(
+                dashboard_form="card",
+                dashboard_layout="compact"),
+        )
+        cards = self._all_cards(config)
+        full = [
+            c for c in cards if c["type"] == "custom:seneye-card"
+        ][0]
+        self.assertIs(full["show_spectrum"], False)
+        self.assertNotIn("light_red", full["entities"])
+        self.assertEqual(
+            [c for c in cards if c["type"] == "picture-entity"],
+            [])
+        self.assertNotIn("Light spectrum RGB", str(cards))
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", devices,
+            self._settings(
+                dashboard_form="card",
+                dashboard_layout="compact",
+                dashboard_big_spectrum="on"),
+        )
+        self.assertIn(
+            "Light spectrum RGB", str(self._all_cards(config)))
+        # Photo: first set card only; built-in picture card;
+        # grouped once (water view), never repeated.
+        photo = "https://example.com/tank.jpg"
+        config = dashboard_mod.build_dashboard_config(
+            "card_set", "entry-1", devices,
+            self._settings(
+                dashboard_form="card_set",
+                dashboard_photo=photo),
+        )
+        custom = [
+            c for c in self._all_cards(config)
+            if c["type"].startswith("custom:")
+        ]
+        self.assertEqual(
+            [c.get("photo") for c in custom].count(photo), 1)
+        self.assertEqual(custom[0].get("photo"), photo)
+        for form in ("seneye", "compact", "grouped"):
+            config = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices,
+                self._settings(
+                    dashboard_form=form, dashboard_photo=photo),
+            )
+            pictures = [
+                c for c in self._all_cards(config)
+                if c["type"] == "picture"
+                and c.get("image") == photo
+            ]
+            self.assertEqual(len(pictures), 1, form)
+        # Preset colour lives: auto omits accent; custom wins;
+        # legacy non-teal migrates to custom, pinned teal to
+        # auto.
+        def full_card(**options):
+            config = dashboard_mod.build_dashboard_config(
+                "card", "entry-1", devices,
+                self._settings(dashboard_form="card", **options),
+            )
+            return [
+                c for c in self._all_cards(config)
+                if c["type"] == "custom:seneye-card"
+            ][0]
+
+        card = full_card(dashboard_preset="reef")
+        self.assertEqual(card["preset"], "reef")
+        self.assertNotIn("accent", card)
+        card = full_card(
+            dashboard_preset="reef",
+            dashboard_accent_mode="custom",
+            dashboard_accent=[255, 0, 128],
+        )
+        self.assertEqual(card["accent"], "#ff0080")
+        card = full_card(dashboard_accent="#ff0080")
+        self.assertEqual(card["accent"], "#ff0080")
+        card = full_card(dashboard_accent="#26a69a")
+        self.assertNotIn("accent", card)
+        # Range lines none: lines only. Built-in graphs drop
+        # limit entities, card graph lines off, warning
+        # entities still handed over.
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(
+                dashboard_form="seneye",
+                dashboard_range_lines="none"),
+        )
+        graphs = [
+            c for c in self._all_cards(config)
+            if c["type"] == "history-graph"
+        ]
+        self.assertTrue(graphs)
+        for graph in graphs:
+            self.assertNotIn("safe_", str(graph["entities"]))
+        card = full_card(dashboard_range_lines="none")
+        self.assertIs(card["show_range_lines"], False)
+        self.assertIn("temperature_safe_min", card["entities"])
+        card = full_card(dashboard_range_lines="all")
+        self.assertNotIn("show_range_lines", card)
+
+    def test_8a_generic_readings_included(self):
+        devices = self._8a_devices()
+        devices[0]["entities"]["co2_level"] = "sensor.reef_co2_level"
+        # Built-in forms: graph + tile, plain title, no unit.
+        for form in ("seneye", "compact", "grouped"):
+            config = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices,
+                self._settings(dashboard_form=form),
+            )
+            self.assertIn(
+                "sensor.reef_co2_level", str(config), form)
+            self.assertIn("Co2 Level", str(config), form)
+        # Shipped cards: entity + tile pick.
+        for form in ("card", "card_set"):
+            config = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices,
+                self._settings(dashboard_form=form),
+            )
+            custom = [
+                c for c in self._all_cards(config)
+                if c["type"].startswith("custom:")
+            ]
+            self.assertTrue(any(
+                c["entities"].get("co2_level")
+                == "sensor.reef_co2_level"
+                and "co2_level" in (c.get("readings") or [])
+                for c in custom), form)
+        # 30-day trend includes it.
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(
+                dashboard_form="seneye",
+                dashboard_long_term_stats="on"),
+        )
+        self.assertIn(
+            "Co2 Level (30 days)", str(self._all_cards(config)))
+        # Compact strip: an unticked water reading stays
+        # unticked even when a generic tile makes the strip
+        # four long again.
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", devices,
+            self._settings(
+                dashboard_form="card",
+                dashboard_card_set="compact",
+                dashboard_cards=[
+                    "status", "temperature", "ph", "nh3"]),
+        )
+        compact = [
+            c for c in self._all_cards(config)
+            if c["type"] == "custom:seneye-compact-card"
+        ][0]
+        self.assertEqual(
+            compact["readings"],
+            ["temperature", "ph", "nh3", "co2_level"])
+        # Empty tile pick hides generic tiles too.
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", devices,
+            self._settings(
+                dashboard_form="card", dashboard_readings=[]),
+        )
+        full = [
+            c for c in self._all_cards(config)
+            if c["type"] == "custom:seneye-card"
+        ][0]
+        self.assertEqual(full["readings"], [])
+        # Everything unticked hides generic readings.
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(
+                dashboard_form="seneye", dashboard_cards=[]),
+        )
+        self.assertNotIn("co2_level", str(config))
+
+    def test_8a_form_card_set_one_source_of_truth(self):
+        # Explicit card-set pick wins over a stale form value;
+        # without one, the form decides.
+        self.assertEqual(
+            const.effective_dashboard_form(
+                {"dashboard_form": "card",
+                 "dashboard_card_set": "set"}),
+            "card_set")
+        # A built-in form stands as picked; the stored
+        # card-set pick is dormant until a shipped form is
+        # picked again.
+        self.assertEqual(
+            const.effective_dashboard_form(
+                {"dashboard_form": "seneye",
+                 "dashboard_card_set": "compact"}),
+            "seneye")
+        self.assertEqual(
+            const.effective_dashboard_form(
+                {"dashboard_form": "seneye"}), "seneye")
+        self.assertEqual(
+            const.effective_dashboard_card_set(
+                {"dashboard_form": "card_set"}), "set")
+
+        def dashboard_step(options, user_input):
+            flow = config_flow.SeneyeConfigFlow.async_get_options_flow(
+                FakeEntry(options=options))
+            return asyncio.run(
+                flow.async_step_dashboard(user_input))["data"]
+
+        def card_look_step(options, user_input):
+            flow = config_flow.SeneyeConfigFlow.async_get_options_flow(
+                FakeEntry(options=options))
+            return asyncio.run(
+                flow.async_step_card_look(user_input))["data"]
+
+        # Changing the form syncs the card set.
+        data = dashboard_step(
+            {"dashboard_form": "card"},
+            {"dashboard_form": "card_set"})
+        self.assertEqual(data["dashboard_card_set"], "set")
+        # Legacy disagreement heals on an unchanged save.
+        data = dashboard_step(
+            {"dashboard_form": "card",
+             "dashboard_card_set": "set"},
+            {"dashboard_form": "card_set"})
+        self.assertEqual(data["dashboard_form"], "card_set")
+        self.assertEqual(data["dashboard_card_set"], "set")
+        # Built-in form leaves the stored card set alone.
+        data = dashboard_step(
+            {"dashboard_form": "card",
+             "dashboard_card_set": "set"},
+            {"dashboard_form": "seneye"})
+        self.assertEqual(data["dashboard_form"], "seneye")
+        self.assertEqual(data["dashboard_card_set"], "set")
+        # Changing card set switches the form to match.
+        data = card_look_step(
+            {"dashboard_form": "seneye"},
+            {"dashboard_card_set": "set"})
+        self.assertEqual(data["dashboard_form"], "card_set")
+        data = card_look_step(
+            {"dashboard_form": "seneye"},
+            {"dashboard_card_set": "compact"})
+        self.assertEqual(data["dashboard_form"], "card")
+        # Unrelated card-look save does not yank a built-in
+        # user onto shipped cards.
+        data = card_look_step(
+            {"dashboard_form": "seneye",
+             "dashboard_card_set": "full"},
+            {"dashboard_card_set": "full",
+             "dashboard_theme": "light"})
+        self.assertEqual(data["dashboard_form"], "seneye")
+        self.assertEqual(data["dashboard_theme"], "light")
+
+    def test_8a_signature_names_model_lux_entity_ids(self):
+        coordinator = self._coordinator()
+        entry = FakeEntry()
+        hass = FakeHass()
+        ids = {}
+
+        def fake_entity_id(_hass, domain, unique_id):
+            return ids.get(unique_id)
+
+        dashboard_mod._entity_id = fake_entity_id
+        base = dashboard_mod._device_signature(
+            coordinator, hass, entry)
+        device = coordinator.data["1"]
+        # Tank rename, model/type change, generic reading.
+        device.description = "Renamed Tank"
+        self.assertNotEqual(
+            base, dashboard_mod._device_signature(
+                coordinator, hass, entry))
+        device.description = "Reef 6 Foot"
+        device.type_code = "2"
+        self.assertNotEqual(
+            base, dashboard_mod._device_signature(
+                coordinator, hass, entry))
+        device.type_code = "3"
+        device.readings["co2_level"] = api.Reading(
+            "co2_level", curr=1.0)
+        self.assertNotEqual(
+            base, dashboard_mod._device_signature(
+                coordinator, hass, entry))
+        del device.readings["co2_level"]
+        # Lux widget appearing beside PAR changes it.
+        coordinator.spectrum = {
+            "1": web_mod.SpectrumReading(
+                red=50, green=85, blue=100, source="par",
+                measured_at=datetime.now(timezone.utc),
+            )
+        }
+        par_only = dashboard_mod._device_signature(
+            coordinator, hass, entry)
+        coordinator.spectrum["1"].lux_reading = (
+            web_mod.SpectrumReading(
+                red=10, green=20, blue=30, source="lux",
+                measured_at=datetime.now(timezone.utc),
+            )
+        )
+        self.assertNotEqual(
+            par_only, dashboard_mod._device_signature(
+                coordinator, hass, entry))
+        coordinator.spectrum = {}
+        # Entity rename and late registration change it.
+        key = f"{entry.unique_id}_1_temperature"
+        ids[key] = "sensor.old_temperature"
+        renamed_from = dashboard_mod._device_signature(
+            coordinator, hass, entry)
+        ids[key] = "sensor.new_temperature"
+        self.assertNotEqual(
+            renamed_from, dashboard_mod._device_signature(
+                coordinator, hass, entry))
+        ids[key] = None
+        late_from = dashboard_mod._device_signature(
+            coordinator, hass, entry)
+        ids[key] = "sensor.late_temperature"
+        self.assertNotEqual(
+            late_from, dashboard_mod._device_signature(
+                coordinator, hass, entry))
+
+    def test_8a_registry_listener_resyncs_only_on_change(self):
+        dashboards = {}
+        collection = _FakeCollection(dashboards)
+        hass = self._hass_with_lovelace(dashboards, collection)
+        entry = FakeEntry(options={"dashboard_form": "seneye"})
+        coordinator = self._coordinator()
+        listeners = []
+        coordinator.async_add_listener = (
+            lambda callback: listeners.append(callback)
+            or (lambda: None))
+        tasks = []
+
+        def create_task(coroutine):
+            tasks.append(coroutine)
+            return types.SimpleNamespace(
+                done=lambda: True, cancel=lambda: None)
+
+        hass.async_create_task = create_task
+        registry_callbacks = []
+        hass.bus = types.SimpleNamespace(
+            async_listen=lambda event, callback:
+                registry_callbacks.append((event, callback))
+                or (lambda: None))
+        ids = {}
+        dashboard_mod._entity_id = (
+            lambda _hass, domain, unique_id: ids.get(unique_id))
+        dashboard_mod.async_schedule_dashboard_sync(
+            hass, entry, coordinator)
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(
+            [event for event, _cb in registry_callbacks],
+            ["entity_registry_updated"])
+        callback = registry_callbacks[0][1]
+        # Unrelated registry event: signature unchanged, no
+        # resync task.
+        callback()
+        self.assertEqual(len(tasks), 1)
+        # Renamed Seneye entity: resync.
+        ids[f"{entry.unique_id}_1_temperature"] = (
+            "sensor.renamed_temperature")
+        callback()
+        self.assertEqual(len(tasks), 2)
+        for coroutine in tasks:
+            coroutine.close()
+
+    def test_8a_edited_dashboard_repair_issue(self):
+        created = []
+        deleted = []
+        fake_ir = types.ModuleType(
+            "homeassistant.helpers.issue_registry")
+        fake_ir.IssueSeverity = types.SimpleNamespace(
+            WARNING="warning")
+        fake_ir.async_create_issue = (
+            lambda hass, domain, issue_id, **kwargs:
+                created.append((domain, issue_id, kwargs)))
+        fake_ir.async_delete_issue = (
+            lambda hass, domain, issue_id:
+                deleted.append((domain, issue_id)))
+        previous = sys.modules.get(
+            "homeassistant.helpers.issue_registry")
+        sys.modules["homeassistant.helpers.issue_registry"] = fake_ir
+        try:
+            dashboards = {}
+            collection = _FakeCollection(dashboards)
+            hass = self._hass_with_lovelace(dashboards, collection)
+            entry = FakeEntry(options={"dashboard_form": "compact"})
+            self.assertTrue(asyncio.run(
+                dashboard_mod.async_sync_dashboard(
+                    hass, entry, self._coordinator())))
+            self.assertEqual(created, [])
+            # User edits it: options freeze, surfaced as a
+            # repair issue, dashboard left alone.
+            dashboards["seneye-entry-1"].config["title"] = "Mine"
+            entry.options = {"dashboard_form": "seneye"}
+            self.assertTrue(asyncio.run(
+                dashboard_mod.async_sync_dashboard(
+                    hass, entry, self._coordinator())))
+            self.assertEqual(
+                dashboards["seneye-entry-1"].config["title"],
+                "Mine")
+            self.assertEqual(len(created), 1)
+            domain, issue_id, kwargs = created[0]
+            self.assertEqual(domain, "seneye")
+            self.assertEqual(issue_id, "dashboard_edited_entry-1")
+            self.assertEqual(
+                kwargs["translation_key"], "dashboard_edited")
+            self.assertEqual(
+                kwargs["translation_placeholders"],
+                {"url_path": "seneye-entry-1"})
+            # Entry removal: edited dashboard is the user's;
+            # no new issue, stale one cleared.
+            asyncio.run(
+                dashboard_mod.async_remove_dashboard(hass, entry))
+            self.assertEqual(len(created), 1)
+            self.assertIn(
+                ("seneye", "dashboard_edited_entry-1"), deleted)
+            self.assertIn("seneye-entry-1", dashboards)
+            # Deleting the edited dashboard and resyncing
+            # recreates the generated one and clears the issue.
+            dashboards.pop("seneye-entry-1")
+            collection.items = []
+            deleted.clear()
+            self.assertTrue(asyncio.run(
+                dashboard_mod.async_sync_dashboard(
+                    hass, entry, self._coordinator())))
+            self.assertIn("seneye-entry-1", dashboards)
+            self.assertIn(
+                ("seneye", "dashboard_edited_entry-1"), deleted)
+        finally:
+            if previous is None:
+                sys.modules.pop(
+                    "homeassistant.helpers.issue_registry", None)
+            else:
+                sys.modules[
+                    "homeassistant.helpers.issue_registry"] = previous
+        # Strings carry the repair text in both files.
+        for name in ("strings.json", "translations/en.json"):
+            issues = json.loads(
+                (COMPONENT / name).read_text())["issues"]
+            self.assertIn("dashboard_edited", issues)
+            self.assertIn(
+                "{url_path}",
+                issues["dashboard_edited"]["description"])
+
+    def test_8a_frontend_resource_dedupe_reverify_retry(self):
+        class _Http:
+            async def async_register_static_paths(self, configs):
+                pass
+
+        class _Resources:
+            loaded = True
+
+            def __init__(self, items=None):
+                self.items = list(items or [])
+                self.created = []
+                self.updated = []
+                self.deleted = []
+
+            def async_items(self):
+                return list(self.items)
+
+            async def async_create_item(self, data):
+                self.created.append(data)
+                item = {"id": f"new-{len(self.created)}", **data}
+                self.items.append(item)
+                return item
+
+            async def async_update_item(self, item_id, data):
+                self.updated.append((item_id, data))
+                for item in self.items:
+                    if item["id"] == item_id:
+                        item.update(data)
+
+            async def async_delete_item(self, item_id):
+                self.deleted.append(item_id)
+                self.items = [
+                    item for item in self.items
+                    if item["id"] != item_id
+                ]
+
+        def hass_with(resources):
+            hass = FakeHass()
+            hass.http = _Http()
+            hass.extra_js = []
+            hass.data["lovelace"] = types.SimpleNamespace(
+                mode="storage", resources=resources)
+            return hass
+
+        current = frontend_mod.card_js_url()
+        # Any module/js resource ending in seneye-card.js is
+        # ours: legacy js type, type instead of res_type,
+        # /local/, trailing slash, absolute URL, query and
+        # fragment. CSS and other JS are never touched.
+        resources = _Resources([
+            {"id": "keep", "res_type": "module", "url": current},
+            {"id": "legacy", "res_type": "js",
+             "url": "/seneye-card/seneye-card.js?v=0.5.1"},
+            {"id": "oldfield", "type": "module",
+             "url": "/seneye-card/seneye-card.js"},
+            {"id": "local", "res_type": "module",
+             "url": "/local/seneye-card.js"},
+            {"id": "slash", "res_type": "module",
+             "url": "/local/seneye-card.js/"},
+            {"id": "absolute", "res_type": "module",
+             "url": "https://example.com/x/seneye-card.js?v=1#y"},
+            {"id": "css", "res_type": "css",
+             "url": "/seneye-card/seneye-card.js"},
+            {"id": "other", "res_type": "module",
+             "url": "/local/other-card.js"},
+        ])
+        hass = hass_with(resources)
+        self.assertTrue(asyncio.run(
+            frontend_mod.async_register_card(hass)))
+        self.assertEqual(
+            sorted(resources.deleted),
+            ["absolute", "legacy", "local", "oldfield", "slash"])
+        self.assertEqual(resources.created, [])
+        # Re-verify every register: a hand-deleted resource
+        # is recreated; a reappearing duplicate is deduped.
+        resources.items = [
+            item for item in resources.items
+            if item["id"] != "keep"
+        ]
+        self.assertTrue(asyncio.run(
+            frontend_mod.async_register_card(hass)))
+        self.assertEqual(len(resources.created), 1)
+        resources.items.append(
+            {"id": "dupe", "res_type": "module", "url": current})
+        self.assertTrue(asyncio.run(
+            frontend_mod.async_register_card(hass)))
+        self.assertIn("dupe", resources.deleted)
+        # Single-flight retry: repeated calls while Lovelace
+        # is absent schedule one retry chain, not three.
+        hass_retry = FakeHass()
+        hass_retry.http = _Http()
+        hass_retry.extra_js = []
+        for _ in range(3):
+            self.assertTrue(asyncio.run(
+                frontend_mod.async_register_card(hass_retry)))
+        self.assertEqual(len(hass_retry.call_later), 1)
+        # The retry callback clears the flag, so a still-absent
+        # Lovelace schedules exactly the next retry.
+        asyncio.run(hass_retry.call_later[0][1]())
+        self.assertEqual(len(hass_retry.call_later), 2)
+        # Concurrent registration creates one resource.
+        slow = _Resources()
+        original_create = slow.async_create_item
+
+        async def slow_create(data):
+            await asyncio.sleep(0.01)
+            return await original_create(data)
+
+        slow.async_create_item = slow_create
+        hass_concurrent = hass_with(slow)
+
+        async def register_twice():
+            return await asyncio.gather(
+                frontend_mod.async_register_card(hass_concurrent),
+                frontend_mod.async_register_card(hass_concurrent),
+            )
+
+        self.assertEqual(
+            asyncio.run(register_twice()), [True, True])
+        self.assertEqual(len(slow.created), 1)
 
 
 class GraphRangeTests(unittest.TestCase):
@@ -3882,11 +4770,15 @@ class SpectrumTests(unittest.TestCase):
             [{"name": "Reef", "entities": entities}],
         )
         types = [c["type"] for c in config["views"][0]["cards"]]
-        # Status, curve, RGB graph, then reading graphs: the
-        # spectrum must not sit below every graph off-screen.
+        # Status, bar picture, then reading graphs: spectrum
+        # once, near the top, no duplicate RGB history.
         self.assertEqual(
-            types[:3], ["entities", "picture-entity", "history-graph"]
+            types[:2], ["entities", "picture-entity"]
         )
+        titles = [
+            c.get("title") for c in config["views"][0]["cards"]
+        ]
+        self.assertNotIn("Light spectrum RGB", titles)
 
     def test_spectrum_sensors_and_image(self):
         device = self._device()
@@ -4292,15 +5184,13 @@ class SpectrumTests(unittest.TestCase):
         titles = [
             c.get("title") or c.get("name") for c in cards
         ]
-        # Lux curve + RGB graph sit with the PAR spectrum,
-        # near the top, under the same spectrum card tick.
+        # Each widget's bar picture once, near the top, under
+        # the same spectrum tick; no duplicate RGB history.
         self.assertEqual(
-            titles[1:5],
-            [
-                "Light spectrum", "Light spectrum RGB",
-                "Lux spectrum", "Lux spectrum RGB",
-            ],
+            titles[1:3], ["Light spectrum", "Lux spectrum"]
         )
+        self.assertNotIn("Light spectrum RGB", titles)
+        self.assertNotIn("Lux spectrum RGB", titles)
         # Spectrum tick off hides Lux cards too.
         settings = dashboard_mod.DashboardSettings.from_options(
             {
@@ -4349,15 +5239,12 @@ class SpectrumTests(unittest.TestCase):
                 picture[0]["entity"],
                 "image.reef_6_foot_light_spectrum",
             )
+            # No duplicate RGB history beside the picture.
             rgb = [
                 c for c in cards
                 if c.get("title") == "Light spectrum RGB"
             ]
-            self.assertEqual(len(rgb), 1, form)
-            self.assertEqual(
-                [e["name"] for e in rgb[0]["entities"]],
-                ["Red", "Green", "Blue"],
-            )
+            self.assertEqual(rgb, [], form)
         # Without spectrum entities: no spectrum cards, rest intact.
         plain = [{
             "name": "Reef 6 Foot",

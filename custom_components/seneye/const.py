@@ -641,26 +641,57 @@ def validate_dashboard_toggle(key: str, value: object) -> str:
 # dashboard_cards "spectrum" tick plus the spectrum fetch
 # option above.
 CONF_DASHBOARD_ACCENT = "dashboard_accent"
-# Neutral default teal (a colour only, not a tank preset).
-# The accent pick wins over a chosen preset's colour in the
-# generated dashboard (the preset still sets icon and label),
-# so what the colour picker shows is what the card draws.
+CONF_DASHBOARD_ACCENT_MODE = "dashboard_accent_mode"
+# Accent has one source of truth: the mode pick. "auto"
+# (default) sends no accent to the card, so a chosen preset's
+# colour applies (neutral teal with no preset); "custom"
+# sends the picked colour, which wins over the preset.
+# Before the mode existed the generated card was always
+# pinned to the neutral teal, so a preset's colour was dead.
+DASHBOARD_ACCENT_MODES = ("auto", "custom")
+DEFAULT_DASHBOARD_ACCENT_MODE = "auto"
+DASHBOARD_ACCENT_MODE_LABELS = {
+    "auto": "Use preset colour (neutral teal with no preset)",
+    "custom": "Custom colour below (wins over the preset)",
+}
+# Neutral teal: the no-preset colour and the colour picker's
+# starting point, not a stored pin.
 DEFAULT_DASHBOARD_ACCENT = "#26a69a"
 
 
+def validate_dashboard_accent_mode(
+    value: object, accent: object = None
+) -> str:
+    """Return a safe accent-mode pick from stored options.
+
+    Entries from before the mode existed stored only a
+    colour: a non-teal colour was a deliberate custom pick
+    and stays custom; the pinned teal (or nothing/corrupt)
+    becomes auto, so a preset colour can finally apply.
+    """
+    if value in DASHBOARD_ACCENT_MODES:
+        return value
+    stored = validate_dashboard_accent(accent)
+    if stored and stored != DEFAULT_DASHBOARD_ACCENT:
+        return "custom"
+    return DEFAULT_DASHBOARD_ACCENT_MODE
+
+
 def validate_dashboard_accent(value: object) -> str:
-    """Return a safe accent colour as #rrggbb.
+    """Return a safe custom accent colour as #rrggbb, or "".
 
     The options colour picker sends [r, g, b]; stored options
     keep the hex string the card config wants. A hex string
     (with or without #) is also accepted so hand-edited
-    storage works. Anything else falls back to the neutral teal.
+    storage works. Empty/corrupt means no custom colour:
+    the preset (or neutral teal) applies, never a pinned
+    default pretending to be a pick.
     """
     if isinstance(value, (list, tuple)) and len(value) == 3:
         parts = []
         for part in value:
             if isinstance(part, bool) or not isinstance(part, (int, float)):
-                return DEFAULT_DASHBOARD_ACCENT
+                return ""
             parts.append(max(0, min(255, int(part))))
         return "#{:02x}{:02x}{:02x}".format(*parts)
     if isinstance(value, str):
@@ -669,12 +700,12 @@ def validate_dashboard_accent(value: object) -> str:
             text = text[1:]
         if len(text) == 6 and all(c in "0123456789abcdef" for c in text):
             return f"#{text}"
-    return DEFAULT_DASHBOARD_ACCENT
+    return ""
 
 
 def dashboard_accent_rgb(value: object) -> list[int]:
     """Accent colour as [r, g, b] for the options colour picker."""
-    hex_value = validate_dashboard_accent(value)
+    hex_value = validate_dashboard_accent(value) or DEFAULT_DASHBOARD_ACCENT
     return [int(hex_value[i:i + 2], 16) for i in (1, 3, 5)]
 
 
@@ -800,11 +831,15 @@ def validate_dashboard_layout(value: object) -> str:
 
 
 # Card set pick: which of the shipped cards the generated
-# dashboard stacks per tank (dashboard form "card" only).
-# "full" is the one all-in-one card (default, unchanged);
-# "set" stacks the separate readings / light / status /
-# graph cards; "compact" is the one-line strip card. Every
-# card shares the Card look settings above.
+# dashboard stacks per tank. "full" is the one all-in-one
+# card (default); "set" stacks the separate readings /
+# light / status / graph cards; "compact" is the one-line
+# strip card. This and the Dashboard form's Full card /
+# Card set entries are the same pick in two places, so they
+# are kept in sync (see effective_* below and the options
+# flow): changing either one updates the other, and neither
+# silently overrides the other. The HA built-in forms and
+# None ignore it until a shipped-card form is picked again.
 CONF_DASHBOARD_CARD_SET = "dashboard_card_set"
 DASHBOARD_CARD_SETS = ("full", "set", "compact")
 DEFAULT_DASHBOARD_CARD_SET = "full"
@@ -821,6 +856,42 @@ def validate_dashboard_card_set(value: object) -> str:
         value
         if value in DASHBOARD_CARD_SETS
         else DEFAULT_DASHBOARD_CARD_SET
+    )
+
+
+def effective_dashboard_card_set(options: dict | None) -> str:
+    """The card-set pick that actually builds the dashboard.
+
+    An explicitly stored card-set pick wins over a stale
+    Full card / Card set form value (the two are synced on
+    save from now on; older entries can disagree, and the
+    card-set pick was the one being silently overridden).
+    With no stored pick, the form decides.
+    """
+    options = options or {}
+    if options.get(CONF_DASHBOARD_CARD_SET) in DASHBOARD_CARD_SETS:
+        return options[CONF_DASHBOARD_CARD_SET]
+    form = validate_dashboard_form(options.get(CONF_DASHBOARD_FORM))
+    return "set" if form == "card_set" else DEFAULT_DASHBOARD_CARD_SET
+
+
+def effective_dashboard_form(options: dict | None) -> str:
+    """The dashboard form that actually builds the dashboard.
+
+    Built-in forms and None stand as picked. For the shipped
+    cards the form follows the effective card-set pick, so
+    the Dashboard section, the Card look section and the
+    generated dashboard always agree on Full vs Card set vs
+    Compact strip.
+    """
+    options = options or {}
+    form = validate_dashboard_form(options.get(CONF_DASHBOARD_FORM))
+    if form not in ("card", "card_set"):
+        return form
+    return (
+        "card_set"
+        if effective_dashboard_card_set(options) == "set"
+        else "card"
     )
 
 

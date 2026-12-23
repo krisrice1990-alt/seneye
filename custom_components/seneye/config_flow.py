@@ -64,6 +64,7 @@ from .const import (
     CONCENTRATION_UNITS,
     CONF_CONCENTRATION_UNIT,
     CONF_DASHBOARD_ACCENT,
+    CONF_DASHBOARD_ACCENT_MODE,
     CONF_DASHBOARD_BUTTONS,
     CONF_DASHBOARD_CARD_SET,
     CONF_DASHBOARD_ALERT_BANNER,
@@ -90,6 +91,8 @@ from .const import (
     CONF_GRAPH_RANGES,
     CONF_GRAPH_RANGES_CONFIRMED,
     CONF_SPECTRUM,
+    DASHBOARD_ACCENT_MODE_LABELS,
+    DASHBOARD_ACCENT_MODES,
     DASHBOARD_CARD_KEYS,
     DASHBOARD_CARD_LABELS,
     DASHBOARD_CARD_ORDER_LABELS,
@@ -133,9 +136,12 @@ from .const import (
     MIN_POLL_INTERVAL_MINUTES,
     REQUEST_TIMEOUT,
     dashboard_accent_rgb,
+    effective_dashboard_card_set,
+    effective_dashboard_form,
     graph_ranges_confirmed,
     validate_concentration_unit,
     validate_dashboard_accent,
+    validate_dashboard_accent_mode,
     validate_dashboard_buttons,
     validate_dashboard_card_set,
     validate_dashboard_card_order,
@@ -733,10 +739,30 @@ class SeneyeOptionsFlow(OptionsFlow):
             CONF_DASHBOARD_BIG_SPECTRUM,
         )
         if user_input is not None:
+            form = validate_dashboard_form(
+                user_input.get(CONF_DASHBOARD_FORM)
+            )
+            # Full card / Card set here and Card set in Card
+            # look are the same pick: changing the form syncs
+            # the card-set pick so neither overrides the
+            # other. An unchanged form leaves a Compact strip
+            # pick alone; built-in/None leave it stored.
+            sync = {}
+            if form != effective_dashboard_form(self._options):
+                if form == "card":
+                    sync[CONF_DASHBOARD_CARD_SET] = "full"
+                elif form == "card_set":
+                    sync[CONF_DASHBOARD_CARD_SET] = "set"
+            elif form in ("card", "card_set"):
+                # Heal a legacy disagreement to the effective
+                # pick the dashboard is actually built from.
+                sync[CONF_DASHBOARD_CARD_SET] = (
+                    effective_dashboard_card_set(self._options)
+                )
+                form = effective_dashboard_form(self._options)
             return self._save({
-                CONF_DASHBOARD_FORM: validate_dashboard_form(
-                    user_input.get(CONF_DASHBOARD_FORM)
-                ),
+                **sync,
+                CONF_DASHBOARD_FORM: form,
                 CONF_DASHBOARD_CARDS: list(
                     validate_dashboard_cards(
                         user_input.get(CONF_DASHBOARD_CARDS)
@@ -763,9 +789,7 @@ class SeneyeOptionsFlow(OptionsFlow):
             data_schema=vol.Schema({
                 vol.Required(
                     CONF_DASHBOARD_FORM,
-                    default=validate_dashboard_form(
-                        options.get(CONF_DASHBOARD_FORM)
-                    ),
+                    default=effective_dashboard_form(options),
                 ): _select(DASHBOARD_FORMS, DASHBOARD_FORM_LABELS),
                 vol.Required(
                     CONF_DASHBOARD_CARDS,
@@ -808,10 +832,34 @@ class SeneyeOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Seneye card appearance: colour, theme, preset, words."""
         if user_input is not None:
+            card_set = validate_dashboard_card_set(
+                user_input.get(CONF_DASHBOARD_CARD_SET)
+            )
+            # Changing the card-set pick switches the
+            # dashboard form to match (same pick, two
+            # places). Saving look settings without changing
+            # it never yanks a built-in-form user onto the
+            # shipped cards.
+            sync = {}
+            if card_set != effective_dashboard_card_set(
+                self._options
+            ):
+                sync[CONF_DASHBOARD_FORM] = (
+                    "card_set" if card_set == "set" else "card"
+                )
+            elif effective_dashboard_form(self._options) in (
+                "card", "card_set"
+            ):
+                sync[CONF_DASHBOARD_FORM] = (
+                    effective_dashboard_form(self._options)
+                )
             return self._save({
-                CONF_DASHBOARD_CARD_SET: (
-                    validate_dashboard_card_set(
-                        user_input.get(CONF_DASHBOARD_CARD_SET)
+                **sync,
+                CONF_DASHBOARD_CARD_SET: card_set,
+                CONF_DASHBOARD_ACCENT_MODE: (
+                    validate_dashboard_accent_mode(
+                        user_input.get(CONF_DASHBOARD_ACCENT_MODE),
+                        user_input.get(CONF_DASHBOARD_ACCENT),
                     )
                 ),
                 CONF_DASHBOARD_ACCENT: validate_dashboard_accent(
@@ -863,11 +911,19 @@ class SeneyeOptionsFlow(OptionsFlow):
             data_schema=vol.Schema({
                 vol.Required(
                     CONF_DASHBOARD_CARD_SET,
-                    default=validate_dashboard_card_set(
-                        options.get(CONF_DASHBOARD_CARD_SET)
-                    ),
+                    default=effective_dashboard_card_set(options),
                 ): _select(
                     DASHBOARD_CARD_SETS, DASHBOARD_CARD_SET_LABELS
+                ),
+                vol.Required(
+                    CONF_DASHBOARD_ACCENT_MODE,
+                    default=validate_dashboard_accent_mode(
+                        options.get(CONF_DASHBOARD_ACCENT_MODE),
+                        options.get(CONF_DASHBOARD_ACCENT),
+                    ),
+                ): _select(
+                    DASHBOARD_ACCENT_MODES,
+                    DASHBOARD_ACCENT_MODE_LABELS,
                 ),
                 vol.Required(
                     CONF_DASHBOARD_ACCENT,

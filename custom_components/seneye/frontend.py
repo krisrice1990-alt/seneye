@@ -22,15 +22,20 @@ that ships its own card JS:
 
 Every step is feature-detected and guarded: on an HA shape
 this does not recognise it logs and returns, and sensor setup
-carries on. Static-path registration happens once per HA run;
-extra-JS and resource registration are idempotent and retried
-while Lovelace is still loading.
+carries on. Static-path registration happens once per HA run.
+Resource registration re-verifies existence on every call
+(a resource deleted or duplicated by hand is repaired on
+the next setup/reload, never latched as done), dedupes any
+module/js resource whose URL ends in seneye-card.js, and
+retries single-flight while Lovelace is still loading.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .const import DOMAIN, VERSION
 
@@ -41,7 +46,9 @@ CARD_URL_PATH = f"{CARD_URL_BASE}/seneye-card.js"
 CARD_DIR = Path(__file__).parent / "frontend"
 CARD_FILE = CARD_DIR / "seneye-card.js"
 _STATIC_KEY = f"{DOMAIN}_card_static_registered"
-_RESOURCE_KEY = f"{DOMAIN}_card_resource_registered"
+_RESOURCE_YAML_LOGGED_KEY = f"{DOMAIN}_card_resource_yaml_logged"
+_RESOURCE_RETRY_KEY = f"{DOMAIN}_card_resource_retry_scheduled"
+_RESOURCE_LOCK_KEY = f"{DOMAIN}_card_resource_lock"
 _RESOURCE_TRIES_KEY = f"{DOMAIN}_card_resource_tries"
 _MAX_RESOURCE_TRIES = 24  # ~2 minutes at 5s intervals
 
@@ -144,25 +151,74 @@ def _lovelace_resources(hass):
     return collection, mode
 
 
+def _is_seneye_card_resource(item) -> bool:
+    """True for any loadable resource pointing at our card JS.
+
+    Any URL ending in seneye-card.js counts -- the served
+    /seneye-card/ path, a hand-added /local/ copy, an
+    absolute URL, a trailing slash, any ?v= -- with the
+    current "module" type or the legacy "js" type (under
+    either the res_type or the older type key). A css
+    resource or another card's JS is never ours.
+    """
+    if not isinstance(item, dict):
+        return False
+    res_type = item.get("res_type") or item.get("type")
+    if res_type not in ("module", "js"):
+        return False
+    url = str(item.get("url") or "").strip()
+    if not url:
+        return False
+    try:
+        path = urlsplit(url).path
+    except ValueError:
+        path = url.split("?")[0].split("#")[0]
+    path = path.rstrip("/")
+    return path == "seneye-card.js" or path.endswith(
+        "/seneye-card.js"
+    )
+
+
 async def _async_register_resource(hass) -> bool:
     """Create/dedupe the Lovelace module resource. Never raises.
 
+    Re-verified on every call: existence is checked against
+    the live collection each time, so a resource deleted by
+    hand is recreated and duplicates that reappear are
+    deduped again. Concurrent calls are single-flighted
+    behind a lock so two setups cannot both create it.
     Returns True when done (or YAML mode: nothing to do),
     False when Lovelace is not ready yet and a retry is due.
     """
     data = _data(hass)
-    if data is not None and data.get(_RESOURCE_KEY):
-        return True
+    lock = None
+    if data is not None:
+        lock = data.get(_RESOURCE_LOCK_KEY)
+        if lock is None:
+            lock = asyncio.Lock()
+            data[_RESOURCE_LOCK_KEY] = lock
+    if lock is None:
+        return await _async_register_resource_locked(hass)
+    async with lock:
+        return await _async_register_resource_locked(hass)
+
+
+async def _async_register_resource_locked(hass) -> bool:
+    data = _data(hass)
     collection, mode = _lovelace_resources(hass)
     if collection is None:
         if mode == "yaml":
-            _LOGGER.info(
-                "Lovelace resources are in YAML mode; add %s as a "
-                "JavaScript module resource to use the Seneye cards",
-                card_js_url(),
-            )
-            if data is not None:
-                data[_RESOURCE_KEY] = True
+            if data is None or not data.get(
+                _RESOURCE_YAML_LOGGED_KEY
+            ):
+                _LOGGER.info(
+                    "Lovelace resources are in YAML mode; add %s "
+                    "as a JavaScript module resource to use the "
+                    "Seneye cards",
+                    card_js_url(),
+                )
+                if data is not None:
+                    data[_RESOURCE_YAML_LOGGED_KEY] = True
             return True
         return False
     if not getattr(collection, "loaded", True):
@@ -182,23 +238,23 @@ async def _async_register_resource(hass) -> bool:
             return False
     wanted = card_js_url()
     items = list(collection.async_items())
-    # Every module resource pointing at our card file is ours,
-    # whatever ?v= it carries. Leaving an older one beside the
-    # current one is a real bug (issue #2): both files load,
-    # the older one defines the card/editor elements first,
-    # and the user gets the old editor with no entity pickers.
-    # So keep exactly one, at the current URL: update the
-    # first of ours in place when none is current yet, delete
-    # the rest. Other paths and other resource types (a css
-    # resource, someone else's card) are never touched.
-    ours = [
-        item for item in items
-        if isinstance(item, dict)
-        and item.get("res_type") == "module"
-        and str(item.get("url") or "").split("?")[0].split("#")[0]
-        == CARD_URL_PATH
+    # Every module/js resource pointing at a seneye-card.js
+    # is ours, whatever path or ?v= it carries. Leaving an
+    # older copy beside the current one is a real bug
+    # (issue #2): both files load, the older one defines
+    # the card/editor elements first, and the user gets the
+    # old editor with no entity pickers. So keep exactly
+    # one, at the current URL: update the first of ours in
+    # place when none is current yet, delete the rest.
+    # Other files and other resource types (a css resource,
+    # someone else's card) are never touched.
+    ours = [item for item in items if _is_seneye_card_resource(item)]
+    exact = [
+        item
+        for item in ours
+        if item.get("url") == wanted
+        and (item.get("res_type") or item.get("type")) == "module"
     ]
-    exact = [item for item in ours if item.get("url") == wanted]
     keep = exact[0] if exact else (ours[0] if ours else None)
     delete = getattr(collection, "async_delete_item", None)
     if keep is None:
@@ -228,12 +284,19 @@ async def _async_register_resource(hass) -> bool:
                         duplicate.get("id") is not None:
                     await delete(duplicate["id"])
     if data is not None:
-        data[_RESOURCE_KEY] = True
+        data[_RESOURCE_TRIES_KEY] = 0
     return True
 
 
-def _schedule_resource_retry(hass) -> None:
+def _schedule_resource_retry(hass) -> bool:
+    """Schedule one resource retry; True if one is in flight.
+
+    Single-flight: repeated setup calls while a retry is
+    already scheduled do not stack parallel retry chains.
+    """
     data = _data(hass)
+    if data is not None and data.get(_RESOURCE_RETRY_KEY):
+        return True
     tries = 0
     if data is not None:
         tries = int(data.get(_RESOURCE_TRIES_KEY) or 0) + 1
@@ -245,7 +308,10 @@ def _schedule_resource_retry(hass) -> None:
             "resource in Settings > Dashboards > Resources",
             card_js_url(),
         )
-        return
+        if data is not None:
+            # A later setup/reload may retry from scratch.
+            data[_RESOURCE_TRIES_KEY] = 0
+        return False
     try:
         from homeassistant.helpers.event import async_call_later
     except Exception:
@@ -253,9 +319,11 @@ def _schedule_resource_retry(hass) -> None:
             "async_call_later unavailable; no resource retry",
             exc_info=True,
         )
-        return
+        return False
 
     async def _retry(_now=None) -> None:
+        if data is not None:
+            data[_RESOURCE_RETRY_KEY] = False
         try:
             if not await _async_register_resource(hass):
                 _schedule_resource_retry(hass)
@@ -267,7 +335,19 @@ def _schedule_resource_retry(hass) -> None:
             )
             _schedule_resource_retry(hass)
 
-    async_call_later(hass, 5, _retry)
+    if data is not None:
+        data[_RESOURCE_RETRY_KEY] = True
+    try:
+        async_call_later(hass, 5, _retry)
+    except Exception:
+        if data is not None:
+            data[_RESOURCE_RETRY_KEY] = False
+        _LOGGER.debug(
+            "Scheduling the Seneye card resource retry failed",
+            exc_info=True,
+        )
+        return False
+    return True
 
 
 async def async_register_card(hass) -> bool:
@@ -302,8 +382,7 @@ async def async_register_card(hass) -> bool:
             resource_done = False
         retrying = False
         if not resource_done and static_ok:
-            _schedule_resource_retry(hass)
-            retrying = True
+            retrying = _schedule_resource_retry(hass)
         _LOGGER.debug("Seneye card served at %s", card_js_url())
         return bool(
             static_ok and (extra_js or resource_done or retrying)
