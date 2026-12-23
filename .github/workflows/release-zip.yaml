@@ -16,15 +16,30 @@ jobs:
   zip:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5.0.1
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
       - name: Build and verify seneye.zip
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           python3 - <<'PYEOF'
           import json, pathlib
+          import os, re
           manifest = json.loads(pathlib.Path("custom_components/seneye/manifest.json").read_text())
           assert manifest["domain"] == "seneye", manifest
+          tag = os.environ["RELEASE_TAG"].lstrip("v")
+          assert tag == manifest["version"], (
+              f"release tag {tag} != manifest version "
+              f"{manifest['version']}")
+          const = pathlib.Path(
+              "custom_components/seneye/const.py").read_text()
+          card = pathlib.Path(
+              "custom_components/seneye/frontend/"
+              "seneye-card.js").read_text()
+          assert f'VERSION = "{tag}"' in const, "const.VERSION"
+          assert f'SENEYE_CARD_VERSION = "{tag}"' in card, (
+              "card version")
           print("domain", manifest["domain"], "version", manifest["version"])
           PYEOF
           cd custom_components/seneye

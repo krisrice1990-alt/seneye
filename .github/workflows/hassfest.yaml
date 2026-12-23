@@ -7,9 +7,13 @@ on:
     - cron: "0 0 * * *"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   validate:
     runs-on: "ubuntu-latest"
     steps:
-      - uses: "actions/checkout@v5"
-      - uses: "home-assistant/actions/hassfest@master"
+      - uses: "actions/checkout@v5.0.1"
+      # Pinned to a commit: hassfest publishes no tags.
+      - uses: "home-assistant/actions/hassfest@9e9565e68f5a70d874202871f4c4064d23814235"
