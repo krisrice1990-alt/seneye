@@ -13,11 +13,15 @@ attributes, so a restart or a unit change keeps the tweak, but
 picking a different preset in options resets every line to that
 preset. Storing them in config entry options instead would
 reload the whole entry on every tweak (the options update
-listener), which is why restore-state is used.
+listener), which is why restore-state is used. Each tweak
+(and each restore) also refreshes the settings-backup
+snapshot, whose copy of the options carries the tweaks, so
+removing and restoring the entry brings them back too.
 """
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from homeassistant.components.number import NumberEntity, NumberMode
@@ -29,6 +33,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .api import SeneyeDevice
+from .backup import async_save_snapshot
 from .const import (
     CONF_CONCENTRATION_UNIT,
     CONF_GRAPH_RANGES,
@@ -46,6 +51,8 @@ from .const import (
 from .coordinator import SeneyeCoordinator
 from .entity import SeneyeEntity, async_add_discovered_entities
 from .ranges import range_value, set_range_value, to_canonical, to_display
+
+_LOGGER = logging.getLogger(__name__)
 
 # Line key -> number setting name on the device page.
 _LINE_NAMES = {
@@ -192,6 +199,25 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
             ),
         }
 
+    async def _async_refresh_backup(self) -> None:
+        """Refresh the settings-backup snapshot after a tweak.
+
+        Best-effort: the tweak itself already applied (and
+        restore-state keeps it across restarts), so a backup
+        failure only warns. Skipped when the entity is not in
+        Home Assistant yet or the coordinator has no entry.
+        """
+        hass = getattr(self, "hass", None)
+        entry = getattr(self.coordinator, "entry", None)
+        if hass is None or entry is None:
+            return
+        try:
+            await async_save_snapshot(hass, entry)
+        except Exception:  # noqa: BLE001 - backup is best-effort
+            _LOGGER.warning(
+                "Could not save the Seneye settings backup"
+            )
+
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         last_state = await self.async_get_last_state()
@@ -217,6 +243,10 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
             set_range_value(
                 self.coordinator, self._device_id, self._line_key, restored
             )
+            # The restored tweak may be newer than the backup
+            # snapshot (e.g. it was made before tweaks were
+            # carried in the snapshot): refresh it now.
+            await self._async_refresh_backup()
 
     async def async_set_native_value(self, value: float) -> None:
         canonical = to_canonical(
@@ -250,3 +280,4 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
             self.coordinator, self._device_id, self._line_key, clamped
         )
         self.async_write_ha_state()
+        await self._async_refresh_backup()

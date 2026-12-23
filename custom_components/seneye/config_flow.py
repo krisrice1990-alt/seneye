@@ -5,7 +5,9 @@ email, so reconfiguring to a new email preserves devices/entities.
 Older entries keep their existing unique ID untouched. Duplicate
 accounts are detected from stored email (and the legacy hashed ID)
 before any validation request is sent. The password is stored in
-the config entry only; it is never logged.
+the config entry and in the settings-backup snapshot in Home
+Assistant storage (see backup.py), which survives entry removal
+until explicitly cleared for all accounts; it is never logged.
 """
 
 from __future__ import annotations
@@ -41,7 +43,13 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .backup import async_clear_snapshots, async_load_snapshots, snapshot_key
+from .backup import (
+    async_clear_snapshots,
+    async_delete_snapshot_for_email,
+    async_load_snapshots,
+    snapshot_key,
+    validate_snapshot,
+)
 from .api import (
     SeneyeAuthError,
     SeneyeClient,
@@ -355,7 +363,7 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_clear_backup(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Delete the saved settings, then offer plain setup.
+        """Delete saved settings for ALL accounts, then plain setup.
 
         This lives in the flow as well as the
         seneye.clear_settings_backup service because the service
@@ -413,13 +421,23 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_restore_snapshot(
         self, key: str, snapshot: dict[str, Any]
     ) -> ConfigFlowResult:
-        data = copy.deepcopy(snapshot.get("data") or {})
-        email = str(data.get(CONF_EMAIL, "")).strip()
-        password = str(data.get(CONF_PASSWORD, ""))
+        # Snapshots are type-validated on load (backup.py);
+        # re-validate here so a hand-built or stale pending
+        # snapshot can never restore guessed types.
+        snapshot = validate_snapshot(snapshot)
+        if snapshot is None:
+            return self.async_show_form(
+                step_id="user",
+                data_schema=_account_schema(),
+                errors={"base": "restore_mismatch"},
+            )
+        data = copy.deepcopy(snapshot["data"])
+        email = data[CONF_EMAIL]
+        password = data[CONF_PASSWORD]
         # Identity check: refuse a snapshot whose saved account
         # does not match the account it was filed under, and fall
         # through to the manual form instead of dead-ending.
-        if key != snapshot_key(data) or not email or not password:
+        if key != snapshot_key(data):
             return self.async_show_form(
                 step_id="user",
                 data_schema=_account_schema(email=email or None),
@@ -458,7 +476,7 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_create_entry(
             title=snapshot.get("title") or account_label(email),
             data=data,
-            options=copy.deepcopy(snapshot.get("options") or {}),
+            options=copy.deepcopy(snapshot["options"]),
         )
 
     async def async_step_user(
@@ -488,13 +506,15 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
                 raise
             if error is None:
                 _refresh_account(email, reservation)
-                pending = getattr(self, "_pending_restore", None)
+                pending = validate_snapshot(
+                    getattr(self, "_pending_restore", None)
+                )
                 if pending is not None and normalize_email(
-                    str((pending.get("data") or {}).get(CONF_EMAIL, ""))
+                    pending["data"][CONF_EMAIL]
                 ) == normalize_email(email):
                     # Same account as the failed restore: keep the
                     # saved settings, with the password just fixed.
-                    data = copy.deepcopy(pending.get("data") or {})
+                    data = copy.deepcopy(pending["data"])
                     data[CONF_EMAIL] = email
                     data[CONF_PASSWORD] = password
                     await self.async_set_unique_id(
@@ -504,7 +524,7 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
                     return self.async_create_entry(
                         title=pending.get("title") or account_label(email),
                         data=data,
-                        options=copy.deepcopy(pending.get("options") or {}),
+                        options=copy.deepcopy(pending["options"]),
                     )
                 # Random identity: email can later change in
                 # reconfigure without orphaning devices/entities.
@@ -559,6 +579,22 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
                 raise
             if error is None:
                 _refresh_account(email, reservation)
+                if not same_account:
+                    # The old account's snapshot holds its login
+                    # and must not outlive the email change:
+                    # delete it; setup after the reload saves a
+                    # fresh snapshot under the new email. A
+                    # failure here warns but does not block the
+                    # reconfigure the user just validated.
+                    try:
+                        await async_delete_snapshot_for_email(
+                            self.hass, current_email
+                        )
+                    except Exception:  # noqa: BLE001
+                        _LOGGER.warning(
+                            "Could not delete the old Seneye "
+                            "settings backup after the email change"
+                        )
                 # Deliberately do not touch entry.unique_id: device
                 # and entity unique IDs derive from it.
                 await self._async_update_entry_once(

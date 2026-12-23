@@ -12,9 +12,10 @@ own docs describe one three-point RGB graph alongside separate
 PAR/LUX/Kelvin values, so the two widgets' percentages are
 reported per widget, not claimed as two physical spectra.
 That is all the colour data there is: three percentages.
-No wavelength points are sent, so no real spectrum curve
+No wavelength points are sent, so no measured spectrum
 can be drawn from it — the picture entity shows the reported
-percentages as bars, nothing invented between them.
+percentages as bars, nothing invented between them, and no
+PAR/Lux weighting shape is ever presented as measured.
 
 This module logs in to the website the same way a browser does
 (SAML SSO: www.seneye.me/login redirects through
@@ -28,7 +29,8 @@ This is an unofficial, fragile route: if Seneye changes the
 website, spectrum stops working. Every failure here is contained
 by the coordinator — core API readings are never affected, and
 the spectrum sensors simply go unavailable. Credentials come
-from the existing config entry only and are never logged;
+from the config entry (the same login the settings-backup
+snapshot holds for restore) and are never logged;
 errors are scrubbed before they leave this module. Read-only:
 nothing on the account is ever changed.
 """
@@ -800,9 +802,10 @@ def assign_boards(
 # Spectrum picture. Seneye sends only the three r/g/b
 # percentages — no wavelength data — so the picture is three
 # bars at exactly those values. An earlier version drew a
-# modelled curve around them; a tester rightly called that
+# modelled shape around them; a tester rightly called that
 # generic (2026-12-22), so it is gone: nothing here is
-# invented, interpolated or weighted.
+# invented, interpolated or weighted, and the bars are
+# labelled by the widget that actually supplied them.
 _BAR_CHANNELS = (
     ("red", "R", "#ef5350"),
     ("green", "G", "#66bb6a"),

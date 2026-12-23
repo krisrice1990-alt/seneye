@@ -2,11 +2,12 @@
 
 Seneye reports only red/green/blue percentages (see web.py),
 no wavelength data, so the picture is three bars at exactly
-those values — no modelled curve. An image entity is used
-because HA's markdown card strips inline SVG; the generated
-dashboard shows this with a built-in picture-entity card.
-The entity ids still say "spectrum_curve" from the earlier
-curve version, kept so existing dashboards keep working.
+those values — nothing modelled or weighted. An image
+entity is used because HA's markdown card strips inline
+SVG; the generated dashboard shows this with a built-in
+picture-entity card. The entity unique ids still end in
+"spectrum_curve" from an earlier version, kept so existing
+dashboards keep working; the picture itself is bars.
 """
 
 from __future__ import annotations

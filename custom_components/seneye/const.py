@@ -14,13 +14,15 @@ SERVICE_CLEAR_SETTINGS_BACKUP = "clear_settings_backup"
 
 # Readings only change every 30 minutes on the device, and Seneye's
 # API is rate-limited (exact limit undocumented; ~20 requests/hour is
-# the community-reported figure). One device-list call every 5 minutes
-# is 12/hour for all tanks together, safely under that.
+# the community-reported figure). The primary device-list call
+# every 5 minutes is 12/hour for all tanks together; supplemental
+# merge routes (api.py) add calls only when fields are missing
+# and are cooldown-limited so completeness cannot hammer it.
 DEFAULT_POLL_INTERVAL_MINUTES = 5
 MIN_POLL_INTERVAL_MINUTES = 3
 MAX_POLL_INTERVAL_MINUTES = 30
 
-REQUEST_TIMEOUT = 15  # seconds; cloud API, one GET per poll
+REQUEST_TIMEOUT = 15  # seconds per cloud API request
 
 
 def validate_poll_interval(value: object) -> int:
@@ -318,6 +320,101 @@ def validate_range_value(line_key: str, value: object) -> float | None:
         return None
     low, high, _step = RANGE_LINE_BOUNDS[line_key]
     return max(low, min(high, number))
+
+
+# Tweaked user-limit values, carried in the settings-backup
+# snapshot (inside its copy of the options) so removing and
+# restoring an entry brings the tweaks back too, not just the
+# preset. Shape: {"preset": <preset the tweaks were made
+# under>, "values": {device_id: {line_key: canonical value}}}.
+# Internal only: no options-flow field edits it, and a preset
+# switch resets it exactly like restore-state does.
+CONF_RANGE_TWEAKS = "range_tweaks"
+
+
+def validate_range_tweaks(value: object) -> dict:
+    """Sanitized range-tweak payload, or {} if unusable.
+
+    Every level is type-checked: a corrupt snapshot must fall
+    back to preset values, never crash setup or seed a line
+    with a nonsense type. Unknown line keys are dropped and
+    values clamped to the same bounds the number entities use.
+    """
+    if not isinstance(value, dict):
+        return {}
+    preset = value.get("preset")
+    values = value.get("values")
+    if preset not in GRAPH_RANGE_CHOICES or not isinstance(values, dict):
+        return {}
+    cleaned: dict[str, dict[str, float]] = {}
+    for device_id, lines in values.items():
+        if not isinstance(device_id, str) or not device_id:
+            continue
+        if not isinstance(lines, dict):
+            continue
+        device_lines: dict[str, float] = {}
+        for line_key, raw in lines.items():
+            if line_key not in RANGE_LINE_KEYS:
+                continue
+            number = validate_range_value(line_key, raw)
+            if number is not None:
+                device_lines[line_key] = number
+        if device_lines:
+            cleaned[device_id] = device_lines
+    if not cleaned:
+        return {}
+    return {"preset": preset, "values": cleaned}
+
+
+def range_tweaks_for_preset(
+    value: object, preset: str
+) -> dict[tuple[str, str], float]:
+    """Seed {(device_id, line_key): value} for a preset, or {}.
+
+    Tweaks only apply under the preset they were made under,
+    with the same unconfirmed/Reef equivalence the number
+    entities' restore-state uses (confirming the suggested
+    preset keeps its tweaks). A different preset resets them.
+    """
+    tweaks = validate_range_tweaks(value)
+    if not tweaks:
+        return {}
+    stored_preset = tweaks["preset"]
+    if stored_preset != preset and {
+        stored_preset, preset
+    } != {GRAPH_RANGES_UNCONFIRMED, "reef"}:
+        return {}
+    return {
+        (device_id, line_key): number
+        for device_id, lines in tweaks["values"].items()
+        for line_key, number in lines.items()
+    }
+
+
+def serialize_range_tweaks(
+    range_values: object, preset: str
+) -> dict:
+    """Snapshot payload from coordinator range_values, or {}."""
+    if not isinstance(range_values, dict):
+        return {}
+    values: dict[str, dict[str, float]] = {}
+    for key, raw in range_values.items():
+        if not (
+            isinstance(key, tuple)
+            and len(key) == 2
+            and isinstance(key[0], str)
+            and key[0]
+            and key[1] in RANGE_LINE_KEYS
+        ):
+            continue
+        number = validate_range_value(key[1], raw)
+        if number is not None:
+            values.setdefault(key[0], {})[key[1]] = number
+    if not values:
+        return {}
+    return validate_range_tweaks(
+        {"preset": preset, "values": values}
+    )
 
 
 # Light spectrum (red/green/blue %) from the seneye.me website.
@@ -692,7 +789,7 @@ CONF_DASHBOARD_LAYOUT = "dashboard_layout"
 DASHBOARD_LAYOUTS = ("full", "compact")
 DEFAULT_DASHBOARD_LAYOUT = "full"
 DASHBOARD_LAYOUT_LABELS = {
-    "full": "Full (spectrum curves and slide life)",
+    "full": "Full (spectrum bars and slide life)",
     "compact": "Compact (tiles and buttons only)",
 }
 

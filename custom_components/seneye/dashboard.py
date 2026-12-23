@@ -124,7 +124,7 @@ PROBLEM_KEYS = (
     "stale_readings",
 )
 STATUS_KEYS = ("status", "slide_days_left", "slide_expires", "last_reading")
-# Light spectrum from seneye.me: curve image + R/G/B sensors.
+# Light spectrum from seneye.me: bar picture + R/G/B sensors.
 SPECTRUM_KEYS = ("light_red", "light_green", "light_blue")
 # Distinct LUX-widget spectrum, when the board exposes both.
 LUX_SPECTRUM_KEYS = (
@@ -513,15 +513,16 @@ def _spectrum_cards(
     settings: DashboardSettings,
     include_history: bool = True,
 ) -> list[dict]:
-    """Spectrum curve picture + R/G/B history, when present.
+    """Spectrum bar picture + R/G/B history, when present.
 
-    ``include_history=False`` returns just the curve picture
+    ``include_history=False`` returns just the bar picture
     cards (the card dashboard form already adds the R/G/B
     history graphs itself, so it must not get them twice).
 
-    The curve is an image entity (HA's markdown card strips
-    inline SVG and history-graph cannot draw a wavelength
-    curve), shown with the built-in picture-entity card.
+    The bars are an image entity (HA's markdown card strips
+    inline SVG), shown with the built-in picture-entity
+    card. Seneye sends only R/G/B percentages, so bars at
+    those percentages are all that is ever drawn.
     """
     entities = device["entities"]
     # Home/Pond spectrum is Lux only: a PAR-widget point is
@@ -546,7 +547,7 @@ def _spectrum_cards(
         "spectrum_curve" in entities
         or any(key in entities for key in SPECTRUM_KEYS)
     ):
-        # Big spectrum: curve with the R/G/B numbers as tiles
+        # Big spectrum: bars with the R/G/B numbers as tiles
         # under it, one stacked card. Only when spectrum
         # entities actually exist; nothing fake before the
         # first website fetch lands.
@@ -1457,9 +1458,9 @@ def _card_views(
     or the compact strip. Built-in history graphs stay below for the shown
     readings (plain titled graphs — the card already shows the
     current values, so no header tile) plus the spectrum RGB
-    history. The spectrum curve picture cards sit right after
+    history. The spectrum bar picture cards sit right after
     the top cards too (tester report 2026-12-22: in-card
-    curves alone read as "missing spectrum graphs" — they sit
+    bars alone read as "missing spectrum graphs" — they sit
     below the light tiles, off the first screen). Gauges/
     countdown extras still sit on top when
     picked; the conditional banner card is not duplicated, the
@@ -1538,7 +1539,7 @@ def _card_views(
             extras.append(countdown)
         # Compact strip stays spectrum-free unless Big
         # spectrum is picked (same rule as the Compact form).
-        spectrum_curves = (
+        spectrum_bar_cards = (
             _spectrum_cards(device, settings, include_history=False)
             if settings.shows("spectrum")
             and not (
@@ -1550,7 +1551,7 @@ def _card_views(
         cards = (
             extras
             + _card_set_cards(device, settings)
-            + spectrum_curves
+            + spectrum_bar_cards
             + below
             + _long_term_stats_cards(device, READING_TITLES, settings)
         )

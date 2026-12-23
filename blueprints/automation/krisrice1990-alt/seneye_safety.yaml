@@ -25,6 +25,22 @@ blueprint:
     does an unconfirmed limit. Maintenance mode
     pauses the normal alerts but never the heater cutoff.
 
+    Temperature thresholds (heater cutoff, fan start/stop) have
+    their own unit pick: choose °C or °F for the numbers you
+    typed and they are converted to the temperature sensor's
+    unit before comparing, so a Fahrenheit sensor is judged
+    correctly. "Same as sensor" keeps existing setups working
+    exactly as before (numbers already in the sensor's unit);
+    new setups should pick °C or °F explicitly. If the picked
+    unit cannot be converted because the sensor reports no
+    °C/°F unit, the heater/fan are left alone and an alert
+    says the unit could not be checked. Empty safety inputs
+    are never silent: no maintenance sensor means alerts are
+    not paused (said in every alert), no problem sensors means
+    disconnected/stale/out-of-water are not checked (said in
+    every alert), and an enabled cutoff with no switch picked
+    alerts when its condition is met.
+
     In your notify action, use {{ title }} and {{ message }} for
     the alert text. The default action creates a persistent
     notification in Home Assistant.
@@ -132,7 +148,8 @@ blueprint:
           description: >
             Pick the tank's Stale readings, Disconnected and
             Out of water sensors (Wrong slide and Slide expired
-            work too).
+            work too). Leave none picked and those problems are
+            NOT checked — every alert will say so.
           selector:
             entity:
               multiple: true
@@ -161,7 +178,9 @@ blueprint:
           name: Maintenance active sensor (optional)
           description: >
             While maintenance is on, normal alerts pause. The
-            heater cutoff still runs.
+            heater cutoff still runs. Leave empty and alerts
+            are NOT paused during maintenance — every alert
+            will say maintenance was not checked.
           default: []
           selector:
             entity:
@@ -186,11 +205,33 @@ blueprint:
               filter:
                 - domain: switch
                 - domain: input_boolean
+        temperature_threshold_unit:
+          name: Temperature threshold unit
+          description: >
+            The unit of the heater cutoff and fan start/stop
+            numbers below. Pick °C or °F for the numbers you
+            typed; they are converted to your temperature
+            sensor's unit before comparing. "Same as sensor"
+            is only for existing setups whose numbers are
+            already in the sensor's unit. The default numbers
+            below are Celsius numbers: with a Fahrenheit
+            sensor either pick °C (conversion handles it) or
+            change the numbers to Fahrenheit values.
+          default: sensor
+          selector:
+            select:
+              options:
+                - label: "Same as sensor (existing setups)"
+                  value: sensor
+                - label: "°C"
+                  value: "°C"
+                - label: "°F"
+                  value: "°F"
         heater_cutoff:
           name: Heater cutoff temperature
           description: >
-            In the same unit as your temperature sensor
-            (28.5 for Celsius, about 83 for Fahrenheit).
+            In the temperature threshold unit picked above
+            (28.5 °C is about 83 °F).
           default: 28.5
           selector:
             number:
@@ -262,7 +303,9 @@ blueprint:
                 - domain: input_boolean
         fan_start_temperature:
           name: Fan / chiller start temperature
-          description: Same unit as the temperature sensor.
+          description: >
+            In the temperature threshold unit picked above
+            (27.5 °C is about 81.5 °F).
           default: 27.5
           selector:
             number:
@@ -273,6 +316,7 @@ blueprint:
         fan_stop_temperature:
           name: Fan / chiller stop temperature
           description: >
+            In the temperature threshold unit picked above.
             Must be below the start temperature, otherwise the
             fan/chiller is left alone.
           default: 26.5
@@ -387,6 +431,8 @@ variables:
   maintenance_sensor: !input maintenance_sensor
   heater_switch: !input heater_switch
   heater_cutoff: !input heater_cutoff
+  temperature_threshold_unit: !input temperature_threshold_unit
+  voice_action: !input voice_action
   enable_co2_cutoff: !input enable_co2_cutoff
   co2_switch: !input co2_switch
   enable_dosing_pause: !input enable_dosing_pause
@@ -404,6 +450,55 @@ variables:
   # {{ snapshot_path }} (local file path).
   snapshot_path: "/config/www/seneye_{{ tank_name | lower | replace(' ', '_') }}_alert.jpg"
   snapshot_image: "/local/seneye_{{ tank_name | lower | replace(' ', '_') }}_alert.jpg"
+  # Thresholds converted into the sensor's unit. "sensor"
+  # (existing setups) and a matching unit pass through; °C<->°F
+  # converts; an explicit unit with a sensor reporting no °C/°F
+  # unit gives none, so heater/fan are left alone and the
+  # warning below alerts instead of guessing.
+  sensor_temperature_unit: >
+    {{ state_attr(temperature_sensor, 'unit_of_measurement') or '' }}
+  threshold_unit_label: >
+    {{ sensor_temperature_unit
+       if temperature_threshold_unit == 'sensor'
+       else temperature_threshold_unit }}
+  heater_cutoff_value: >
+    {% set raw = heater_cutoff | float(none) %}
+    {% if raw is none %}none
+    {% elif temperature_threshold_unit == 'sensor'
+         or temperature_threshold_unit == sensor_temperature_unit %}{{ raw }}
+    {% elif temperature_threshold_unit == '°C'
+         and sensor_temperature_unit == '°F' %}{{ raw * 9 / 5 + 32 }}
+    {% elif temperature_threshold_unit == '°F'
+         and sensor_temperature_unit == '°C' %}{{ (raw - 32) * 5 / 9 }}
+    {% else %}none{% endif %}
+  fan_start_value: >
+    {% set raw = fan_start_temperature | float(none) %}
+    {% if raw is none %}none
+    {% elif temperature_threshold_unit == 'sensor'
+         or temperature_threshold_unit == sensor_temperature_unit %}{{ raw }}
+    {% elif temperature_threshold_unit == '°C'
+         and sensor_temperature_unit == '°F' %}{{ raw * 9 / 5 + 32 }}
+    {% elif temperature_threshold_unit == '°F'
+         and sensor_temperature_unit == '°C' %}{{ (raw - 32) * 5 / 9 }}
+    {% else %}none{% endif %}
+  fan_stop_value: >
+    {% set raw = fan_stop_temperature | float(none) %}
+    {% if raw is none %}none
+    {% elif temperature_threshold_unit == 'sensor'
+         or temperature_threshold_unit == sensor_temperature_unit %}{{ raw }}
+    {% elif temperature_threshold_unit == '°C'
+         and sensor_temperature_unit == '°F' %}{{ raw * 9 / 5 + 32 }}
+    {% elif temperature_threshold_unit == '°F'
+         and sensor_temperature_unit == '°C' %}{{ (raw - 32) * 5 / 9 }}
+    {% else %}none{% endif %}
+  temperature_unit_warning: >
+    {% if temperature_threshold_unit != 'sensor'
+         and sensor_temperature_unit not in ['°C', '°F'] %}
+    Temperature threshold unit {{ temperature_threshold_unit }}
+    cannot be checked against the temperature sensor (it
+    reports no °C/°F unit), so the heater cutoff and fan are
+    left alone until the unit is fixed
+    {% endif %}
   # Every reading is read with float(none): unavailable/unknown
   # becomes none and is skipped, never treated as 0. That is the
   # fail-safe: no false alert, no switch action on missing data.
@@ -435,6 +530,37 @@ variables:
     {% if days is not none and days <= slide_warn_days | float %}
       {% set ns.items = ns.items + ['Slide has ' ~ days | int ~ ' days left'] %}
     {% endif %}
+    {% if temperature_unit_warning | trim %}
+      {% set ns.items = ns.items + [temperature_unit_warning | trim] %}
+    {% endif %}
+    {% set temp_now = states(temperature_sensor) | float(none) %}
+    {% set cutoff_now = heater_cutoff_value | float(none) %}
+    {% if heater_switch | length == 0 and temp_now is not none
+         and cutoff_now is not none and temp_now > cutoff_now %}
+      {% set ns.items = ns.items + ['Temperature ' ~ temp_now ~ ' passed the heater cutoff ' ~ heater_cutoff ~ ' ' ~ threshold_unit_label ~ ' but no heater switch is picked, so nothing was turned off'] %}
+    {% endif %}
+    {% set ph_now = states(ph_sensor) | float(none) %}
+    {% set ph_min_now = (states(ph_safe_min) | float(none)) if state_attr(ph_safe_min, 'confirmed') == true else none %}
+    {% if enable_co2_cutoff and co2_switch | length == 0
+         and ph_now is not none and ph_min_now is not none
+         and ph_now < ph_min_now %}
+      {% set ns.items = ns.items + ['CO2 cutoff is on and pH is below your limit min, but no CO2 switch is picked, so nothing was turned off'] %}
+    {% endif %}
+    {% set nh3_now = states(nh3_sensor) | float(none) %}
+    {% set nh3_max_now = (states(nh3_safe_max) | float(none)) if state_attr(nh3_safe_max, 'confirmed') == true else none %}
+    {% if enable_dosing_pause and dosing_switch | length == 0
+         and nh3_now is not none and nh3_max_now is not none
+         and nh3_now > nh3_max_now %}
+      {% set ns.items = ns.items + ['Dosing pause is on and NH3 is above your limit max, but no dosing switch is picked, so nothing was turned off'] %}
+    {% endif %}
+    {% set fan_start_now = fan_start_value | float(none) %}
+    {% set fan_stop_now = fan_stop_value | float(none) %}
+    {% if enable_fan_chiller and fan_chiller_switch | length == 0
+         and temp_now is not none and fan_start_now is not none
+         and fan_stop_now is not none and fan_stop_now < fan_start_now
+         and (temp_now >= fan_start_now or temp_now <= fan_stop_now) %}
+      {% set ns.items = ns.items + ['Fan/chiller is on and temperature reached its start/stop point, but no fan/chiller switch is picked, so nothing was switched'] %}
+    {% endif %}
     {{ ns.items | join('; ') }}
   temperature_value: "{{ states(temperature_sensor) | float(none) }}"
   ph_value: "{{ states(ph_sensor) | float(none) }}"
@@ -459,7 +585,7 @@ variables:
        and expand(fan_chiller_switch) | selectattr('state', 'eq', 'off') | list | length > 0 }}
   heater_cutoff_needed: >
     {{ temperature_value is not none
-       and temperature_value > heater_cutoff | float
+       and heater_cutoff_value | float(none) is not none and temperature_value > heater_cutoff_value | float
        and heater_on }}
   co2_cutoff_needed: >
     {{ enable_co2_cutoff and co2_on
@@ -476,13 +602,13 @@ variables:
   fan_turn_on_needed: >
     {{ enable_fan_chiller and fan_off_any
        and temperature_value is not none
-       and fan_stop_temperature | float < fan_start_temperature | float
-       and temperature_value >= fan_start_temperature | float }}
+       and fan_stop_value | float(none) is not none and fan_start_value | float(none) is not none and fan_stop_value | float < fan_start_value | float
+       and temperature_value >= fan_start_value | float }}
   fan_turn_off_needed: >
     {{ enable_fan_chiller and fan_on_any
        and temperature_value is not none
-       and fan_stop_temperature | float < fan_start_temperature | float
-       and temperature_value <= fan_stop_temperature | float }}
+       and fan_stop_value | float(none) is not none and fan_start_value | float(none) is not none and fan_stop_value | float < fan_start_value | float
+       and temperature_value <= fan_stop_value | float }}
   fan_action_needed: "{{ fan_turn_on_needed or fan_turn_off_needed }}"
   maintenance_on: >
     {{ maintenance_sensor | length > 0
@@ -579,6 +705,37 @@ actions:
               {% if days is not none and days <= slide_warn_days | float %}
                 {% set ns.items = ns.items + ['Slide has ' ~ days | int ~ ' days left'] %}
               {% endif %}
+              {% if temperature_unit_warning | trim %}
+                {% set ns.items = ns.items + [temperature_unit_warning | trim] %}
+              {% endif %}
+              {% set temp_now = states(temperature_sensor) | float(none) %}
+              {% set cutoff_now = heater_cutoff_value | float(none) %}
+              {% if heater_switch | length == 0 and temp_now is not none
+                   and cutoff_now is not none and temp_now > cutoff_now %}
+                {% set ns.items = ns.items + ['Temperature ' ~ temp_now ~ ' passed the heater cutoff ' ~ heater_cutoff ~ ' ' ~ threshold_unit_label ~ ' but no heater switch is picked, so nothing was turned off'] %}
+              {% endif %}
+              {% set ph_now = states(ph_sensor) | float(none) %}
+              {% set ph_min_now = (states(ph_safe_min) | float(none)) if state_attr(ph_safe_min, 'confirmed') == true else none %}
+              {% if enable_co2_cutoff and co2_switch | length == 0
+                   and ph_now is not none and ph_min_now is not none
+                   and ph_now < ph_min_now %}
+                {% set ns.items = ns.items + ['CO2 cutoff is on and pH is below your limit min, but no CO2 switch is picked, so nothing was turned off'] %}
+              {% endif %}
+              {% set nh3_now = states(nh3_sensor) | float(none) %}
+              {% set nh3_max_now = (states(nh3_safe_max) | float(none)) if state_attr(nh3_safe_max, 'confirmed') == true else none %}
+              {% if enable_dosing_pause and dosing_switch | length == 0
+                   and nh3_now is not none and nh3_max_now is not none
+                   and nh3_now > nh3_max_now %}
+                {% set ns.items = ns.items + ['Dosing pause is on and NH3 is above your limit max, but no dosing switch is picked, so nothing was turned off'] %}
+              {% endif %}
+              {% set fan_start_now = fan_start_value | float(none) %}
+              {% set fan_stop_now = fan_stop_value | float(none) %}
+              {% if enable_fan_chiller and fan_chiller_switch | length == 0
+                   and temp_now is not none and fan_start_now is not none
+                   and fan_stop_now is not none and fan_stop_now < fan_start_now
+                   and (temp_now >= fan_start_now or temp_now <= fan_stop_now) %}
+                {% set ns.items = ns.items + ['Fan/chiller is on and temperature reached its start/stop point, but no fan/chiller switch is picked, so nothing was switched'] %}
+              {% endif %}
               {{ ns.items | join('; ') }}
             temperature_value: "{{ states(temperature_sensor) | float(none) }}"
             ph_value: "{{ states(ph_sensor) | float(none) }}"
@@ -610,7 +767,7 @@ actions:
             heater_alerted: >
               {{ heater_alerted and heater_on
                  and temperature_value is not none
-                 and temperature_value > heater_cutoff | float }}
+                 and heater_cutoff_value | float(none) is not none and temperature_value > heater_cutoff_value | float }}
             co2_alerted: >
               {{ co2_alerted and co2_on
                  and ph_value is not none
@@ -624,12 +781,12 @@ actions:
             fan_attempted: >
               {{ fan_attempted and enable_fan_chiller
                  and temperature_value is not none
-                 and ((temperature_value >= fan_start_temperature | float and fan_off_any)
-                      or (temperature_value <= fan_stop_temperature | float and fan_on_any)) }}
+                 and ((temperature_value >= fan_start_value | float and fan_off_any)
+                      or (temperature_value <= fan_stop_value | float and fan_on_any)) }}
         - variables:
             heater_cutoff_needed: >
               {{ temperature_value is not none
-                 and temperature_value > heater_cutoff | float
+                 and heater_cutoff_value | float(none) is not none and temperature_value > heater_cutoff_value | float
                  and heater_on }}
             co2_cutoff_needed: >
               {{ enable_co2_cutoff and co2_on
@@ -644,13 +801,13 @@ actions:
             fan_turn_on_needed: >
               {{ enable_fan_chiller and fan_off_any
                  and temperature_value is not none
-                 and fan_stop_temperature | float < fan_start_temperature | float
-                 and temperature_value >= fan_start_temperature | float }}
+                 and fan_stop_value | float(none) is not none and fan_start_value | float(none) is not none and fan_stop_value | float < fan_start_value | float
+                 and temperature_value >= fan_start_value | float }}
             fan_turn_off_needed: >
               {{ enable_fan_chiller and fan_on_any
                  and temperature_value is not none
-                 and fan_stop_temperature | float < fan_start_temperature | float
-                 and temperature_value <= fan_stop_temperature | float }}
+                 and fan_stop_value | float(none) is not none and fan_start_value | float(none) is not none and fan_stop_value | float < fan_start_value | float
+                 and temperature_value <= fan_stop_value | float }}
             alert_needed: "{{ problems_text | trim | length > 0 and not maintenance_on }}"
             now_ts: "{{ now().timestamp() }}"
         - variables:
@@ -737,7 +894,7 @@ actions:
                 {% set ph_min = (states(ph_safe_min) | float(none)) if state_attr(ph_safe_min, 'confirmed') == true else none %}
                 {% set nh3_max = (states(nh3_safe_max) | float(none)) if state_attr(nh3_safe_max, 'confirmed') == true else none %}
                 {{ (heater_switch | length == 0 or temp is none
-                    or temp <= heater_cutoff | float
+                    or heater_cutoff_value | float(none) is none or temp <= heater_cutoff_value | float
                     or expand(heater_switch) | selectattr('state', 'eq', 'on') | list | length == 0)
                    and (not enable_co2_cutoff or co2_switch | length == 0
                     or ph is none or ph_min is none or ph >= ph_min
@@ -747,13 +904,13 @@ actions:
                     or expand(dosing_switch) | selectattr('state', 'eq', 'on') | list | length == 0)
                    and (not enable_fan_chiller or fan_chiller_switch | length == 0
                     or temp is none
-                    or fan_stop_temperature | float >= fan_start_temperature | float
-                    or (temp >= fan_start_temperature | float
+                    or fan_stop_value | float(none) is none or fan_start_value | float(none) is none or fan_stop_value | float >= fan_start_value | float
+                    or (temp >= fan_start_value | float
                         and expand(fan_chiller_switch) | selectattr('state', 'eq', 'off') | list | length == 0)
-                    or (temp <= fan_stop_temperature | float
+                    or (temp <= fan_stop_value | float
                         and expand(fan_chiller_switch) | selectattr('state', 'eq', 'on') | list | length == 0)
-                    or (temp > fan_stop_temperature | float
-                        and temp < fan_start_temperature | float)) }}
+                    or (temp > fan_stop_value | float
+                        and temp < fan_start_value | float)) }}
               timeout:
                 seconds: 30
               continue_on_timeout: true
@@ -786,9 +943,9 @@ actions:
             message: >
               {% set ns = namespace(items=[]) %}
               {% if heater_stuck %}
-                {% set ns.items = ns.items + ['Temperature ' ~ temperature_value ~ ' passed the heater cutoff ' ~ heater_cutoff ~ ' and the heater switch is STILL ON after being turned off — check it now'] %}
+                {% set ns.items = ns.items + ['Temperature ' ~ temperature_value ~ ' passed the heater cutoff ' ~ heater_cutoff ~ ' ' ~ threshold_unit_label ~ ' and the heater switch is STILL ON after being turned off — check it now'] %}
               {% elif heater_cutoff_needed %}
-                {% set ns.items = ns.items + ['Temperature ' ~ temperature_value ~ ' passed the heater cutoff ' ~ heater_cutoff ~ '. Heater switch turned off; it will not turn back on by itself'] %}
+                {% set ns.items = ns.items + ['Temperature ' ~ temperature_value ~ ' passed the heater cutoff ' ~ heater_cutoff ~ ' ' ~ threshold_unit_label ~ '. Heater switch turned off; it will not turn back on by itself'] %}
               {% endif %}
               {% if co2_stuck %}
                 {% set ns.items = ns.items + ['pH ' ~ ph_value ~ ' below your limit min ' ~ ph_safe_min_value ~ ' and the CO2 switch is STILL ON after being turned off — check it now'] %}
@@ -806,6 +963,24 @@ actions:
                 {% set ns.items = ns.items + ['Fan/chiller turned on at temperature ' ~ temperature_value] %}
               {% elif fan_turn_off_needed %}
                 {% set ns.items = ns.items + ['Fan/chiller turned off at temperature ' ~ temperature_value] %}
+              {% endif %}
+              {% if maintenance_sensor | length == 0 %}
+                {% set ns.items = ns.items + ['Maintenance sensor not picked, so this alert was not paused for Seneye maintenance'] %}
+              {% endif %}
+              {% if problem_sensors | length == 0 %}
+                {% set ns.items = ns.items + ['No problem sensors picked, so disconnected/stale/out-of-water were not checked'] %}
+              {% endif %}
+              {% if enable_co2_cutoff and co2_switch | length == 0 %}
+                {% set ns.items = ns.items + ['CO2 cutoff is on but no CO2 switch is picked'] %}
+              {% endif %}
+              {% if enable_dosing_pause and dosing_switch | length == 0 %}
+                {% set ns.items = ns.items + ['Dosing pause is on but no dosing switch is picked'] %}
+              {% endif %}
+              {% if enable_fan_chiller and fan_chiller_switch | length == 0 %}
+                {% set ns.items = ns.items + ['Fan/chiller is on but no fan/chiller switch is picked'] %}
+              {% endif %}
+              {% if enable_voice_announce and voice_action | length == 0 %}
+                {% set ns.items = ns.items + ['Voice announce is on but no voice action is set'] %}
               {% endif %}
               {% if problems_text | trim %}
                 {% set ns.items = ns.items + [problems_text | trim] %}
@@ -895,7 +1070,7 @@ actions:
                    and expand(fan_chiller_switch) | selectattr('state', 'eq', 'on') | list | length > 0 %}
                 {% set fan_off_live = fan_chiller_switch | length > 0
                    and expand(fan_chiller_switch) | selectattr('state', 'eq', 'off') | list | length > 0 %}
-                {{ (temp is not none and temp > heater_cutoff | float
+                {{ (temp is not none and heater_cutoff_value | float(none) is not none and temp > heater_cutoff_value | float
                     and heater_on_live and not heater_alerted)
                    or (heater_alerted and heater_switch | length > 0
                     and not heater_on_live)
@@ -911,15 +1086,15 @@ actions:
                     and not dosing_on_live)
                    or (enable_fan_chiller and temp is not none
                     and fan_chiller_switch | length > 0
-                    and fan_stop_temperature | float < fan_start_temperature | float
-                    and ((temp >= fan_start_temperature | float
+                    and fan_stop_value | float(none) is not none and fan_start_value | float(none) is not none and fan_stop_value | float < fan_start_value | float
+                    and ((temp >= fan_start_value | float
                           and fan_off_live and not fan_attempted)
-                         or (temp <= fan_stop_temperature | float
+                         or (temp <= fan_stop_value | float
                           and fan_on_live and not fan_attempted)
                          or (fan_attempted
-                          and ((temp >= fan_start_temperature | float
+                          and ((temp >= fan_start_value | float
                                 and not fan_off_live)
-                               or (temp <= fan_stop_temperature | float
+                               or (temp <= fan_stop_value | float
                                 and not fan_on_live))))) }}
               timeout:
                 minutes: !input cooldown_minutes

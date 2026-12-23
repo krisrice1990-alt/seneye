@@ -2,8 +2,9 @@
 
 Cloud polling of Seneye aquarium/pond monitors through Seneye's
 API: the v2 device list the Seneye app uses, falling back to the
-documented v1 list. One request per poll covers every tank on the
-account.
+documented v1 list. The primary list usually covers every tank
+on the account in one request; when it is missing fields, other
+Seneye routes are fetched and merged field-by-field (api.py).
 """
 
 from __future__ import annotations

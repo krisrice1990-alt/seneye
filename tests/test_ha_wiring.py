@@ -3509,6 +3509,30 @@ class GraphRangeTests(unittest.TestCase):
         asyncio.run(numbers["o2_safe_min"].async_set_native_value(999))
         self.assertEqual(lines["o2_safe_min"].native_value, 20.0)
 
+    def test_number_tweak_refreshes_backup_snapshot(self):
+        # Group 7: a tweak lands in the settings backup, so
+        # remove/restore brings it back (simulated storage).
+        _entry, coordinator, _added = self._build_sensors({})
+        numbers = self._build_numbers({}, coordinator)
+        hass = FakeHass()
+        entry = FakeEntry(options={
+            "graph_ranges": "reef",
+            "graph_ranges_confirmed": True,
+        })
+        entry.runtime_data = coordinator
+        coordinator.entry = entry
+        number = numbers["temperature_safe_min"]
+        number.hass = hass
+        asyncio.run(number.async_set_native_value(25.5))
+        snapshots = asyncio.run(
+            backup_mod.async_load_snapshots(hass)
+        )
+        saved = next(iter(snapshots.values()))
+        self.assertEqual(
+            saved["options"]["range_tweaks"]["values"],
+            {"1": {"temperature_safe_min": 25.5}},
+        )
+
     def test_number_restore_tweak_preset_switch_resets(self):
         device = self._device()
         coordinator = self._coordinator(device)
@@ -4395,3 +4419,226 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(
             asyncio.run(backup_mod.async_load_snapshots(hass)), {}
         )
+
+
+class BackupGroup7Tests(unittest.TestCase):
+    """Group 7: lock, type validation, email change, tweaks.
+
+    Simulated only: fake hass/storage, no live account.
+    """
+
+    def test_validate_snapshot_refuses_corrupt_types(self):
+        good = {
+            "data": {"email": "a@b.example", "password": "hunter2"},
+            "options": {"poll_interval_minutes": 9},
+            "title": "Seneye",
+            "unique_id": "stable-id",
+        }
+        self.assertIsNotNone(backup_mod.validate_snapshot(good))
+        for raw in (
+            None,
+            "junk",
+            {**good, "data": "junk"},
+            {**good, "data": {"email": 42, "password": "hunter2"}},
+            {**good, "data": {"email": "no-at-sign", "password": "x"}},
+            {**good, "data": {"email": "a@b.example", "password": 42}},
+            {**good, "data": {"email": "a@b.example", "password": ""}},
+            {**good, "options": ["not", "a", "dict"]},
+            {**good, "options": {"x": object()}},
+            {**good, "title": 42},
+            {**good, "unique_id": 42},
+            {**good, "unique_id": ""},
+        ):
+            self.assertIsNone(
+                backup_mod.validate_snapshot(raw), repr(raw)[:80]
+            )
+        # Extra data keys are dropped, never restored.
+        cleaned = backup_mod.validate_snapshot({
+            **good,
+            "data": {**good["data"], "evil": {"nested": True}},
+        })
+        self.assertEqual(
+            set(cleaned["data"]), {"email", "password"}
+        )
+
+    def test_load_refuses_key_mismatch_and_bad_types(self):
+        hass = FakeHass()
+        entry = FakeEntry(email="a@b.example")
+        key = backup_mod.snapshot_key(entry.data)
+        hass.data["_test_store_seneye.settings_backup"] = {
+            "snapshots": {
+                # Filed under another account's key.
+                backup_mod.snapshot_key({"email": "c@d.example"}): {
+                    "data": dict(entry.data),
+                    "options": {},
+                    "title": "Seneye",
+                    "unique_id": "stable-id",
+                },
+                key: {
+                    "data": {"email": "a@b.example", "password": 42},
+                    "options": {},
+                },
+            }
+        }
+        self.assertEqual(
+            asyncio.run(backup_mod.async_load_snapshots(hass)), {}
+        )
+
+    def test_concurrent_saves_do_not_lose_accounts(self):
+        hass = FakeHass()
+
+        class SlowStore:
+            """Storage with real suspension points, so an
+            unlocked read/modify/write would lose an account."""
+
+            def __init__(self):
+                self.data = None
+
+            async def async_load(self):
+                await asyncio.sleep(0.01)
+                return copy.deepcopy(self.data)
+
+            async def async_save(self, data):
+                await asyncio.sleep(0.01)
+                self.data = copy.deepcopy(data)
+
+            async def async_remove(self):
+                await asyncio.sleep(0.01)
+                self.data = None
+
+        hass.data[backup_mod._HASS_DATA_KEY] = SlowStore()
+        first = FakeEntry(email="a@b.example", unique_id="id-a")
+        second = FakeEntry(email="c@d.example", unique_id="id-c")
+
+        async def run():
+            await asyncio.gather(
+                backup_mod.async_save_snapshot(hass, first),
+                backup_mod.async_save_snapshot(hass, second),
+            )
+            snapshots = await backup_mod.async_load_snapshots(hass)
+            self.assertEqual(len(snapshots), 2)
+            # Delete-one leaves the other account alone.
+            self.assertTrue(
+                await backup_mod.async_delete_snapshot_for_email(
+                    hass, "A@B.example"
+                )
+            )
+            snapshots = await backup_mod.async_load_snapshots(hass)
+            self.assertEqual(
+                list(snapshots),
+                [backup_mod.snapshot_key(second.data)],
+            )
+            self.assertFalse(
+                await backup_mod.async_delete_snapshot_for_email(
+                    hass, "a@b.example"
+                )
+            )
+
+        asyncio.run(run())
+
+    def test_range_tweaks_in_snapshot_and_seed(self):
+        hass = FakeHass()
+        entry = FakeEntry(options={
+            "graph_ranges": "reef",
+            "graph_ranges_confirmed": True,
+        })
+        entry.runtime_data = types.SimpleNamespace(range_values={
+            ("1", "temperature_safe_min"): 25.5,
+            ("1", "bogus_line"): 1.0,
+            ("2", "ph_safe_max"): "junk",
+            ("2", "o2_safe_min"): 999.0,  # clamped to bounds
+        })
+
+        async def run():
+            await backup_mod.async_save_snapshot(hass, entry)
+            snapshots = await backup_mod.async_load_snapshots(hass)
+            return next(iter(snapshots.values()))
+
+        saved = asyncio.run(run())
+        tweaks = saved["options"]["range_tweaks"]
+        self.assertEqual(tweaks["preset"], "reef")
+        self.assertEqual(
+            tweaks["values"],
+            {"1": {"temperature_safe_min": 25.5},
+             "2": {"o2_safe_min": 20.0}},
+        )
+        # Seeding: same preset applies, different preset resets,
+        # unconfirmed/Reef equivalence keeps tweaks.
+        self.assertEqual(
+            const.range_tweaks_for_preset(tweaks, "reef"),
+            {("1", "temperature_safe_min"): 25.5,
+             ("2", "o2_safe_min"): 20.0},
+        )
+        self.assertEqual(
+            const.range_tweaks_for_preset(tweaks, "freshwater"), {}
+        )
+        unconfirmed = {
+            "preset": "unconfirmed",
+            "values": {"1": {"temperature_safe_min": 25.5}},
+        }
+        self.assertEqual(
+            const.range_tweaks_for_preset(unconfirmed, "reef"),
+            {("1", "temperature_safe_min"): 25.5},
+        )
+        self.assertEqual(const.validate_range_tweaks("junk"), {})
+        self.assertEqual(
+            const.validate_range_tweaks(
+                {"preset": "reef", "values": {"1": {"x": 1}}}
+            ),
+            {},
+        )
+
+    def test_email_change_deletes_old_snapshot_only(self):
+        async def validate(hass, email, password):
+            return 1, None
+
+        config_flow._async_validate = validate
+        hass = FakeHass()
+        entry = FakeEntry(email="old@example.com")
+        other = FakeEntry(email="other@example.com", unique_id="id-o")
+        hass.config_entries.entries = [entry, other]
+
+        async def run():
+            await backup_mod.async_save_snapshot(hass, entry)
+            await backup_mod.async_save_snapshot(hass, other)
+            flow = config_flow.SeneyeConfigFlow()
+            flow.hass = hass
+            flow._reconfigure_entry = entry
+            result = await flow.async_step_reconfigure(
+                {"email": "new@example.com", "password": ""}
+            )
+            self.assertEqual(
+                result["reason"], "reconfigure_successful"
+            )
+            snapshots = await backup_mod.async_load_snapshots(hass)
+            # Old account gone; other account untouched. The
+            # new account's snapshot is saved by setup reload,
+            # which this simulated flow does not run.
+            self.assertEqual(
+                list(snapshots),
+                [backup_mod.snapshot_key(other.data)],
+            )
+
+        asyncio.run(run())
+
+    def test_restore_refuses_corrupt_snapshot_types(self):
+        calls = []
+
+        async def validate(hass, email, password):
+            calls.append(email)
+            return 1, None
+
+        config_flow._async_validate = validate
+        flow = config_flow.SeneyeConfigFlow()
+        flow.hass = FakeHass()
+        result = asyncio.run(
+            flow._async_restore_snapshot(
+                "whatever",
+                {
+                    "data": {"email": "a@b.example", "password": 42},
+                    "options": {},
+                },
+            )
+        )
+        self.assertEqual(result["errors"]["base"], "restore_mismatch")
+        self.assertEqual(calls, [])

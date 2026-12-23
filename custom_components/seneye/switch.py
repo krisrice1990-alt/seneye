@@ -1,8 +1,12 @@
 """Switch platform for Seneye (maintenance mode).
 
 Maintenance suppresses Seneye email/SMS alerts (out of water,
-high/low readings) for 3 hours or until it is turned off, the
-same as the Seneye app and seneye.me dashboard. Seneye only has a
+high/low readings) until it is turned off or Seneye's
+maintenance window ends, the same control as the Seneye app
+and seneye.me dashboard. The app/dashboard wording suggests
+about 3 hours; that duration is unproven here, and the
+Maintenance ends sensor shows the end Seneye reports.
+Seneye only has a
 toggle call, so the coordinator posts only when the known state
 actually needs to change.
 """

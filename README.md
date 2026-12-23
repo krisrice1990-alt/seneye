@@ -10,8 +10,12 @@
 
 Home Assistant integration for Seneye aquarium and pond monitors
 (Home, Pond, Reef). It reads your readings from the Seneye cloud
-through Seneye's API — one request covers every tank on the
-account. No YAML, no Node-RED, no copying templates.
+through Seneye's API. The main device-list request usually
+covers every tank on the account in one request; when that
+answer is missing fields, other Seneye routes are fetched and
+merged field-by-field (see "How it connects"), so a poll is
+usually — not always — one request. No YAML, no Node-RED, no
+copying templates.
 
 > Not affiliated with Seneye. This is a community integration.
 > Seneye readings are for monitoring and trends, not lab measurement.
@@ -21,10 +25,11 @@ account. No YAML, no Node-RED, no copying templates.
 A tester has confirmed readings, the automatic dashboard, the
 graph range lines and the light spectrum bars working on a
 real Reef tank (Home Assistant 2026.12.3). The separate Lux
-spectrum, safety blueprints, device triggers and the v0.5.4
-custom cards (including the rings/gauges look) have not been
+spectrum, safety blueprints, device triggers and the custom
+cards (including the rings/gauges look) have not been
 confirmed on real hardware yet, and neither have the
-Maintenance switch and Activate slide controls.
+Maintenance switch and Activate slide controls, or the
+settings-backup restore described below.
 
 If you own a Seneye, testing is needed and **logs are welcome**:
 install it, check the readings against seneye.me, and report what
@@ -37,14 +42,6 @@ Check any log before posting it anyway.
 
 ## What it does not support
 
-- **Partly proven.** A tester has confirmed readings, the
-  automatic dashboard, the graph range lines and the light
-  spectrum bars working on a real Reef tank (Home Assistant
-  2026.12.3). The separate Lux spectrum, safety blueprints,
-  device triggers and the v0.5.4 custom cards (including the
-  rings/gauges look) have not been
-  confirmed on real hardware yet, and neither have the
-  Maintenance switch and Activate slide controls.
 - **No direct USB or local connection to the monitor.** The monitor
   must already be uploading to Seneye through a Seneye Web Server
   or the Seneye app. This integration reads Seneye's cloud API.
@@ -78,24 +75,29 @@ One device per tank, with the readings your model reports:
 
 | Entity | Notes |
 |---|---|
-| Temperature | °C |
-| pH | Needs an active slide |
-| Ammonia (NH3) | ppm or mg/L (options), needs an active slide |
+| Temperature | °C or °F (options; Seneye reports °C) |
+| pH | pH units; needs an active slide |
+| Ammonia (NH3) | ppm or mg/L (options, same number), needs an active slide |
 | Ammonium (NH4) | ppb or ppm (options; Seneye sends ppb, ppm = ppb ÷ 1000), calculated by Seneye |
-| Oxygen (O2) | ppm or mg/L (options), calculated by Seneye |
-| Light | % |
-| Lux / PAR / Kelvin | Reef (or light upgrade) models |
-| PAR light red / green / blue, or Lux light red / green / blue | Spectrum %, from seneye.me, named for the widget that supplied it (see Light spectrum below) |
-| PAR spectrum / Lux spectrum | R/G/B bar picture, from seneye.me, titled by its source widget |
+| Oxygen (O2) | ppm or mg/L (options, same number), calculated by Seneye |
+| Light | % — Home/Pond only; a Reef has no Light reading |
+| Lux | lx (lux) — only when the tank reports it |
+| PAR | µmol/s·m² — Reef (or light upgrade) only; a Home/Pond has no PAR |
+| Kelvin | K (colour temperature) — only when the tank reports it |
+| PAR light red / green / blue, or Lux light red / green / blue | Spectrum %, from seneye.me, named for the widget that supplied it (neutral "Light red/green/blue" while no current point); see Light spectrum below |
+| PAR spectrum / Lux spectrum | R/G/B bar picture (image entity), from seneye.me, titled by its source widget; neutral "Light spectrum" while no current point |
 | Lux light red / green / blue + Lux spectrum | Separate Lux-widget spectrum % and bars, only when seneye.me exposes both PAR and Lux widgets for the tank |
-| Status | Connected / Disconnected, with slide and status attributes |
-| Slide expires / Slide days left / Slide serial / Last reading | Diagnostic |
-| Maintenance active / Maintenance ends | Diagnostic, when Seneye reports a maintenance window |
-| Maintenance | Switch — turn maintenance mode on/off (alerts suppressed for 3 hours or until turned off), state shows unknown until Seneye reports it or the switch is used |
+| Status | Connected / Disconnected / unknown when Seneye does not report it, with slide and status attributes |
+| Slide expires / Slide serial / Last reading | Diagnostic; unknown when Seneye does not report them |
+| Slide days left | Diagnostic, only when Seneye reports expiry or days left |
+| Maintenance active | Diagnostic binary sensor, only when Seneye reports a maintenance state |
+| Maintenance ends | Diagnostic, only when Seneye reports a maintenance state |
+| Maintenance | Switch — turn maintenance mode on/off; state shows unknown until Seneye reports it or the switch is used (duration below) |
 | Activate slide | Text — type the code from a new slide packet to activate it on that tank |
-| Disconnected / Out of water / Wrong slide / Slide expired / Stale readings | Problem sensors — on means attention needed |
+| Disconnected / Out of water / Wrong slide / Slide expired / Stale readings | Problem binary sensors — on means attention needed, unknown means Seneye did not report it |
 | Temperature / pH user limit min/max, Ammonia (NH3) user limit max, Oxygen (O2) user limit min | Hidden diagnostic line sensors for the graphs — your set limits, not measurements (no statistics/history points are faked for them); labelled *(unconfirmed)* until you confirm a preset in Safety ranges, and unavailable with the tank/poll like the reading |
 | Temperature / pH user limit min/max setting, Ammonia (NH3) user limit max setting, Oxygen (O2) user limit min setting | Number settings on the device page (Configuration) — tweak your limits here; same unconfirmed labelling and availability |
+| Any other reading Seneye reports | Plain sensor named from the reported key, no unit invented for it |
 
 Reading sensors carry `last_experiment`, `reading_age_minutes`, and
 `stale` attributes (unknown when Seneye does not report the experiment
@@ -108,7 +110,10 @@ Good to know:
 
 - **Readings update every 30 minutes** on the device. Polling faster
   does not make fresher data. Default poll is 5 minutes (adjustable
-  3–30 in the integration options); one request covers all tanks.
+  3–30 in the integration options). The main device list usually
+  covers all tanks in one request; missing fields are filled from
+  other Seneye routes and merged, with cooldowns so a route that
+  does not help is not hammered.
 - **Units are in the integration options.** NH3 and O2:
   ppm (default, same as seneye.me) or mg/L, same number either
   way. NH4: ppb (default — that is what Seneye sends) or ppm
@@ -145,8 +150,12 @@ Good to know:
   synchronise, same as the Seneye app. The code is sent to Seneye
   once and is not stored.
 - **Maintenance:** the **Maintenance** switch works like the app
-  and seneye.me — on suppresses Seneye email/SMS alerts for
-  3 hours or until you turn it off.
+  and seneye.me — on suppresses Seneye email/SMS alerts until
+  you turn it off or Seneye's maintenance window ends. The
+  app/dashboard wording suggests about 3 hours; that duration
+  is **unproven** here (not confirmed on real hardware), so
+  trust the **Maintenance ends** sensor when Seneye reports an
+  end time, not a fixed 3 hours.
 
 ## Requirements
 
@@ -172,14 +181,28 @@ Good to know:
 
 ### Manual
 
-1. In your Home Assistant config folder, create `custom_components`
-   if it does not exist yet — that is normal on a fresh install.
-2. Copy the whole `seneye` folder from this repository's
-   `custom_components/` into it, so this exact file exists:
+From a release ZIP (`seneye.zip` on the
+[releases page](https://github.com/krisrice1990-alt/seneye/releases)):
+the ZIP's contents are the integration files themselves
+(`manifest.json`, `sensor.py`, … at the top of the ZIP — there
+is no `seneye` folder inside it).
+
+1. In your Home Assistant config folder, create
+   `custom_components/seneye` if it does not exist yet — that
+   is normal on a fresh install.
+2. Unzip `seneye.zip` **into** `config/custom_components/seneye/`,
+   so this exact file exists:
    `config/custom_components/seneye/manifest.json`.
-3. Do not nest it (`custom_components/seneye/seneye/...`) and do not
-   copy loose files into `custom_components/`.
-4. Restart Home Assistant, then add the integration as above.
+3. Do not unzip it into `custom_components/` itself (loose
+   files there will not load), and do not nest it
+   (`custom_components/seneye/seneye/...`).
+
+From a source checkout instead: copy the whole `seneye` folder
+from the repository's `custom_components/` into your config's
+`custom_components/`, reaching the same
+`config/custom_components/seneye/manifest.json`.
+
+Then restart Home Assistant and add the integration as above.
 <!-- ha-marketplace:exclude-end -->
 
 ## Setup
@@ -195,6 +218,42 @@ change the account email, use **Reconfigure** on the integration;
 your devices and entities stay the same. New and reconfigured
 account entries are labelled with a partly masked email so multiple
 accounts can be told apart.
+
+### Settings backup and restore (read this)
+
+While an entry is set up, the integration saves a **settings
+backup snapshot** in Home Assistant storage
+(`.storage/seneye.settings_backup` in your config folder), one
+snapshot per account. Each snapshot holds that account's
+**email and password**, every option (dashboard, card look,
+readings, graphs, safety ranges), your **tweaked user-limit
+values**, the entry title and its identity. It is refreshed on
+every setup and whenever you tweak a user limit.
+
+**Removing the integration entry does not delete the backup.**
+That is deliberate: add Seneye again and the setup offers
+**Restore saved settings**, reconnecting with the saved login
+and bringing the options and tweaks back with no password to
+retype. It also means the password stays in Home Assistant
+storage after removal until you clear it — the same trust
+level as the config entry itself, and as a Home Assistant
+backup of your config folder.
+
+To delete backups, either:
+
+- run the **`seneye.clear_settings_backup`** service
+  (**Settings → Developer tools → Actions**), or
+- start adding Seneye and pick **Delete saved settings for
+  ALL accounts**.
+
+Both delete the snapshots for **all accounts**, not just one —
+there is no per-account clear. Run it after removing entries;
+while an entry is still set up, its snapshot is saved again on
+the next setup or user-limit tweak. Changing an entry's email in **Reconfigure**
+deletes the old account's snapshot automatically, and setup
+then saves a fresh one under the new email. Diagnostics never
+include snapshot contents (only how many accounts are saved
+and whether this one is), and the password is never logged.
 
 ## Dashboard
 
@@ -355,19 +414,13 @@ covers the same options for hand-made cards:
   Polish, Japanese or Chinese for the card labels, English
   fallback. Integration settings stay English for now.
 
-The cards are new in v0.5.0. v0.5.1 could show
-**Configuration error** on the card dashboard (the card
-JavaScript was not loading into dashboards); v0.5.2 fixes the
-loading — the integration now registers the card as a
-Lovelace resource as well as serving it, and the card waits
-for Home Assistant's frontend before registering itself.
-v0.5.3 adds the entity pickers above: before that, a
-hand-made card had no way in the UI to add its entities.
-v0.5.4 adds the Rings/Gauges look above; Tiles stays the
-default, unchanged. The card editor starts with a **Seneye
-device** picker: pick your device and its entities fill in
-(demo data turns off); every entity can still be changed
-under it.
+The integration registers the card JavaScript as a Lovelace
+resource as well as serving it, and the card waits for Home
+Assistant's frontend before registering itself. The card
+editor starts with a **Seneye device** picker: pick your
+device and its entities fill in (demo data turns off); every
+entity can still be changed under it. Tiles is the default
+look; Rings/Gauges are opt-in.
 
 **Card shows Configuration error / "Custom element doesn't
 exist"?** Update to v0.5.8 or newer, restart Home Assistant,
@@ -545,8 +598,16 @@ Good to know:
 Good to know:
 
 - Graphs come from Home Assistant's own history, so they build up
-  from when the integration started running. Old history cannot be
-  pulled out of Seneye — Seneye's API only sends current readings.
+  from when the integration started running; nothing is
+  backfilled. Precisely: Seneye's API sends current readings
+  only, and while the seneye.me dashboard widgets do carry
+  history points (the PAR/Lux/Kelvin widgets' points are how
+  the spectrum percentages arrive), this integration reads
+  only the latest fresh point from those widgets and discards
+  the older points, and it does not fetch the board's other
+  widgets at all. So Seneye does hold history on the website,
+  but this integration does not import it — your graphs start
+  when Home Assistant starts recording.
 - The light **spectrum bars** are included (see below).
 - If you edit the generated dashboard yourself, it becomes yours:
   the integration stops updating it and will not delete it. To get
@@ -589,10 +650,28 @@ posts your login anywhere except Seneye's own hosts. You get:
   duplicate copy is made. A Reef can show both; a Home or
   Pond shows the Lux spectrum only.
 
+**PAR vs Lux, honestly:** they are different weightings of
+light, not two names for one number. PAR
+(photosynthetically active radiation, in µmol/s·m²) counts
+photons across roughly 400–700 nm about equally — the light
+plants and corals can use. Lux (lx, lumens per square metre)
+weights wavelengths by human eye sensitivity, which peaks in
+the green and falls off toward red and blue. The same lamp
+therefore gives different PAR and Lux numbers, and neither
+can be converted into the other without knowing the lamp's
+actual spectrum. Kelvin (K) is colour temperature, a third
+separate thing.
+
 Plainly: Seneye sends **only** the three red/green/blue
 percentages per widget — no wavelength data — so there is no
-real spectrum curve to draw, and this integration does not
-invent one. The bars are Seneye's exact reported numbers
+measured spectrum to draw, and this integration does not
+invent one. No PAR/Lux weighting shape is ever drawn or
+presented as measured; the only spectrum picture is the
+three bars, labelled PAR or Lux for the widget that actually
+supplied them. (The bar picture's entity id still ends in
+`spectrum_curve` from an earlier version, kept so existing
+dashboards keep working — the picture itself is bars.) The
+bars are Seneye's exact reported numbers
 (50.6% shows as 50.6, and a value over 100 rescales the
 graph instead of being clamped), nothing modelled or
 interpolated between them. If Seneye reports only some
@@ -607,9 +686,12 @@ is never put on the wrong tank; if seneye.me gives no
 identity for a board, its spectrum is left unshown and the
 diagnostics spectrum section says why.
 
-The RGB history lines grow from when the sensors first
-record — there is no past colour history to backfill, so a
-brand-new graph fills in over the first hours.
+The RGB history lines are Home Assistant recorder history
+and grow from when the sensors first record. The seneye.me
+widget payloads carry older points, but the integration
+keeps only the latest fresh point and does not import the
+older ones, so a brand-new graph fills in over the first
+hours instead of arriving backfilled.
 
 Pick it in **Settings → Devices & services → Seneye → Configure
 → Readings → Light spectrum**. It is **on by default**, but only tanks
@@ -630,13 +712,18 @@ Update it in the integration too, or both paths stop.
 ## Safety alerts and heater cutoff (blueprint)
 
 The dashboard warning only helps if you are looking at it. This
-automation blueprint watches one tank and notifies you:
+automation blueprint watches one tank and notifies you. The
+import links below are pinned to the **v0.5.8 release** — use
+the blueprint from the same release as your installed
+integration (change the tag in the URL to your version);
+importing from `main` gets unreleased work that may not match
+your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fmain%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.8%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/main/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.8/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temperature
@@ -658,7 +745,18 @@ What it does:
   temperature, and passing the cutoff turns the heater off and
   sends an urgent alert. It **never turns the heater back on**:
   you check the tank and turn it on yourself. Leave the switch
-  empty for alerts only.
+  empty for alerts only (passing the cutoff then still alerts,
+  saying no heater switch is picked). **Set the temperature
+  threshold unit**: pick °C or °F for the cutoff and fan
+  numbers you typed and the blueprint converts them to your
+  temperature sensor's unit before comparing — a Fahrenheit
+  sensor with Celsius numbers typed (or the other way round)
+  is judged correctly instead of never cutting. "Same as
+  sensor" is only for existing setups whose numbers are
+  already in the sensor's unit; the default numbers are
+  Celsius numbers. If you pick a unit but the sensor reports
+  no °C/°F unit, the heater/fan are left alone and an alert
+  says the unit could not be checked.
 - **Extra safety actions (all off by default)** — turn on only
   the ones you want:
   - **CO2 cutoff** — pH below your confirmed limit min turns the CO2
@@ -690,7 +788,14 @@ What it does:
   reported as still on and re-cut / re-alerted once per
   cooldown, never in a tight loop.
 - **Maintenance aware** — while Seneye maintenance mode is on,
-  normal alerts pause. The heater cutoff never pauses.
+  normal alerts pause. The heater cutoff never pauses. Pick
+  the **Maintenance active** sensor for this: leave it empty
+  and alerts are **not** paused during maintenance, and every
+  alert says maintenance was not checked. Likewise, pick no
+  problem sensors and every alert says
+  disconnected/stale/out-of-water were not checked, and an
+  enabled CO2/dosing/fan/voice action with nothing picked
+  warns instead of silently doing nothing.
 - **Fail safe** — a reading that is unavailable or unknown never
   triggers an alert and never cuts the heater, and neither
   does an unconfirmed user limit. Missing data is not
@@ -708,18 +813,27 @@ Assistant, so it works before you set up phone notifications.
 A second blueprint, every warning **off by default** — turn on
 only the ones you want:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fmain%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_warnings.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.8%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_warnings.yaml)
 
 Or import by hand, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/main/blueprints/automation/krisrice1990-alt/seneye_warnings.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.8/blueprints/automation/krisrice1990-alt/seneye_warnings.yaml`
 
-- Fast temperature / pH change between readings.
+- Fast temperature / pH change between readings (the
+  temperature change number has its own °C/°F unit pick,
+  converted to the sensor's unit).
 - Monitor offline: readings stale for hours.
 - Light on too long, and PAR too high for a while (needs PAR;
   models without PAR leave these off).
 - Slide expiry forecast at 14, 7 and 3 days left.
-- Daily report with current readings (all good only when no
-  problem sensor is on and every reading is present).
+- Daily report with current readings. It says **all good**
+  only when every reading is present, no picked problem
+  sensor is on, slide days left is reported, and
+  temperature/pH/NH3/O2 are inside your **confirmed** user
+  limits (pick the limit number settings in the blueprint).
+  Out-of-range readings are named; a limit not picked,
+  unconfirmed or unavailable, no problem sensors picked, or
+  PAR warnings enabled without a real PAR sensor are listed
+  as **not checked** instead of passing as all good.
 - Weekly water-change reminder on your chosen weekdays.
 
 It never touches any switch, and unavailable readings never
@@ -772,7 +886,10 @@ means two pollers against a rate-limited API.
 
 Your password is never written to the log, and the diagnostics file
 has your email and password removed, along with tank names and slide
-serials. The diagnostics tool also lists the field names Seneye
+serials. It states where credentials live (config entry plus the
+settings-backup snapshot in Home Assistant storage — see "Settings
+backup and restore") and how many accounts have a saved backup, but
+never the backup's contents. The diagnostics tool also lists the field names Seneye
 sent for each device, names only, so missing readings can be found.
 Check the log before posting anyway, as with any log.
 
@@ -804,6 +921,12 @@ logger:
 - **Everything unavailable** — Seneye cloud or your internet is down,
   or the account now reports no devices. The integration backs off
   and recovers on its own.
+- **Removed the integration but setup offers to restore** — that is
+  the settings backup in Home Assistant storage, which survives
+  entry removal on purpose. Pick **Delete saved settings for ALL
+  accounts** in that setup menu (or run
+  `seneye.clear_settings_backup`) to delete every account's
+  saved login and settings.
 
 ## How it connects
 
@@ -812,14 +935,30 @@ same way the Seneye app signs in — the same device list the app
 uses — falling back to Seneye's documented
 `GET /v1/devices?IncludeState=1` (basic auth, then the older
 query-parameter login) if v2 does not answer with your devices.
-If a device comes back with no readings, it is asked on its own
-the documented way, `GET /v1/devices/{id}?IncludeState=1`.
-Whichever works is remembered. If the remembered method later fails or reports no devices,
-the other methods are retried once before the poll is treated as
-failed. The query-parameter login is only the last fallback: it is
-HTTPS, but credentials in a URL are more likely to be logged by
-servers/proxies than an Authorization header. Credentials are stored
-in the config entry only and never logged.
+That primary list usually covers every tank in one request,
+but no single answer is trusted to be complete: when a device
+is missing expected fields (readings, status flags, slide
+fields, last experiment, maintenance state), the other list
+routes are fetched too and **merged field-by-field** by device
+id — merging only fills a missing field, never overwrites a
+reported one — and a device still missing fields is asked on
+its own the documented way,
+`GET /v1/devices/{id}?IncludeState=1`. A supplemental route
+that does not help, or is unavailable, is not retried for the
+same missing fields for an hour, and a rate-limit/server error
+on a supplemental route pauses supplemental fetching for an
+hour and keeps the data already known, so completeness never
+becomes hammering a rate-limited API. Whichever primary method
+works is remembered; if it later fails or reports no devices,
+the other methods are retried once before the poll is treated
+as failed. The query-parameter login is only the last
+fallback: it is HTTPS, but credentials in a URL are more
+likely to be logged by servers/proxies than an Authorization
+header. Credentials are stored in the config entry **and** in
+the settings-backup snapshot in Home Assistant storage (see
+"Settings backup and restore" — removing the entry does not
+delete the snapshot; clear it for all accounts to remove it),
+and are never logged.
 
 The two controls use the same calls as the Seneye app:
 `POST /v2/sud/{device}/slide` with the slide code, and

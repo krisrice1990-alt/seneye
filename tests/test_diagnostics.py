@@ -97,3 +97,53 @@ class DiagnosticsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DiagnosticsBackupTruthTests(unittest.TestCase):
+    """Group 7: diagnostics must not repeat the false claim
+    that credentials live in the config entry only."""
+
+    def test_credentials_text_names_backup_and_clear(self):
+        payload = diagnostics.build_diagnostics_payload(
+            integration_version="0.5.8",
+            home_assistant_version=None,
+            config_data={"email": "a@b.example", "password": "hunter2"},
+            config_options={},
+            snapshot={},
+            backup_account_count=2,
+            backup_saved_for_this_account=True,
+        )
+        credentials = payload["integration"]["credentials"]
+        self.assertIn("settings-backup", credentials)
+        self.assertIn("survives entry removal", credentials)
+        self.assertIn("clear_settings_backup", credentials)
+        self.assertIn("all accounts", credentials)
+        self.assertNotIn("config entry and redacted", credentials)
+        backup = payload["settings_backup"]
+        self.assertEqual(backup["saved_accounts"], 2)
+        self.assertIs(backup["saved_for_this_account"], True)
+        self.assertIn("not included", backup["contents"])
+        text = json.dumps(payload)
+        self.assertNotIn("a@b.example", text)
+        self.assertNotIn("hunter2", text)
+
+
+class DiagnosticsRangeTweaksTests(unittest.TestCase):
+    def test_range_tweaks_summarized_without_device_ids(self):
+        payload = diagnostics.build_diagnostics_payload(
+            integration_version="0.5.8",
+            home_assistant_version=None,
+            config_data={"email": "a@b.example", "password": "hunter2"},
+            config_options={
+                "range_tweaks": {
+                    "preset": "reef",
+                    "values": {"device-123": {"ph_safe_max": 8.4}},
+                }
+            },
+            snapshot={},
+        )
+        tweaks = payload["config_entry"]["options"]["range_tweaks"]
+        self.assertEqual(tweaks["preset"], "reef")
+        self.assertEqual(tweaks["device_count"], 1)
+        self.assertEqual(tweaks["tweak_count"], 1)
+        self.assertNotIn("device-123", json.dumps(payload))

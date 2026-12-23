@@ -103,8 +103,9 @@
  *
  * Spectrum bars are drawn in-card from the R/G/B entities:
  * three bars at exactly Seneye's reported percentages.
- * Seneye sends no wavelength data, so there is no curve —
- * nothing is modelled or interpolated.
+ * Seneye sends no wavelength data, so the bars are the
+ * reported percentages only — nothing modelled, weighted
+ * or interpolated, and never a measured spectrum.
  */
 
 const WATER = [
@@ -651,7 +652,7 @@ function spectrumBarsSvg(rgb, title, note, labels) {
   // 100 rescales the axis). A channel Seneye did not report
   // (null) gets no bar and a "not reported" label; the real
   // channels beside it still show. No wavelength data
-  // exists, so no curve is drawn.
+  // exists, so only the reported bars are drawn.
   const w = 320, h = 150, left = 30, right = 8, top = 22, bottom = 22;
   const pw = w - left - right, ph = h - top - bottom;
   const present = ["red", "green", "blue"]

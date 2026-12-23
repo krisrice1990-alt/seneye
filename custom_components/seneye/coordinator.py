@@ -36,7 +36,15 @@ from .api import (
     SlideActivation,
     scrub_secrets,
 )
-from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
+from .const import (
+    CONF_EMAIL,
+    CONF_GRAPH_RANGES,
+    CONF_PASSWORD,
+    CONF_RANGE_TWEAKS,
+    DOMAIN,
+    range_tweaks_for_preset,
+    validate_graph_ranges,
+)
 from .web import (
     SeneyeWebClient,
     SeneyeWebError,
@@ -127,7 +135,19 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         self._write_lock = asyncio.Lock()
         # Tweaked graph range line values, (device_id, line_key)
         # -> canonical value. See ranges.py; empty = preset values.
-        self.range_values: dict[tuple[str, str], float] = {}
+        # Seeded from the settings-backup snapshot's copy of the
+        # options when an entry was restored, so tweaks survive
+        # remove/re-add; the number entities' restore-state then
+        # overwrites with anything newer. A preset switch seeds
+        # nothing (tweaks reset, same as restore-state).
+        self.range_values: dict[tuple[str, str], float] = (
+            range_tweaks_for_preset(
+                entry.options.get(CONF_RANGE_TWEAKS),
+                validate_graph_ranges(
+                    entry.options.get(CONF_GRAPH_RANGES)
+                ),
+            )
+        )
         # Light spectrum from the seneye.me website (web.py).
         # device_id -> latest reading; empty when off/unavailable.
         self.spectrum_enabled = spectrum_enabled
@@ -439,8 +459,11 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         """Turn maintenance on/off, posting only on a real change.
 
         Seneye has no set-to-value call: the app posts to a toggle
-        endpoint and the server flips the state (alerts off for
-        3 hours, or until turned off). If the known state already
+        endpoint and the server flips the state (alerts off until
+        turned off or Seneye's maintenance window ends; the
+        app/dashboard wording suggests about 3 hours, which is
+        unproven here — the reported end time is what counts).
+        If the known state already
         matches, nothing is sent.
         """
         async with self._write_lock:

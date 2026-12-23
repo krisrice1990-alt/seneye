@@ -26,7 +26,7 @@
           "email": "Email",
           "password": "Password"
         },
-        "description": "Enter your Seneye account login (the same as seneye.me). Your monitor must already be uploading through a Seneye Web Server or the Seneye app.",
+        "description": "Enter your Seneye account login (the same as seneye.me). Your monitor must already be uploading through a Seneye Web Server or the Seneye app. While the entry is set up, your login and settings (including tweaked user limits) are also saved as a restore backup in Home Assistant storage; removing the entry does not delete that backup — see the README for how to clear it for all accounts.",
         "title": "Add Seneye account"
       },
       "reconfigure": {
@@ -34,7 +34,7 @@
           "email": "Email",
           "password": "Password"
         },
-        "description": "Change the Seneye account email or password. Leave password blank to keep the current password. Your devices and entities stay the same.",
+        "description": "Change the Seneye account email or password. Leave password blank to keep the current password. Your devices and entities stay the same. Changing the email deletes the saved settings backup for the old account; a fresh backup is saved under the new email.",
         "title": "Reconfigure Seneye account"
       },
       "restore_menu": {
@@ -42,12 +42,13 @@
         "menu_options": {
           "restore": "Restore saved settings",
           "user_new": "Set up a new account",
-          "clear_backup": "Delete saved settings"
-        }
+          "clear_backup": "Delete saved settings for ALL accounts"
+        },
+        "description": "Saved settings from removed Seneye entries are kept in Home Assistant storage, including the saved login for each account. Deleting saved settings deletes the backups for ALL accounts, not just one."
       },
       "restore": {
         "title": "Restore Seneye settings",
-        "description": "Saved settings from a removed Seneye entry. Restoring reconnects with the saved login and brings back every option — dashboard, card look, readings, graphs and safety ranges — with no password to retype.",
+        "description": "Saved settings from a removed Seneye entry, kept in Home Assistant storage. Restoring reconnects with the saved login and brings back every option — dashboard, card look, readings, graphs, safety ranges and tweaked user limits — with no password to retype.",
         "data": {
           "restore_choice": "Saved account"
         }
@@ -92,7 +93,7 @@
           "dashboard_slide_countdown": "Big slide days-left dial at the top of each tank (off by default): red at 0/expired, yellow 1-7 days, green 8+. The 30-day full scale is an assumed slide life, labelled on the dial.",
           "dashboard_long_term_stats": "30-day trend graphs under the readings (off by default). In Grouped they replace the 7-day trends instead of duplicating them.",
           "dashboard_tank_compare": "Extra Compare tab with every tank's temperature and pH on shared graphs (off by default). Only appears with more than one tank.",
-          "dashboard_big_spectrum": "Spectrum curve with the red/green/blue numbers as tiles under it (off by default). Only shows once spectrum data exists, needs the Light spectrum card ticked under Dashboard cards, and brings the spectrum into the Compact layout too."
+          "dashboard_big_spectrum": "Spectrum bars with the red/green/blue numbers as tiles under them (off by default). The bars are Seneye's reported R/G/B percentages from the PAR or Lux widget that supplied them — not a measured wavelength spectrum. Only shows once spectrum data exists, needs the Light spectrum card ticked under Dashboard cards, and brings the spectrum into the Compact layout too."
         }
       },
       "card_look": {
@@ -118,7 +119,7 @@
           "dashboard_preset": "None (default, no preset label), Reef, Freshwater or Pond: the card icon and label. Your accent colour above still wins for colour.",
           "dashboard_language": "Language for the card labels. English is the default; Auto follows your Home Assistant language. Integration settings stay English.",
           "dashboard_tile_size": "Size of the reading tiles on the card: small, medium (default) or large.",
-          "dashboard_layout": "Full (default) shows spectrum curves and slide life. Compact shows tiles and buttons only, good for a wall tablet.",
+          "dashboard_layout": "Full (default) shows spectrum bars and slide life. Compact shows tiles and buttons only, good for a wall tablet.",
           "dashboard_photo": "Optional photo shown behind the tank name on the card. Paste an image link (http or https); leave empty for no photo.",
           "dashboard_buttons": "Maintenance toggle, Activate slide and feed shortcut buttons on the card (on by default).",
           "dashboard_feed_entity": "Optional feeder entity shown as a Feed button on the card. Only button, switch, input_boolean, script or timer entities — anything else is ignored, never toggled. Leave empty for no feed button.",
@@ -138,13 +139,13 @@
           "dashboard_readings": "Card readings shown"
         },
         "data_description": {
-          "poll_interval_minutes": "How often to ask the Seneye cloud for readings. Readings only change every 30 minutes on the device, and the API is rate-limited, so 5 minutes is a good default. One request covers every tank.",
+          "poll_interval_minutes": "How often to ask the Seneye cloud for readings. Readings only change every 30 minutes on the device, and the API is rate-limited, so 5 minutes is a good default. The main device list usually covers every tank in one request; if it is missing fields, extra Seneye routes are fetched and merged.",
           "concentration_unit": "Unit for ammonia (NH3) and oxygen (O2). ppm and mg/L are the same number in water; seneye.me shows ppm.",
           "temperature_unit": "Unit for the temperature reading. Seneye reports Celsius; Fahrenheit converts the value.",
           "nh4_unit": "Unit for ammonium (NH4). Seneye sends ppb; pick ppm to divide by 1000 so NH4 reads 1:1 with NH3.",
           "nh4_decimals": "Decimal places for the NH4 reading in ppb, for example 2 shows 52.12 ppb. In ppm mode three more places are added, so 2 shows 0.05212 ppm. The reading itself is rounded, so cards show the same number.",
-          "spectrum": "Red/green/blue light spectrum bars from the seneye.me website (the official API sends no colour data), titled PAR or Lux by the widget that supplied them. On by default for tanks reporting PAR or lux (Home/Pond: lux only). This uses the website login and may break if Seneye changes the site; your other readings are never affected. Pick Off to never log in to the website.",
-          "dashboard_readings": "Tick the reading tiles the card shows, in the order you tick them. Unticking hides the tile only; the sensor and its history graph below the card stay. Spectrum curves follow the Light spectrum card tick in Dashboard."
+          "spectrum": "Red/green/blue spectrum bars from the seneye.me website (the official API sends no colour data), titled PAR or Lux by the widget that supplied them. The bars are Seneye's reported percentages only — no wavelength data is sent, so no measured spectrum is drawn. On by default for tanks reporting PAR or lux (Home/Pond: lux only). This uses the website login and may break if Seneye changes the site; your other readings are never affected. Pick Off to never log in to the website.",
+          "dashboard_readings": "Tick the reading tiles the card shows, in the order you tick them. Unticking hides the tile only; the sensor and its history graph below the card stay. Spectrum bars follow the Light spectrum card tick in Dashboard."
         }
       },
       "graphs": {
@@ -189,8 +190,8 @@
   },
   "services": {
     "clear_settings_backup": {
-      "name": "Clear settings backup",
-      "description": "Delete the saved Seneye settings backup, so removing the integration removes its settings for good. Run this after removing the entry; while an entry is set up, its settings are saved again.",
+      "name": "Clear settings backups (all accounts)",
+      "description": "Delete the saved Seneye settings backups for ALL accounts from Home Assistant storage, including each saved login, options and tweaked user limits. Removing a config entry does not delete its backup, so run this after removing entries to remove their settings for good. While an entry is set up, its backup is saved again.",
       "fields": {}
     }
   }

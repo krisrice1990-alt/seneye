@@ -165,12 +165,16 @@ class BlueprintTest(unittest.TestCase):
         for tpl in (on, off):
             self.assertIn("temperature_value is not none", tpl)
             # Stop below start required, else no change.
+            # Compared on the unit-converted values.
             self.assertIn(
-                "fan_stop_temperature | float"
-                " < fan_start_temperature | float", tpl
+                "fan_stop_value | float(none) is not none", tpl
             )
-        self.assertIn(">= fan_start_temperature", on)
-        self.assertIn("<= fan_stop_temperature", off)
+            self.assertIn(
+                "fan_stop_value | float < fan_start_value | float",
+                tpl,
+            )
+        self.assertIn(">= fan_start_value", on)
+        self.assertIn("<= fan_stop_value", off)
 
     def test_critical_camera_voice_wiring(self):
         actions = str(self.doc["actions"])
@@ -235,6 +239,73 @@ WARNINGS = (
     ROOT / "blueprints" / "automation" / "krisrice1990-alt"
     / "seneye_warnings.yaml"
 )
+
+
+class SafetyUnitAndEmptyInputTest(unittest.TestCase):
+    """Group 7: unit-aware thresholds, empty inputs warn."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = BLUEPRINT.read_text()
+        cls.doc = yaml.load(cls.text, Loader=_Loader)
+        cls.inputs = _inputs(cls.doc["blueprint"])
+
+    def test_threshold_unit_input_and_conversion(self):
+        unit = self.inputs["temperature_threshold_unit"]
+        # Legacy default preserves existing setups; explicit
+        # °C/°F converts to the sensor unit.
+        self.assertEqual(unit["default"], "sensor")
+        values = [
+            option["value"]
+            for option in unit["selector"]["select"]["options"]
+        ]
+        self.assertEqual(values, ["sensor", "°C", "°F"])
+        variables = self.doc["variables"]
+        for key in (
+            "heater_cutoff_value", "fan_start_value", "fan_stop_value",
+        ):
+            tpl = variables[key]
+            self.assertIn("raw * 9 / 5 + 32", tpl, key)
+            self.assertIn("(raw - 32) * 5 / 9", tpl, key)
+            self.assertIn("sensor_temperature_unit", tpl, key)
+        # Every comparison uses converted values, never the raw
+        # typed numbers (a Fahrenheit sensor with Celsius
+        # numbers typed must still cut).
+        for raw in (
+            "temperature_value > heater_cutoff | float",
+            "temp > heater_cutoff | float",
+            "temperature_value >= fan_start_temperature | float",
+            "temperature_value <= fan_stop_temperature | float",
+        ):
+            self.assertNotIn(raw, self.text)
+        self.assertIn(
+            "temperature_value > heater_cutoff_value | float",
+            variables["heater_cutoff_needed"],
+        )
+        # Unconvertible unit: warning, heater/fan left alone
+        # (converted value is none, comparisons require not none).
+        self.assertIn(
+            "cannot be checked", variables["temperature_unit_warning"]
+        )
+        self.assertIn(
+            "heater_cutoff_value | float(none) is not none",
+            variables["heater_cutoff_needed"],
+        )
+
+    def test_empty_safety_inputs_warn(self):
+        # Maintenance/problem empty: said in every alert.
+        self.assertIn("Maintenance sensor not picked", self.text)
+        self.assertIn("No problem sensors picked", self.text)
+        self.assertIn(
+            "NOT paused during maintenance",
+            self.inputs["maintenance_sensor"]["description"],
+        )
+        # Enabled cutoff with no switch: alerts on condition.
+        self.assertIn("no heater switch is picked", self.text)
+        self.assertIn("no CO2 switch is picked", self.text)
+        self.assertIn("no dosing switch is picked", self.text)
+        self.assertIn("no fan/chiller switch is picked", self.text)
+        self.assertIn("no voice action is set", self.text)
 
 
 class SafetyCutoffNeverWaitsTest(unittest.TestCase):
@@ -390,3 +461,45 @@ class WarningsBlueprintTest(unittest.TestCase):
         readme = (ROOT / "README.md").read_text()
         self.assertIn("seneye_warnings.yaml", readme)
         self.assertIn("off by default", readme.lower())
+
+    def test_daily_report_judges_confirmed_limits(self):
+        # Group 7: all good requires confirmed-limit judgement;
+        # out-of-range is named, unchecked is listed.
+        for key in (
+            "temperature_safe_min", "temperature_safe_max",
+            "ph_safe_min", "ph_safe_max", "nh3_safe_max",
+            "o2_safe_min",
+        ):
+            self.assertEqual(self.inputs[key]["default"], [], key)
+        self.assertIn("out_of_range", self.text)
+        self.assertIn("not_checked", self.text)
+        self.assertIn("Out of range:", self.text)
+        self.assertIn("Not checked:", self.text)
+        self.assertIn("daily report: all good", self.text)
+        # All-good title is gated on every check.
+        title_at = self.text.index("daily report: check tank")
+        gate = self.text[title_at - 300:title_at]
+        self.assertIn("out_of_range", gate)
+        self.assertIn("not_checked", gate)
+        self.assertIn("readings_present", gate)
+        # Only confirmed limits judge; empty/unconfirmed/
+        # unavailable limits are not checked, never passed.
+        self.assertIn("'confirmed') == true", self.text)
+        self.assertIn("(not picked)", self.text)
+        self.assertIn("(unconfirmed)", self.text)
+        self.assertIn("problem sensors (none picked", self.text)
+        self.assertIn("slide days left (unavailable)", self.text)
+        self.assertIn("PAR warnings (picked PAR sensor", self.text)
+
+    def test_fast_change_unit_conversion(self):
+        unit = self.inputs["temperature_change_unit"]
+        self.assertEqual(unit["default"], "sensor")
+        tpl = self.doc["variables"]["temperature_change_warn_value"]
+        self.assertIn("raw * 9 / 5", tpl)
+        self.assertIn("raw * 5 / 9", tpl)
+        self.assertIn(
+            "temperature_change_warn_value | float", self.text
+        )
+        self.assertNotIn(
+            ">= temperature_change_warn | float", self.text
+        )

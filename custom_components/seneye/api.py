@@ -10,8 +10,10 @@ Write endpoints (the two controls the Seneye app has):
   recognised), 405 (device does not exist), 406 (code already
   registered), or 429 (service not available).
 - ``POST /v2/sud/{device_id}/maintenance`` with no body toggles
-  maintenance mode (alerts suppressed for 3 hours or until turned
-  off). There is no set-to-value call in the app: the server flips
+  maintenance mode (alerts suppressed until turned off or
+  Seneye's maintenance window ends; app/dashboard wording
+  suggests about 3 hours, unproven here). There is no
+  set-to-value call in the app: the server flips
   the current state and answers ``{"a": active, "e": ends}``, so
   callers must only post when a change is actually wanted.
 

@@ -11,6 +11,15 @@ blueprint:
     slide expiry forecast at 14/7/3 days, a daily report, and a
     weekly water-change reminder.
 
+    The daily report only says "all good" when every reading is
+    present, no picked problem sensor is on, slide days left is
+    reported, and temperature/pH/NH3/O2 are inside your confirmed
+    user limits (pick the limit number settings below). Anything
+    not picked, unconfirmed or unavailable is listed as not
+    checked instead of passing silently. The fast temperature
+    change threshold has its own unit pick and is converted to
+    the sensor's unit.
+
     Fail safe: unavailable or unknown readings never trigger a
     warning. In your notify action, use {{ title }} and
     {{ message }} for the warning text.
@@ -62,7 +71,10 @@ blueprint:
           name: PAR sensor
           description: >
             Needed for the light warnings. If your model has no
-            PAR, pick any Seneye sensor and leave those warnings off.
+            PAR, pick any Seneye sensor and leave those warnings
+            off; leaving them on with a sensor whose unit is not
+            µmol/s·m² is listed as not checked in the daily
+            report instead of warning on the wrong reading.
           selector:
             entity:
               filter:
@@ -79,7 +91,9 @@ blueprint:
           name: Problem sensors
           description: >
             Stale readings, Disconnected, Out of water. Used by
-            the daily report.
+            the daily report. Pick none and the daily report
+            lists problem sensors as not checked — it will not
+            say all good.
           selector:
             entity:
               multiple: true
@@ -93,6 +107,71 @@ blueprint:
               filter:
                 - domain: sensor
                   integration: seneye
+    ranges:
+      name: User limits (daily report)
+      icon: mdi:chart-line-variant
+      description: >
+        The user-limit number settings from the tank's device
+        page, used only by the daily report. Needs a preset
+        confirmed in Configure -> Safety ranges; unconfirmed
+        limits are listed as not checked, never judged. Leave
+        a limit empty and the daily report says that limit was
+        not checked instead of saying all good.
+      input:
+        temperature_safe_min:
+          name: Temperature user limit min setting (optional)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: number
+                  integration: seneye
+        temperature_safe_max:
+          name: Temperature user limit max setting (optional)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: number
+                  integration: seneye
+        ph_safe_min:
+          name: pH user limit min setting (optional)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: number
+                  integration: seneye
+        ph_safe_max:
+          name: pH user limit max setting (optional)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: number
+                  integration: seneye
+        nh3_safe_max:
+          name: Ammonia (NH3) user limit max setting (optional)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: number
+                  integration: seneye
+        o2_safe_min:
+          name: Oxygen (O2) user limit min setting (optional)
+          default: []
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: number
+                  integration: seneye
     fast_change:
       name: Fast change warning
       icon: mdi:trending-up
@@ -102,11 +181,28 @@ blueprint:
           default: false
           selector:
             boolean:
+        temperature_change_unit:
+          name: Temperature change unit
+          description: >
+            The unit of the temperature change number below.
+            Pick °C or °F and it is converted to the sensor's
+            unit (a change of 1 °C is a change of 1.8 °F).
+            "Same as sensor" keeps existing setups as before.
+          default: sensor
+          selector:
+            select:
+              options:
+                - label: "Same as sensor (existing setups)"
+                  value: sensor
+                - label: "°C"
+                  value: "°C"
+                - label: "°F"
+                  value: "°F"
         temperature_change_warn:
           name: Temperature change per reading
           description: >
             Warn when temperature moves this much between two
-            readings (same unit as the sensor).
+            readings, in the unit picked above.
           default: 1.0
           selector:
             number:
@@ -211,9 +307,12 @@ blueprint:
           name: Daily report
           description: >
             One message a day with current readings. Says all
-            good only when no problem sensor is on and every
-            reading is present; it does not judge user limits
-            (the safety blueprint does that).
+            good only when every reading is present, no picked
+            problem sensor is on, slide days left is reported,
+            and readings are inside your confirmed user limits
+            picked above. Out-of-range readings are named, and
+            anything not picked, unconfirmed or unavailable is
+            listed as not checked.
           default: false
           selector:
             boolean:
@@ -280,6 +379,13 @@ variables:
   par_sensor: !input par_sensor
   problem_sensors: !input problem_sensors
   slide_days_left: !input slide_days_left
+  temperature_safe_min: !input temperature_safe_min
+  temperature_safe_max: !input temperature_safe_max
+  ph_safe_min: !input ph_safe_min
+  ph_safe_max: !input ph_safe_max
+  nh3_safe_max: !input nh3_safe_max
+  o2_safe_min: !input o2_safe_min
+  temperature_change_unit: !input temperature_change_unit
   enable_fast_change: !input enable_fast_change
   temperature_change_warn: !input temperature_change_warn
   ph_change_warn: !input ph_change_warn
@@ -294,6 +400,21 @@ variables:
   enable_daily_report: !input enable_daily_report
   enable_water_change: !input enable_water_change
   water_change_weekdays: !input water_change_weekdays
+  # Fast-change threshold converted into the sensor's unit
+  # (a temperature difference: 1 °C of change is 1.8 °F).
+  # Explicit unit + sensor with no °C/°F unit gives none, so
+  # the warning does not fire on a guessed conversion.
+  temperature_change_warn_value: >
+    {% set raw = temperature_change_warn | float(none) %}
+    {% set sensor_unit = state_attr(temperature_sensor, 'unit_of_measurement') or '' %}
+    {% if raw is none %}none
+    {% elif temperature_change_unit == 'sensor'
+         or temperature_change_unit == sensor_unit %}{{ raw }}
+    {% elif temperature_change_unit == '°C'
+         and sensor_unit == '°F' %}{{ raw * 9 / 5 }}
+    {% elif temperature_change_unit == '°F'
+         and sensor_unit == '°C' %}{{ raw * 5 / 9 }}
+    {% else %}none{% endif %}
 
 triggers:
   - trigger: state
@@ -354,9 +475,11 @@ actions:
                  and trigger.to_state is not none
                  and trigger.from_state.state | float(none) is not none
                  and trigger.to_state.state | float(none) is not none
+                 and temperature_change_warn_value | float(none)
+                     is not none
                  and (trigger.to_state.state | float
                       - trigger.from_state.state | float) | abs
-                     >= temperature_change_warn | float }}
+                     >= temperature_change_warn_value | float }}
         sequence:
           - variables:
               title: "{{ tank_name }} fast temperature change"
@@ -464,9 +587,65 @@ actions:
                    and states(ph_sensor) | float(none) is not none
                    and states(nh3_sensor) | float(none) is not none
                    and states(o2_sensor) | float(none) is not none }}
+              # Judged only against confirmed user limits the
+              # user picked. A limit not picked, unconfirmed or
+              # unavailable is not checked, never passed.
+              out_of_range: >
+                {% set ns = namespace(items=[]) %}
+                {% set checks = [
+                  ('Temperature', temperature_sensor, temperature_safe_min, temperature_safe_max),
+                  ('pH', ph_sensor, ph_safe_min, ph_safe_max),
+                  ('Ammonia (NH3)', nh3_sensor, [], nh3_safe_max),
+                  ('Oxygen (O2)', o2_sensor, o2_safe_min, []),
+                ] %}
+                {% for label, sensor, low_list, high_list in checks %}
+                  {% set value = states(sensor) | float(none) %}
+                  {% set low = (states(low_list[0]) | float(none)) if low_list and state_attr(low_list[0], 'confirmed') == true else none %}
+                  {% set high = (states(high_list[0]) | float(none)) if high_list and state_attr(high_list[0], 'confirmed') == true else none %}
+                  {% set unit = state_attr(sensor, 'unit_of_measurement') or '' %}
+                  {% if value is not none and low is not none and value < low %}
+                    {% set ns.items = ns.items + [label ~ ' ' ~ value ~ ' ' ~ unit ~ ' (your limit min ' ~ low ~ ' ' ~ unit ~ ')'] %}
+                  {% elif value is not none and high is not none and value > high %}
+                    {% set ns.items = ns.items + [label ~ ' ' ~ value ~ ' ' ~ unit ~ ' (your limit max ' ~ high ~ ' ' ~ unit ~ ')'] %}
+                  {% endif %}
+                {% endfor %}
+                {{ ns.items | join('; ') }}
+              not_checked: >
+                {% set ns = namespace(items=[]) %}
+                {% set checks = [
+                  ('temperature user limit min', temperature_safe_min),
+                  ('temperature user limit max', temperature_safe_max),
+                  ('pH user limit min', ph_safe_min),
+                  ('pH user limit max', ph_safe_max),
+                  ('ammonia (NH3) user limit max', nh3_safe_max),
+                  ('oxygen (O2) user limit min', o2_safe_min),
+                ] %}
+                {% for label, limit_list in checks %}
+                  {% if not limit_list %}
+                    {% set ns.items = ns.items + [label ~ ' (not picked)'] %}
+                  {% elif limit_list | length > 1 %}
+                    {% set ns.items = ns.items + [label ~ ' (more than one picked; pick one)'] %}
+                  {% elif state_attr(limit_list[0], 'confirmed') != true %}
+                    {% set ns.items = ns.items + [label ~ ' (unconfirmed)'] %}
+                  {% elif states(limit_list[0]) | float(none) is none %}
+                    {% set ns.items = ns.items + [label ~ ' (unavailable)'] %}
+                  {% endif %}
+                {% endfor %}
+                {% if problem_sensors | length == 0 %}
+                  {% set ns.items = ns.items + ['problem sensors (none picked, so disconnected/stale/out-of-water not checked)'] %}
+                {% endif %}
+                {% if states(slide_days_left) | float(none) is none %}
+                  {% set ns.items = ns.items + ['slide days left (unavailable)'] %}
+                {% endif %}
+                {% if (enable_light_too_long or enable_par_too_high)
+                     and (state_attr(par_sensor, 'unit_of_measurement') or '')[:4] != 'µmol' %}
+                  {% set ns.items = ns.items + ['PAR warnings (picked PAR sensor unit is not µmol/s·m²)'] %}
+                {% endif %}
+                {{ ns.items | join('; ') }}
           - variables:
               title: >
-                {% if report_problems | trim or not readings_present %}
+                {% if report_problems | trim or out_of_range | trim
+                     or not_checked | trim or not readings_present %}
                   {{ tank_name }} daily report: check tank
                 {% else %}
                   {{ tank_name }} daily report: all good
@@ -480,10 +659,20 @@ actions:
                 O2 {{ states(o2_sensor) }}
                 {{ state_attr(o2_sensor, 'unit_of_measurement') or '' }},
                 slide {{ states(slide_days_left) }} days left.
+                {% if out_of_range | trim %}
+                Out of range: {{ out_of_range | trim }}.
+                {% endif %}
                 {% if report_problems | trim %}
                 Problems: {{ report_problems | trim }}.
-                {% elif not readings_present %}
+                {% endif %}
+                {% if not readings_present %}
                 Some readings are missing.
+                {% endif %}
+                {% if not_checked | trim %}
+                Not checked: {{ not_checked | trim }}.
+                {% else %}
+                Checked against your confirmed user limits and
+                the picked problem sensors.
                 {% endif %}
           - sequence: !input notify_action
       - conditions:
