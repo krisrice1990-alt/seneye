@@ -15,5 +15,15 @@ class Multigraph(unittest.TestCase):
         # horizontal zone bands across the graph.
         self.assertNotIn("zoneBands", JS)
         self.assertIn("shading is vertical, under", JS)
+    def test_history_sends_end_time(self):
+        # Home Assistant defaults end_time to one day after
+        # the start; without it the 7d graph only fetched
+        # the oldest day and showed no data.
+        self.assertIn("&end_time=${end}", JS)
+        self.assertIn("new Date(windowEnd).toISOString()", JS)
+    def test_limit_line_text_at_left(self):
+        self.assertIn('x="${left + 6}"', JS)
+        self.assertNotIn(
+            'x="${w - right}" y="${py(v) - 5}"', JS)
 if __name__ == "__main__":
     unittest.main()

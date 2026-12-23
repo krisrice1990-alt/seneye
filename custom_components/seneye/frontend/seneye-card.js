@@ -238,7 +238,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.13";
+const SENEYE_CARD_VERSION = "0.5.14";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -553,8 +553,8 @@ const I18N = {
     off: "off", activate_slide: "Activate slide",
     slide_code: "Slide code", feed: "Feed",
     last_reading: "Last reading", last_24h: "last 24 hours",
-    loading: "Loading 24h graph…",
-    no_history: "No history in the last 24 hours yet.",
+    loading: "Loading graph…",
+    no_history: "No history in this range yet.",
     history_error: "History could not be loaded.",
     more_info: "More info", connected: "Connected",
     disconnected: "Disconnected", out_of_water: "Out of water",
@@ -572,7 +572,7 @@ const I18N = {
     activate_slide: "Activar lámina", slide_code: "Código",
     feed: "Alimentar", last_reading: "Última lectura",
     last_24h: "últimas 24 horas", loading: "Cargando gráfico…",
-    no_history: "Aún no hay historial de 24 horas.",
+    no_history: "Aún no hay historial en este rango.",
     history_error: "No se pudo cargar el historial.",
     more_info: "Más información", connected: "Conectado",
     disconnected: "Desconectado", out_of_water: "Fuera del agua",
@@ -590,7 +590,7 @@ const I18N = {
     activate_slide: "Activer la lame", slide_code: "Code",
     feed: "Nourrir", last_reading: "Dernière mesure",
     last_24h: "dernières 24 heures", loading: "Chargement du graphique…",
-    no_history: "Pas encore d'historique sur 24 heures.",
+    no_history: "Pas encore d'historique sur cette période.",
     history_error: "Historique impossible à charger.",
     more_info: "Plus d'infos", connected: "Connecté",
     disconnected: "Déconnecté", out_of_water: "Hors de l'eau",
@@ -608,8 +608,8 @@ const I18N = {
     on: "an", off: "aus", activate_slide: "Slide aktivieren",
     slide_code: "Slide-Code", feed: "Füttern",
     last_reading: "Letzte Messung", last_24h: "letzte 24 Stunden",
-    loading: "24h-Diagramm wird geladen…",
-    no_history: "Noch kein Verlauf der letzten 24 Stunden.",
+    loading: "Diagramm wird geladen…",
+    no_history: "Noch kein Verlauf in diesem Zeitraum.",
     history_error: "Verlauf konnte nicht geladen werden.",
     more_info: "Mehr Infos", connected: "Verbunden",
     disconnected: "Getrennt", out_of_water: "Außerhalb des Wassers",
@@ -628,7 +628,7 @@ const I18N = {
     activate_slide: "Attiva lamina", slide_code: "Codice",
     feed: "Nutri", last_reading: "Ultima lettura",
     last_24h: "ultime 24 ore", loading: "Caricamento grafico…",
-    no_history: "Nessuno storico nelle ultime 24 ore.",
+    no_history: "Nessuno storico in questo intervallo.",
     history_error: "Impossibile caricare lo storico.",
     more_info: "Altre info", connected: "Connesso",
     disconnected: "Disconnesso", out_of_water: "Fuori dall'acqua",
@@ -646,7 +646,7 @@ const I18N = {
     activate_slide: "Ativar lâmina", slide_code: "Código",
     feed: "Alimentar", last_reading: "Última leitura",
     last_24h: "últimas 24 horas", loading: "Carregando gráfico…",
-    no_history: "Ainda sem histórico de 24 horas.",
+    no_history: "Ainda sem histórico neste período.",
     history_error: "Não foi possível carregar o histórico.",
     more_info: "Mais informações", connected: "Conectado",
     disconnected: "Desconectado", out_of_water: "Fora da água",
@@ -663,8 +663,8 @@ const I18N = {
     on: "aan", off: "uit", activate_slide: "Slide activeren",
     slide_code: "Slidecode", feed: "Voeren",
     last_reading: "Laatste meting", last_24h: "laatste 24 uur",
-    loading: "24u-grafiek laden…",
-    no_history: "Nog geen geschiedenis van 24 uur.",
+    loading: "Grafiek laden…",
+    no_history: "Nog geen geschiedenis in deze periode.",
     history_error: "Geschiedenis kon niet worden geladen.",
     more_info: "Meer info", connected: "Verbonden",
     disconnected: "Niet verbonden", out_of_water: "Buiten het water",
@@ -683,7 +683,7 @@ const I18N = {
     slide_code: "Kod płytki", feed: "Karmienie",
     last_reading: "Ostatni odczyt", last_24h: "ostatnie 24 godziny",
     loading: "Ładowanie wykresu…",
-    no_history: "Brak historii z ostatnich 24 godzin.",
+    no_history: "Brak historii z tego zakresu.",
     history_error: "Nie udało się wczytać historii.",
     more_info: "Więcej informacji", connected: "Połączono",
     disconnected: "Rozłączono", out_of_water: "Poza wodą",
@@ -700,8 +700,8 @@ const I18N = {
     on: "オン", off: "オフ", activate_slide: "スライドを有効化",
     slide_code: "スライドコード", feed: "給餌",
     last_reading: "最終測定", last_24h: "過去24時間",
-    loading: "24時間グラフを読み込み中…",
-    no_history: "過去24時間の履歴はまだありません。",
+    loading: "グラフを読み込み中…",
+    no_history: "この期間の履歴はまだありません。",
     history_error: "履歴を読み込めませんでした。",
     more_info: "詳細", connected: "接続中",
     disconnected: "切断", out_of_water: "水外",
@@ -718,8 +718,8 @@ const I18N = {
     on: "开", off: "关", activate_slide: "激活测试片",
     slide_code: "测试片代码", feed: "喂食",
     last_reading: "上次读数", last_24h: "过去24小时",
-    loading: "正在加载24小时图表…",
-    no_history: "过去24小时暂无历史记录。",
+    loading: "正在加载图表…",
+    no_history: "此时间范围内暂无历史记录。",
     history_error: "无法加载历史记录。",
     more_info: "更多信息", connected: "已连接",
     disconnected: "已断开", out_of_water: "离开水面",
@@ -1069,8 +1069,8 @@ function historySvg(points, min, max, accent,
   const rangeLine = (v, label) => v === null ? "" :
     `<line x1="${left}" y1="${py(v)}" x2="${w - right}" y2="${py(v)}"
        stroke="${lineColour}" stroke-width="2" stroke-dasharray="7 5"/>
-     <text x="${w - right}" y="${py(v) - 5}" fill="${lineText}" font-size="13"
-       font-weight="700" text-anchor="end">${confirmed
+     <text x="${left + 6}" y="${py(v) - 5}" fill="${lineText}" font-size="13"
+       font-weight="700" text-anchor="start">${confirmed
          ? `Your limit ${label}` : `Unconfirmed limit ${label}`} ${v}</text>`;
   const last = numeric[numeric.length - 1];
   const timeLabel = (t) => new Date(t).toLocaleTimeString(
@@ -2058,10 +2058,16 @@ class SeneyeBaseCard extends HTMLElement {
       const windowStart = windowEnd - (this._historyHours || 24) * 3600000;
       {
         const start = new Date(windowStart).toISOString();
+        // end_time must be sent: Home Assistant defaults it
+        // to one day after the start, so a 7d start without
+        // it only fetched the oldest day (usually before
+        // the integration existed) and showed no data.
+        const end = encodeURIComponent(
+          new Date(windowEnd).toISOString());
         const result = await this._hass.callApi(
           "GET",
           `history/period/${start}?filter_entity_id=${entityId}` +
-            "&minimal_response&no_attributes"
+            `&end_time=${end}&minimal_response&no_attributes`
         );
         // Unavailable/unknown rows stay as gap breaks
         // ([t, null]): the line never interpolates across
