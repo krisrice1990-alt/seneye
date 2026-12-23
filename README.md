@@ -167,10 +167,12 @@ Good to know:
   seneye.me widget this integration reads has been seen
   carrying it, so there is nothing honest to show. If a
   payload ever reports PUR, it appears as "PUR (estimated
-  by Seneye)" in %. The spectrum bars are only Seneye's
-  reported red/green/blue percentages — no reference or
-  pigment-absorption overlays are drawn or presented as
-  measured.
+  by Seneye)" in %. The spectrum graph shows Seneye's
+  reported red/green/blue percentages as bars over one
+  dashed illustrative reference overlay curve (PAR pigment
+  weighting / Lux human-sensitivity weighting), clearly
+  labelled "not measured" — the curve is never presented
+  as measured spectrum data.
 - **Kelvin 0 means darkness**, not a real 0 K: it shows
   unknown, with the reason in attributes.
 - **Zero tanks / last tank removed:** a login-proven account
@@ -415,7 +417,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.8**) so a stale cached card file
+version (**Seneye cards v0.5.9**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -508,12 +510,12 @@ entity can still be changed under it. Tiles is the default
 look; Rings/Gauges are opt-in.
 
 **Card shows Configuration error / "Custom element doesn't
-exist"?** Update to v0.5.8 or newer, restart Home Assistant,
+exist"?** Update to v0.5.9 or newer, restart Home Assistant,
 then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.8` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.9` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -797,12 +799,14 @@ separate thing.
 Plainly: Seneye sends **only** the three red/green/blue
 percentages per widget — no wavelength data — so there is no
 measured spectrum to draw, and this integration does not
-invent one. No PAR/Lux weighting shape is ever drawn or
-presented as measured; the only spectrum picture is the
-three bars, labelled PAR or Lux for the widget that actually
-supplied them. (The bar picture's entity id still ends in
-`spectrum_curve` from an earlier version, kept so existing
-dashboards keep working — the picture itself is bars.) The
+invent one. The spectrum picture is the three bars, labelled
+PAR or Lux for the widget that actually supplied them, over
+one dashed illustrative reference overlay curve (PAR pigment
+weighting / Lux human-sensitivity weighting), clearly
+labelled "not measured" — a weighting shape is never
+presented as measured data. (The picture's entity id still
+ends in `spectrum_curve` from an earlier version, kept so
+existing dashboards keep working.) The
 bars are Seneye's exact reported numbers
 (50.6% shows as 50.6, and a value over 100 rescales the
 graph instead of being clamped), nothing modelled or
@@ -845,17 +849,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.8 release** — use
+import links below are pinned to the **v0.5.9 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.8%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.9%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.8/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.9/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temperature
@@ -967,10 +971,10 @@ Assistant, so it works before you set up phone notifications.
 A second blueprint, every warning **off by default** — turn on
 only the ones you want:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.8%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_warnings.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.9%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_warnings.yaml)
 
 Or import by hand, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.8/blueprints/automation/krisrice1990-alt/seneye_warnings.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.9/blueprints/automation/krisrice1990-alt/seneye_warnings.yaml`
 
 - Fast temperature / pH change between readings (the
   temperature change number has its own °C/°F unit pick,

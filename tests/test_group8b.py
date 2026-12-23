@@ -56,14 +56,21 @@ class PurTests(unittest.TestCase):
         self.assertIsNone(web.classify_widget("PUR"))
         self.assertEqual(web.classify_widget("PAR"), "par")
 
-    def test_spectrum_svg_is_bars_no_reference_curve(self):
+    def test_spectrum_svg_bars_over_labelled_reference_curve(self):
         reading = web.SpectrumReading(
             red=50.0, green=100.0, blue=83.0, source="par"
         )
         svg = web.spectrum_svg(reading, "Tank PAR spectrum").decode()
         self.assertNotIn("PUR", svg)
-        self.assertNotIn("pigment", svg.lower())
-        self.assertNotIn("polyline", svg)
+        self.assertIn("pigment weighting", svg)
+        self.assertIn("not measured", svg)
+        self.assertIn("polyline", svg)
+        lux = web.spectrum_svg(
+            web.SpectrumReading(red=1, green=2, blue=3,
+                                source="lux"),
+            "Tank Lux spectrum").decode()
+        self.assertIn("human sensitivity", lux)
+        self.assertNotIn("pigment", lux)
         self.assertIn("50", svg)
 
 

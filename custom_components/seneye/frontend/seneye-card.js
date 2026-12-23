@@ -116,11 +116,11 @@
  *   Tap a tile for its 24h graph in-card (user-limit lines;
  *   unconfirmed suggestions draw grey and judge nothing).
  *
- * Spectrum bars are drawn in-card from the R/G/B entities:
- * three bars at exactly Seneye's reported percentages.
- * Seneye sends no wavelength data, so the bars are the
- * reported percentages only — nothing modelled, weighted
- * or interpolated, and never a measured spectrum.
+ * Spectrum graph: three bars at exactly Seneye's reported
+ * R/G/B percentages over one dashed illustrative reference
+ * overlay curve (PAR pigment / Lux human-sensitivity
+ * weighting), labelled not measured. Seneye sends no
+ * wavelength data; the bars are the only reported values.
  */
 
 const WATER = [
@@ -237,7 +237,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.8";
+const SENEYE_CARD_VERSION = "0.5.9";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -750,7 +750,7 @@ function esc(value) {
   }[c]));
 }
 
-function spectrumBarsSvg(rgb, title, note, labels) {
+function spectrumBarsSvg(rgb, title, note, labels, kind) {
   // Bars at exactly Seneye's reported percentages: label and
   // bar always agree (no rounding, no clamp — a value above
   // 100 rescales the axis). A channel Seneye did not report
@@ -790,6 +790,30 @@ function spectrumBarsSvg(rgb, title, note, labels) {
         fill="${colour}" font-size="11" font-weight="700"
         text-anchor="middle">${label} ${esc(shown)}%</text>${foot}`;
   }).join("");
+  // One curved graph, honestly: dashed illustrative
+  // reference overlay (PAR pigment weighting / Lux human
+  // sensitivity), labelled not measured. Bars are the only
+  // reported values. Mixed/unknown source: no overlay.
+  let overlay = "";
+  if (kind === "par" || kind === "lux") {
+    const weight = (x) => kind === "par"
+      ? 100 * Math.max(
+          0.95 * Math.exp(-((x - 0.16) ** 2) / 0.012),
+          Math.exp(-((x - 0.86) ** 2) / 0.008),
+          0.08 * Math.exp(-((x - 0.5) ** 2) / 0.03))
+      : 100 * Math.exp(-((x - 0.52) ** 2) / 0.045);
+    const pts = Array.from({ length: 61 }, (_, i) =>
+      `${(left + pw * i / 60).toFixed(1)},${py(weight(i / 60)).toFixed(1)}`
+    ).join(" ");
+    const label = kind === "par"
+      ? "PAR reference overlay (pigment weighting) — not measured"
+      : "Lux reference overlay (human sensitivity) — not measured";
+    overlay = `<polyline points="${pts}" fill="none"
+        stroke="#e8e8e8" stroke-width="1.6"
+        stroke-dasharray="5 3" opacity="0.65"/>
+      <text x="${w - right}" y="${top + 9}" class="tick"
+        text-anchor="end">${label}</text>`;
+  }
   const grid = [...new Set([lo, 0, 50, 100, hi])]
     .filter((pct) => pct >= lo && pct <= hi).map((pct) =>
     `<line x1="${left}" y1="${py(pct)}" x2="${w - right}" y2="${py(pct)}" class="grid"/>
@@ -798,10 +822,10 @@ function spectrumBarsSvg(rgb, title, note, labels) {
   return `<figure class="spectrum-bars">
     <figcaption>${esc(title)}</figcaption>
     <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(title)} red green blue percentages">
-      ${grid}${bars}
+      ${grid}${overlay}${bars}
     </svg>
     <p class="spectrum-note">${esc(note ||
-      "As reported by Seneye (R/G/B % only)")}</p>
+      "Reference overlay only — not measured · Bars as reported by Seneye (R/G/B % only)")}</p>
     </figure>`;
 }
 // YAML config normalisation: hand-written YAML shapes are
@@ -1565,7 +1589,8 @@ class SeneyeBaseCard extends HTMLElement {
   _spectrumAgeNote(states) {
     const measuredAts = [...new Set(states
       .map((state) => state?.measuredAt).filter(Boolean))];
-    const base = "As reported by Seneye (R/G/B % only)";
+    const base = "Reference overlay only — not measured · " +
+      "Bars as reported by Seneye (R/G/B % only)";
     // Channels measured at different times have no single
     // honest age; say so instead of ageing them all by
     // the first channel.
@@ -1623,9 +1648,15 @@ class SeneyeBaseCard extends HTMLElement {
       ? " · channels from mixed widgets (PAR + Lux), " +
         "not one spectrum"
       : "";
+    const kind = widgets.length === 1 ? widgets[0]
+      : this._demo() ? "par"
+      : (this._model() === "home" || this._model() === "pond")
+        ? "lux" : null;
     return spectrumBarsSvg(rgb, title, this._demo()
-      ? "Demo sample data — not reported by Seneye"
-      : this._spectrumAgeNote(presentStates) + mixed, labels);
+      ? "Demo sample data — not reported by Seneye · " +
+        "reference overlay only — not measured"
+      : this._spectrumAgeNote(presentStates) + mixed,
+      labels, kind);
   }
 
   // Which spectrum graphs this tank gets, titled by source

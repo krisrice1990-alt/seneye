@@ -832,7 +832,11 @@ def spectrum_svg(
     title: str = "Light spectrum",
     kind: str | None = None,
 ) -> bytes:
-    """The reported R/G/B percentages as a bar SVG image.
+    """Reported R/G/B bars over a labelled reference curve.
+
+    The dashed curve is an illustrative weighting overlay
+    (PAR pigment / Lux human sensitivity), labelled not
+    measured; it is never Seneye data.
 
     Bar heights and labels are Seneye's exact percentages
     (tester R50 G100 B83 draws bars at 50/100/83; R50.6
@@ -846,7 +850,7 @@ def spectrum_svg(
     through an image entity because HA's markdown card
     strips inline SVG.
     """
-    del kind
+    source = kind if kind in ("par", "lux") else reading.source
     width, height = 640, 320
     left, right, top, bottom = 48, 16, 36, 36
     plot_w = width - left - right
@@ -907,7 +911,40 @@ def spectrum_svg(
             f'fill="#9aa3b2" font-size="12" '
             f'text-anchor="middle">{channel.capitalize()}</text>'
         )
-    caption_text = "As reported by Seneye (R/G/B % only)"
+    # One curved graph, honestly: a dashed illustrative
+    # reference overlay (PAR pigment-absorption weighting /
+    # Lux human-sensitivity weighting), never measured data.
+    # The bars in front of it are the only reported values.
+    overlay = ""
+    if source in ("par", "lux"):
+        import math
+        def weight(x):
+            if source == "par":
+                return 100 * max(
+                    0.95 * math.exp(-((x - 0.16) ** 2) / 0.012),
+                    math.exp(-((x - 0.86) ** 2) / 0.008),
+                    0.08 * math.exp(-((x - 0.5) ** 2) / 0.03),
+                )
+            return 100 * math.exp(-((x - 0.52) ** 2) / 0.045)
+        pts = []
+        for i in range(61):
+            x = left + plot_w * i / 60
+            pts.append(f"{x:.1f},{py(weight(i / 60)):.1f}")
+        label = ("PAR reference overlay (pigment weighting)"
+                 if source == "par" else
+                 "Lux reference overlay (human sensitivity)")
+        overlay = (
+            f'<polyline points="{" ".join(pts)}" fill="none" '
+            f'stroke="#e8e8e8" stroke-width="2" '
+            f'stroke-dasharray="6 4" opacity="0.65"/>'
+            f'<text x="{width - right}" y="{top + 14}" '
+            f'fill="#c8cdd6" font-size="11" text-anchor="end">'
+            f"{label} — not measured</text>"
+        )
+    caption_text = ("Reference overlay only — not measured · "
+                    "Bars as reported by Seneye (R/G/B % only)"
+                    if overlay else
+                    "As reported by Seneye (R/G/B % only)")
     if reading.measured_at is not None:
         caption_text += (
             f" · measured {reading.measured_at.isoformat()}"
@@ -924,6 +961,7 @@ def spectrum_svg(
         f'<rect width="{width}" height="{height}" fill="#14171d"/>'
         + caption
         + "".join(grid)
+        + overlay
         + "".join(bars)
         + "</svg>"
     )

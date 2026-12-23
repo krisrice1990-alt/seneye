@@ -403,8 +403,10 @@ class WebParsingTests(unittest.TestCase):
             self.assertIn(">R 50%</text>", text)
             self.assertIn(">G 100%</text>", text)
             self.assertIn(">B 83%</text>", text)
-            self.assertIn("As reported by Seneye", text)
-            self.assertNotIn("<path", text)  # no curve line
+            self.assertIn("Bars as reported by Seneye", text)
+            self.assertIn("Reference overlay only", text)
+            self.assertIn("not measured", text)
+            self.assertIn("<polyline", text)  # labelled overlay
             for nm in ("400", "450", "550", "660", "700", "nm"):
                 self.assertNotIn(f">{nm}</text>", text)
             self.assertNotIn("<b>spectrum</b>", text)

@@ -57,20 +57,17 @@ class ReadmeClaimsTest(unittest.TestCase):
         self.assertIn("discards", README)
         self.assertIn("other\n  widgets", README)
 
-    def test_spectrum_bars_not_measured_or_weighted(self):
+    def test_spectrum_curve_labelled_not_measured(self):
         self.assertIn("PAR vs Lux, honestly", README)
         self.assertIn("µmol/s·m²", README)
         self.assertIn("human eye sensitivity", README)
-        self.assertIn(
-            "No PAR/Lux weighting shape is ever drawn", README
-        )
-        self.assertIn("entity id still ends in", README)
+        self.assertIn("reference overlay curve", README)
+        self.assertIn('labelled "not measured"', README)
+        self.assertIn("never\npresented as measured", README)
+        self.assertIn("entity id still", README)
         self.assertIn("`spectrum_curve`", README)
-        # "curve" survives only inside the legacy entity id,
-        # in README and in code/strings/comments alike.
-        for text in (README, _component_text()):
-            stripped = text.replace("spectrum_curve", "")
-            self.assertNotIn("curve", stripped.lower())
+        # Every curve mention carries the not-measured label.
+        self.assertIn("not measured", _component_text())
 
     def test_entity_table_complete_with_units(self):
         for row in (

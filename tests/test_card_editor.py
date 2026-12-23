@@ -392,16 +392,17 @@ out.demoReal = (() => {
 out.spectrum = {
   real: spectrumCard({ entities: rgbEntities }, "50")
     .includes("PAR spectrum"),
-  // Tester R50 G100 B83: bars at exactly those percentages,
-  // no generic curve and no nm axis.
+  // Tester R50 G100 B83: bars at exactly those percentages
+  // over a labelled reference overlay, no nm axis.
   bars: (() => {
     const html = spectrumCard({ entities: rgbEntities },
       { light_red: "50", light_green: "100",
         light_blue: "83" });
     return html.includes("R 50%") && html.includes("G 100%")
       && html.includes("B 83%")
-      && html.includes("As reported by Seneye")
-      && !html.includes("curve") && !html.includes(">550<");
+      && html.includes("Bars as reported by Seneye")
+      && html.includes("not measured")
+      && html.includes("polyline") && !html.includes(">550<");
   })(),
   unavailable: spectrumCard({ entities: rgbEntities }, "unavailable")
     .includes("No spectrum data yet"),
