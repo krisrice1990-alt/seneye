@@ -225,6 +225,12 @@ class BlueprintTest(unittest.TestCase):
         readme = (ROOT / "README.md").read_text()
         self.assertIn("my.home-assistant.io/redirect/blueprint_import", readme)
         self.assertIn("seneye_safety.yaml", readme)
+        # v0.5.12 trim: warnings blueprint gone, safety kept.
+        self.assertNotIn("seneye_warnings.yaml", readme)
+        self.assertTrue(BLUEPRINT.is_file())
+        self.assertFalse(
+            (BLUEPRINT.parent / "seneye_warnings.yaml").exists()
+        )
         const = (ROOT / "custom_components/seneye/const.py").read_text()
         manifest = (ROOT / "custom_components/seneye/manifest.json").read_text()
         version = re.search(r'VERSION = "([^"]+)"', const).group(1)
@@ -235,10 +241,6 @@ if __name__ == "__main__":
     unittest.main()
 
 
-WARNINGS = (
-    ROOT / "blueprints" / "automation" / "krisrice1990-alt"
-    / "seneye_warnings.yaml"
-)
 
 
 class SafetyUnitAndEmptyInputTest(unittest.TestCase):
@@ -421,89 +423,6 @@ class SafetyCutoffNeverWaitsTest(unittest.TestCase):
         self.assertEqual(self.doc["max"], 2)
 
 
-class WarningsBlueprintTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.text = WARNINGS.read_text()
-        cls.doc = yaml.load(cls.text, Loader=_Loader)
-        cls.inputs = _inputs(cls.doc["blueprint"])
-
-    def test_every_input_defined_and_used(self):
-        refs = _input_refs(
-            {k: v for k, v in self.doc.items() if k != "blueprint"}
-        )
-        self.assertEqual(refs, set(self.inputs))
-
-    def test_all_warnings_default_off(self):
-        for key in (
-            "enable_fast_change", "enable_offline",
-            "enable_light_too_long", "enable_par_too_high",
-            "enable_slide_forecast", "enable_daily_report",
-            "enable_water_change",
-        ):
-            self.assertIs(self.inputs[key]["default"], False, key)
-            self.assertIn("boolean", self.inputs[key]["selector"], key)
-
-    def test_no_switch_control_and_fail_safe(self):
-        self.assertNotIn("turn_on", self.text)
-        self.assertNotIn("turn_off", self.text)
-        self.assertIn("float(none)", self.text)
-
-    def test_slide_forecast_tiers(self):
-        triggers = {
-            t.get("id"): t for t in self.doc["triggers"] if t.get("id")
-        }
-        self.assertEqual(triggers["slide_14"]["below"], 14)
-        self.assertEqual(triggers["slide_7"]["below"], 7)
-        self.assertEqual(triggers["slide_3"]["below"], 3)
-
-    def test_readme_lists_warnings_blueprint(self):
-        readme = (ROOT / "README.md").read_text()
-        self.assertIn("seneye_warnings.yaml", readme)
-        self.assertIn("off by default", readme.lower())
-
-    def test_daily_report_judges_confirmed_limits(self):
-        # Group 7: all good requires confirmed-limit judgement;
-        # out-of-range is named, unchecked is listed.
-        for key in (
-            "temperature_safe_min", "temperature_safe_max",
-            "ph_safe_min", "ph_safe_max", "nh3_safe_max",
-            "o2_safe_min",
-        ):
-            self.assertEqual(self.inputs[key]["default"], [], key)
-        self.assertIn("out_of_range", self.text)
-        self.assertIn("not_checked", self.text)
-        self.assertIn("Out of range:", self.text)
-        self.assertIn("Not checked:", self.text)
-        self.assertIn("daily report: all good", self.text)
-        # All-good title is gated on every check.
-        title_at = self.text.index("daily report: check tank")
-        gate = self.text[title_at - 300:title_at]
-        self.assertIn("out_of_range", gate)
-        self.assertIn("not_checked", gate)
-        self.assertIn("readings_present", gate)
-        # Only confirmed limits judge; empty/unconfirmed/
-        # unavailable limits are not checked, never passed.
-        self.assertIn("'confirmed') == true", self.text)
-        self.assertIn("(not picked)", self.text)
-        self.assertIn("(unconfirmed)", self.text)
-        self.assertIn("problem sensors (none picked", self.text)
-        self.assertIn("slide days left (unavailable)", self.text)
-        self.assertIn("PAR warnings (picked PAR sensor", self.text)
-
-    def test_fast_change_unit_conversion(self):
-        unit = self.inputs["temperature_change_unit"]
-        self.assertEqual(unit["default"], "sensor")
-        tpl = self.doc["variables"]["temperature_change_warn_value"]
-        self.assertIn("raw * 9 / 5", tpl)
-        self.assertIn("raw * 5 / 9", tpl)
-        self.assertIn(
-            "temperature_change_warn_value | float", self.text
-        )
-        self.assertNotIn(
-            ">= temperature_change_warn | float", self.text
-        )
-
 
 class ReauditGroupCBlueprintTest(unittest.TestCase):
     """Unknown/expired never passes silently (simulated)."""
@@ -511,25 +430,7 @@ class ReauditGroupCBlueprintTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.safety = BLUEPRINT.read_text()
-        cls.warnings = WARNINGS.read_text()
 
-    def test_daily_unknown_problem_and_expired_slide(self):
-        # Picked-but-unknown/unavailable problem sensor is
-        # not checked, so the all-good title cannot fire.
-        self.assertIn(
-            "states(entity) in ['unknown', 'unavailable']",
-            self.warnings,
-        )
-        self.assertIn("problem sensor ", self.warnings)
-        self.assertIn("not checked)", self.warnings)
-        # Slide 0/expired is a named problem.
-        self.assertIn("slide_days <= 0", self.warnings)
-        self.assertIn(
-            "Slide expired (0 days left)", self.warnings
-        )
-        # Slide forecast wording matches below-14/7/3 triggers.
-        self.assertIn("below 14/7/3", self.warnings)
-        self.assertNotIn("Warn at 14", self.warnings)
 
     def test_safety_unknown_not_checked_in_alert_text(self):
         for text in (
@@ -554,7 +455,7 @@ class ReauditGroupCBlueprintTest(unittest.TestCase):
 
 
 class Reaudit3BlueprintTest(unittest.TestCase):
-    """Success only when ALL targets confirmed; PAR unit gate.
+    """Success only when ALL targets confirmed.
 
     Simulated/structure only: no HA runtime, so these pin the
     template gates that decide the wording, in both
@@ -587,17 +488,6 @@ class Reaudit3BlueprintTest(unittest.TestCase):
             cls.safety_doc["variables"]["safety_problems_text"],
             cls.sequence[0]["variables"]["safety_problems_text"],
         ]
-        cls.warnings = WARNINGS.read_text()
-        cls.warnings_doc = yaml.load(cls.warnings, Loader=_Loader)
-        cls.branches = {}
-        for branch in cls.warnings_doc["actions"][0]["choose"]:
-            for condition in branch["conditions"]:
-                if condition.get("condition") == "trigger":
-                    ids = condition["id"]
-                    for trigger_id in (
-                        ids if isinstance(ids, list) else [ids]
-                    ):
-                        cls.branches[trigger_id] = branch
 
     def test_success_wording_needs_every_target_desired(self):
         # All-desired means every picked target, counted
@@ -750,48 +640,6 @@ class Reaudit3BlueprintTest(unittest.TestCase):
             )
         for note in notes:
             self.assertEqual(self.safety.count(note), 2, note)
-
-    def test_par_branches_gate_on_umol_unit_like_daily(self):
-        # One shared unit check, defined once: the branches
-        # and the daily not-checked list cannot disagree.
-        check = self.warnings_doc["variables"]["par_unit_is_umol"]
-        self.assertIn(
-            "(state_attr(par_sensor, 'unit_of_measurement')"
-            " or '')[:4] == 'µmol'",
-            check,
-        )
-        self.assertEqual(self.warnings.count("[:4]"), 1)
-        for trigger_id, toggle in (
-            ("light_too_long", "enable_light_too_long"),
-            ("par_too_high", "enable_par_too_high"),
-        ):
-            conditions = str(
-                self.branches[trigger_id]["conditions"]
-            )
-            self.assertIn(
-                f"{toggle} and par_unit_is_umol", conditions
-            )
-        daily = self.branches["daily_report"]["sequence"]
-        not_checked = daily[0]["variables"]["not_checked"]
-        self.assertIn("not par_unit_is_umol", not_checked)
-        self.assertIn(
-            "PAR warnings (picked PAR sensor unit is not"
-            " µmol/s·m²)",
-            not_checked,
-        )
-        # Simulated slice check: a real PAR unit passes, a
-        # Lux unit (and missing/empty) never does.
-        for unit, expected in (
-            ("µmol/s·m²", True),
-            ("lx", False),
-            ("", False),
-            (None, False),
-        ):
-            self.assertEqual(
-                (unit or "")[:4] == "µmol", expected, unit
-            )
-        self.assertIn("Lux", self.warnings)
-        self.assertIn("never fires", self.warnings)
 
 
 class MaintenanceSafetyNotCheckedTest(unittest.TestCase):

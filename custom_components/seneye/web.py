@@ -30,8 +30,7 @@ This is an unofficial, fragile route: if Seneye changes the
 website, spectrum stops working. Every failure here is contained
 by the coordinator — core API readings are never affected, and
 the spectrum sensors simply go unavailable. Credentials come
-from the config entry (the same login the settings-backup
-snapshot holds for restore) and are never logged;
+from the config entry and are never logged;
 errors are scrubbed before they leave this module. Read-only:
 nothing on the account is ever changed.
 """
@@ -127,7 +126,6 @@ class SpectrumReading:
     kelvin_colour: str | None = None  # "#rrggbb" from Kelvin widget
     source: str = "par"  # widget the r/g/b rode in on: par/lux
     source_value: float | None = None
-    kelvin_value: float | None = None
     kelvin_measured_at: datetime | None = None
     fetched_at: datetime | None = None
     # Fetch-based tracking (coordinator): when these exact
@@ -256,10 +254,6 @@ def _normalize_allowed_url(url: str) -> str | None:
         return None
     normalized = parsed._replace(scheme="https", netloc=host)
     return normalized.geturl()
-
-
-def _is_allowed_url(url: str) -> bool:
-    return _normalize_allowed_url(url) is not None
 
 
 def username_from_url(url: str) -> str | None:
@@ -688,7 +682,6 @@ def _for_model(
             lux = replace(
                 reading.lux_reading,
                 kelvin_colour=reading.kelvin_colour,
-                kelvin_value=reading.kelvin_value,
                 kelvin_measured_at=reading.kelvin_measured_at,
                 fetched_at=reading.fetched_at,
                 lux_reading=None,
@@ -877,7 +870,6 @@ def _curve_path(points: list[tuple[float, float]]) -> str:
 def spectrum_svg(
     reading: SpectrumReading,
     title: str = "Light spectrum",
-    kind: str | None = None,
 ) -> bytes:
     """Curve through Seneye's reported B/G/R percentages.
 
@@ -886,13 +878,17 @@ def spectrum_svg(
     R50 G100 B83 draws B83, G100, R50 in that order; R50.6
     labels 50.6). A value above 100 (or below 0) rescales
     the axis so point and label still agree — never
-    clamped. A channel Seneye did not report gets no point
-    and a "not reported" label, and no curve segment is
-    drawn across it; the reported channels beside it still
-    show. ``kind`` is kept for call compatibility and
-    ignored: the title the caller passes carries the
-    source widget's name (PAR only from the PAR widget,
-    Lux only from the LUX widget). Served through an image
+    clamped. Two anchor points at the graph extremities
+    carry the reported blue value flat to the left edge
+    and the reported red value flat to the right edge (no
+    anchor on a side whose channel was not reported), and
+    the area under the curve is shaded with the same
+    blue-green-red gradient. A channel Seneye did not
+    report gets no point and a "not reported" label, and
+    no curve segment is drawn across it; the reported
+    channels beside it still show. The title the caller passes carries the source
+    widget's name (PAR only from the PAR widget, Lux only
+    from the LUX widget). Served through an image
     entity because HA's markdown card strips inline SVG.
     """
     width, height = 640, 320
@@ -925,7 +921,10 @@ def spectrum_svg(
     ]
     # Curve segments only between neighbouring reported
     # channels: a missing channel breaks the curve instead
-    # of the line implying a value for it.
+    # of the line implying a value for it. The blue/red
+    # ends anchor flat to the graph extremities at their
+    # reported values; a missing blue or red gets no
+    # anchor segment on that side.
     segments = []
     run: list[tuple[float, float]] = []
     for index, (channel, _label, _colour) in enumerate(
@@ -937,14 +936,35 @@ def spectrum_svg(
                 segments.append(run)
             run = []
         else:
+            if channel == "blue":
+                run.append((left, py(value)))
             run.append((centres[index], py(value)))
+            if channel == "red":
+                run.append((width - right, py(value)))
     if len(run) > 1:
         segments.append(run)
+    baseline = py(max(axis_lo, 0.0))
     curve = "".join(
+        f'<path class="spectrum-shade" '
+        f'd="{_curve_path(segment)} '
+        f'L {segment[-1][0]:.1f} {baseline:.1f} '
+        f'L {segment[0][0]:.1f} {baseline:.1f} Z" '
+        f'fill="url(#seneye-spectrum-gradient)" '
+        f'fill-opacity="0.28" stroke="none"/>'
         f'<path d="{_curve_path(segment)}" fill="none" '
         f'stroke="url(#seneye-spectrum-gradient)" stroke-width="3" '
         f'stroke-linecap="round"/>'
         for segment in segments
+    )
+    anchors = "".join(
+        f'<circle class="spectrum-anchor" cx="{x:.1f}" '
+        f'cy="{py(values[channel]):.1f}" r="5" '
+        f'fill="{colour}"/>'
+        for channel, x, colour in (
+            ("blue", left, "#42a5f5"),
+            ("red", width - right, "#ef5350"),
+        )
+        if values[channel] is not None
     )
     marks = []
     for index, (channel, label, colour) in enumerate(
@@ -978,32 +998,54 @@ def spectrum_svg(
             f'text-anchor="middle">{channel.capitalize()}</text>'
         )
     # Count-aware caption: never claim three points (or a
-    # connecting curve) when channels are missing.
+    # connecting curve) when channels are missing. Edge
+    # anchors are the reported blue/red values carried
+    # flat to the graph edges, never extra channels.
+    if values["blue"] is not None and values["red"] is not None:
+        anchor_text = (
+            "; edges anchor flat at the reported blue/red "
+            "values"
+        )
+    elif values["blue"] is not None:
+        anchor_text = (
+            "; left edge anchors flat at the reported blue "
+            "value"
+        )
+    elif values["red"] is not None:
+        anchor_text = (
+            "; right edge anchors flat at the reported red "
+            "value"
+        )
+    else:
+        anchor_text = ""
     reported = len(present)
     if reported == 3:
         caption_text = (
             "Seneye reports only B/G/R %; curve connects "
-            "those three reported points, not a measured "
-            "wavelength spectrum"
+            "those three reported points" + anchor_text +
+            ", not a measured wavelength spectrum"
         )
-    elif reported == 2 and segments:
+    elif reported == 2 and values["green"] is not None:
+        # Two neighbouring channels (B+G or G+R) connect;
+        # B+R with green missing must not claim a curve
+        # across it just because both edge anchors drew.
         caption_text = (
             "Seneye reports only B/G/R %; curve connects "
-            "the two reported points, not a measured "
-            "wavelength spectrum"
+            "the two reported points" + anchor_text +
+            ", not a measured wavelength spectrum"
         )
     elif reported == 2:
         caption_text = (
             "Seneye reports only B/G/R %; only the two "
             "reported points are shown, no curve across "
-            "the missing channel, not a measured "
-            "wavelength spectrum"
+            "the missing channel" + anchor_text +
+            ", not a measured wavelength spectrum"
         )
     elif reported == 1:
         caption_text = (
             "Seneye reports only B/G/R %; only the one "
-            "reported point is shown, not a measured "
-            "wavelength spectrum"
+            "reported point is shown" + anchor_text +
+            ", not a measured wavelength spectrum"
         )
     else:
         caption_text = (
@@ -1040,6 +1082,7 @@ def spectrum_svg(
         + caption
         + "".join(grid)
         + curve
+        + anchors
         + "".join(marks)
         + "</svg>"
     )
@@ -1454,10 +1497,9 @@ class SeneyeWebClient:
                     payload = await self._async_widget_payload(
                         kelvin_widget
                     )
-                    kelvin, colour, kelvin_at = parse_kelvin_point(
+                    _kelvin, colour, kelvin_at = parse_kelvin_point(
                         payload
                     )
-                    reading.kelvin_value = kelvin
                     reading.kelvin_colour = colour
                     reading.kelvin_measured_at = kelvin_at
                 except SeneyeWebError:

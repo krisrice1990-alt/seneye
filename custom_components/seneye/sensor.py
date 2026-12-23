@@ -208,18 +208,12 @@ LUX_SPECTRUM_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
 def _generic_description(key: str) -> SeneyeReadingDescription:
     """Plain sensor for a reading with no known unit or class.
 
-    PUR is the one generic key with a known meaning: Seneye's
-    own apps calculate it as a percentage. It is only created
-    if a payload actually reports it — never calculated here.
+    Created only if a payload actually reports the key —
+    never calculated or invented here. That includes PUR:
+    Seneye's own apps calculate it, no cloud payload seen
+    carries it, and if one ever does it surfaces here as a
+    plain generic reading.
     """
-    if key == "pur":
-        return SeneyeReadingDescription(
-            key=key,
-            name="PUR (estimated by Seneye)",
-            state_class=SensorStateClass.MEASUREMENT,
-            native_unit_of_measurement=PERCENTAGE,
-            precision=None,
-        )
     name = key.replace("_", " ").replace("-", " ").strip().title()
     return SeneyeReadingDescription(
         key=key,
@@ -536,11 +530,6 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
             # slide-gated; the source is labelled as reported
             # rather than presented as a direct measurement.
             attributes["source"] = "calculated by Seneye"
-        if self.entity_description.key == "pur":
-            attributes["source"] = (
-                "estimated by Seneye and reported in its "
-                "payload; not calculated by this integration"
-            )
         if reading.trend is not None:
             attributes["trend"] = reading.trend
             attributes["trend_meaning"] = (

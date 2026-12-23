@@ -486,10 +486,6 @@ def _to_bool(value: Any) -> bool | None:
     return None
 
 
-def _to_bool_or_none(value: Any) -> bool | None:
-    return _to_bool(value)
-
-
 _MIN_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc).timestamp()
 _MAX_EPOCH = datetime(2100, 12, 31, tzinfo=timezone.utc).timestamp()
 
@@ -568,9 +564,6 @@ class SeneyeDevice:
     wrong_slide: bool | None = None
     slide_serial: str | None = None
     slide_expires: datetime | None = None
-    # True only when a follow-up poll showed the new slide;
-    # None = accepted by Seneye, not yet confirmed by poll.
-    confirmed: bool | None = None
     last_experiment: datetime | None = None
     readings: dict[str, Reading] = field(default_factory=dict)
     # Cloud v2 / app model extras, present only when the payload
@@ -1904,7 +1897,7 @@ class SeneyeClient:
             active: bool | None = None
             ends: datetime | None = None
             if isinstance(payload, dict):
-                active = _to_bool_or_none(
+                active = _to_bool(
                     _get(payload, "a", "active", "is_active", "isactive")
                 )
                 ends = _to_datetime(

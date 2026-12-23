@@ -251,7 +251,9 @@ editor.setConfig({ type: "custom:seneye-card",
   entities: { temperature: "sensor.reef_temperature" } });
 out.existing = editor.events[editor.events.length - 1]
   .detail.config.entities;
-// Demo stub: hint shown, nothing auto-filled/saved.
+// Legacy saved demo:true in the editor: no demo hint or
+// tick, auto-fill fills the one real tank and the saved
+// config drops the demo flag.
 const demoEditor = document.createElement("seneye-card-editor");
 demoEditor.hass = hass;
 demoEditor.setConfig({ type: "custom:seneye-card", demo: true,
@@ -260,6 +262,9 @@ out.demo = {
   html: demoEditor.shadowRoot.innerHTML,
   changed: demoEditor.events.filter(
     (e) => e.type === "config-changed").length,
+  config: demoEditor.events.length
+    ? demoEditor.events[demoEditor.events.length - 1]
+        .detail.config : demoEditor._config,
 };
 // Slide code survives a hass re-render, focus included.
 const card = document.createElement("seneye-status-card");
@@ -281,14 +286,45 @@ out.slideCode = {
   focused: !!codeInput.focused,
   selection: codeInput.selection || null,
 };
-// Rings/gauges look: demo renders dials + trend arrows +
-// slide ring; tiles default unchanged; editor has Look pick.
+// Rings/gauges look: real entities render dials + trend
+// arrows + slide ring; tiles default unchanged; editor
+// has Look pick.
+const lookEntities = {};
+for (const key of ["temperature","ph","nh3","nh4","o2","par",
+  "lux","kelvin","light_red","light_green","light_blue",
+  "status","slide_days_left","temperature_safe_min",
+  "temperature_safe_max","ph_safe_min","ph_safe_max",
+  "nh3_safe_max","o2_safe_min"]) {
+  lookEntities[key] = `sensor.reef_${key}`;
+}
+const lookStates = { ...states,
+  "sensor.reef_temperature": { state: "25.5", attributes: {
+    unit_of_measurement: "°C", trend: 1 } },
+  "sensor.reef_ph": { state: "8.1", attributes: { trend: -1 } },
+  "sensor.reef_nh3": { state: "0.008", attributes: {} },
+  "sensor.reef_o2": { state: "7.7", attributes: {} },
+  "sensor.reef_slide_days_left": { state: "23", attributes: {} },
+  "sensor.reef_status": { state: "Connected", attributes: {} },
+  "sensor.reef_temperature_safe_min": { state: "24",
+    attributes: { confirmed: true } },
+  "sensor.reef_temperature_safe_max": { state: "27",
+    attributes: { confirmed: true } },
+  "sensor.reef_ph_safe_min": { state: "7.8",
+    attributes: { confirmed: true } },
+  "sensor.reef_ph_safe_max": { state: "8.5",
+    attributes: { confirmed: true } },
+  "sensor.reef_nh3_safe_max": { state: "0.02",
+    attributes: { confirmed: true } },
+  "sensor.reef_o2_safe_min": { state: "6.5",
+    attributes: { confirmed: true } },
+};
 for (const look of [undefined, "tiles", "rings", "gauges", "bogus"]) {
-  const demoCard = document.createElement("seneye-card");
-  demoCard.setConfig({ type: "custom:seneye-card", demo: true,
+  const lookCard = document.createElement("seneye-card");
+  lookCard.setConfig({ type: "custom:seneye-card",
+    model: "reef", entities: lookEntities,
     language: "en", ...(look ? { look } : {}) });
-  demoCard.hass = hass;
-  const html = demoCard.shadowRoot.innerHTML;
+  lookCard.hass = { ...hass, states: lookStates };
+  const html = lookCard.shadowRoot.innerHTML;
   out[`look_${look || "default"}`] = {
     dials: (html.match(/class="tile dial/g) || []).length,
     tiles: (html.match(/class="tile (good|bad|")/g) || []).length,
@@ -318,8 +354,8 @@ lookEditor.hass = hass;
 lookEditor.setConfig({ type: "custom:seneye-card", look: "rings" });
 out.lookEditor = lookEditor.shadowRoot.innerHTML
   .includes('<select id="look">');
-// Device picker: at top, fills entities from that device,
-// turns demo off.
+// Device picker: at top, fills entities from that device;
+// a legacy demo flag is dropped from the saved config.
 const devEditor = document.createElement("seneye-card-editor");
 devEditor.hass = hassMulti;
 devEditor.setConfig({ type: "custom:seneye-card", demo: true,
@@ -339,7 +375,7 @@ out.devicePick = {
   demo: devLast.demo ?? null,
   deviceId: devLast.device_id || null,
 };
-// Picking one entity in demo also turns demo off.
+// Picking one entity with a legacy demo flag drops it too.
 const pickEditor = document.createElement("seneye-card-editor");
 pickEditor.hass = hass;
 pickEditor.setConfig({ type: "custom:seneye-card", demo: true });
@@ -435,6 +471,62 @@ out.spectrum = {
     return e.shadowRoot.innerHTML.includes('id="show_spectrum"');
   })(),
 };
+// Anchors + shade: extremities anchored flat at the
+// blue/red values, gradient shade under the curve, no
+// anchor on a missing side, flat at 0 with lights off.
+// Card plot: left edge x=30, right edge x=312, B83 ->
+// cy 45.0, R50 -> cy 82.0.
+out.spectrumAnchors = (() => {
+  const count = (html, needle) => html.split(needle).length - 1;
+  const full = spectrumCard({ entities: rgbEntities },
+    { light_red: "50", light_green: "100", light_blue: "83" });
+  const noBlue = spectrumCard({ entities: rgbEntities },
+    { light_red: "50", light_green: "100",
+      light_blue: "unavailable" });
+  const noRed = spectrumCard({ entities: rgbEntities },
+    { light_red: "unavailable", light_green: "100",
+      light_blue: "83" });
+  const noGreen = spectrumCard({ entities: rgbEntities },
+    { light_red: "50", light_green: "unavailable",
+      light_blue: "83" });
+  const zero = spectrumCard({ entities: rgbEntities },
+    { light_red: "0", light_green: "0", light_blue: "0" });
+  const greenOnly = spectrumCard({ entities: rgbEntities },
+    { light_red: "unavailable", light_green: "40",
+      light_blue: "unavailable" });
+  return {
+    fullAnchors: count(full, 'class="spectrum-anchor"'),
+    fullLeft: full.includes(
+      '<circle class="spectrum-anchor" cx="30.0" cy="45.0"'),
+    fullRight: full.includes(
+      '<circle class="spectrum-anchor" cx="312.0" cy="82.0"'),
+    fullShade: count(full, 'class="spectrum-shade"'),
+    fullShadeFill: full.includes(
+      'fill="url(#seneye-spectrum-gradient)" fill-opacity="0.28"'),
+    fullCaption: full.includes(
+      "edges anchor flat at the reported blue/red values, "
+      + "not a measured wavelength spectrum"),
+    noBlueAnchors: count(noBlue, 'class="spectrum-anchor"'),
+    noBlueLeft: noBlue.includes('cx="30.0"'),
+    noBlueCaption: noBlue.includes("right edge anchors flat")
+      && !noBlue.includes("left edge anchors"),
+    noRedAnchors: count(noRed, 'class="spectrum-anchor"'),
+    noRedRight: noRed.includes('cx="312.0"'),
+    noRedCaption: noRed.includes("left edge anchors flat"),
+    noGreenAnchors: count(noGreen, 'class="spectrum-anchor"'),
+    noGreenShade: count(noGreen, 'class="spectrum-shade"'),
+    noGreenCaption: noGreen.includes(
+      "no curve across the missing channel"),
+    zeroAnchors: count(zero, 'class="spectrum-anchor"'),
+    zeroShade: count(zero, 'class="spectrum-shade"'),
+    zeroFlat: zero.includes(
+        '<circle class="spectrum-anchor" cx="30.0" cy="138.0"')
+      && zero.includes(
+        '<circle class="spectrum-anchor" cx="312.0" cy="138.0"'),
+    greenOnlyAnchor: greenOnly.includes("spectrum-anchor"),
+    greenOnlyShade: greenOnly.includes("spectrum-shade"),
+  };
+})();
 // Group 4: title from source widget, partial/exact curve,
 // measured age. Lux-only data is never titled PAR.
 out.spectrumSource = (() => {
@@ -490,7 +582,8 @@ out.spectrumSource = (() => {
   };
 })();
 // No ha-entity-picker loaded: native selects still offer a
-// place to enter every entity, and picking saves + demo off.
+// place to enter every entity, and picking saves (legacy
+// demo flag dropped).
 registry.delete("ha-entity-picker");
 const fbEditor = document.createElement("seneye-card-editor");
 fbEditor.hass = hass;
@@ -538,11 +631,12 @@ out.compactAll = (() => {
   };
 })();
 
-// ---- Group 3: demo / cross-tank / model sets ----
+// ---- Group 3: legacy demo / cross-tank / model sets ----
 // (fallback-select scenario above removed the picker element)
 registry.set("ha-entity-picker", class {});
-// Every demo card kind: DEMO badge, no alert, no buttons
-// (feed included), no history graph, no "As reported".
+// Every card kind saved with demo:true and no entities:
+// honest placeholders, no sample readings, no DEMO badge,
+// no fake status/spectrum/history.
 out.demoCards = {};
 for (const tag of ["seneye-card","seneye-readings-card",
   "seneye-light-card","seneye-status-card",
@@ -552,33 +646,40 @@ for (const tag of ["seneye-card","seneye-readings-card",
     name: "Reef Tank", language: "en",
     feed_entity: "button.feeder", feed_label: "Feed" });
   c.hass = hass;
-  // A tap / graph load in demo must not invent history.
+  // A tap / graph load with nothing picked must not invent
+  // history: it says the entity is not picked.
   c._toggleHistory("temperature");
-  c._loadHistory("temperature");
   const html = c.shadowRoot.innerHTML;
   out.demoCards[tag] = {
-    badge: html.includes("DEMO — sample"),
-    alert: html.includes('class="alert"'),
-    buttons: html.includes("data-feed") ||
-      html.includes("data-maintenance") ||
-      html.includes("data-activate") ||
-      html.includes('id="slide-code"'),
-    asReported: html.includes("As reported by Seneye"),
-    history: html.includes("last 24 hours") ||
-      html.includes('class="history"') ||
-      html.includes("data-graph-reading"),
-    lightTile: html.includes('data-key="light"'),
-    parTile: html.includes('data-key="par"'),
-    luxSpectrum: html.includes("Lux spectrum"),
-    demoSpectrumNote: html.includes(
-      "Demo sample data — not reported by Seneye"),
-    statusPill: html.includes('class="pill good"'),
-    lightSection: html.includes(
-      '<div class="section">Light</div>'),
+    badge: html.includes("DEMO"),
+    sampleValues: [">25.6<", ">12400<", ">16500<", ">182<"]
+      .some((v) => html.includes(v)),
+    emptyNote: html.includes("No Seneye entities picked yet"),
+    placeholder: html.includes("entity not picked"),
+    statusPillGood: html.includes('class="pill good"'),
+    spectrumNote: html.includes("Demo sample data"),
+    feedReason: html.includes("entity not found (button.feeder)"),
   };
 }
-// Demo editor forces a device pick; a real editor offers no
-// demo tick to turn on over real entities.
+// Stub configs (card picker preview): no demo flag, no
+// entities, honest name; preview renders placeholders.
+out.stubConfigs = {};
+for (const tag of ["seneye-card","seneye-readings-card",
+  "seneye-light-card","seneye-status-card",
+  "seneye-compact-card","seneye-graph-card"]) {
+  const cls = registry.get(tag);
+  const stub = cls.getStubConfig();
+  const c = document.createElement(tag);
+  c.setConfig({ type: `custom:${tag}`, ...stub });
+  c.hass = hass;
+  out.stubConfigs[tag] = {
+    stub,
+    emptyNote: c.shadowRoot.innerHTML.includes(
+      "No Seneye entities picked yet"),
+    badge: c.shadowRoot.innerHTML.includes("DEMO"),
+  };
+}
+// Legacy demo editor: no demo tick; a real editor neither.
 out.demoEditor = {
   html: demoEditor.shadowRoot.innerHTML,
   demoTick: demoEditor.shadowRoot.innerHTML.includes('id="demo"'),
@@ -1784,7 +1885,7 @@ function scenario({ haMarker, readyState }) {
     },
     document: {
       readyState,
-      currentScript: { src: "file:///demo/seneye-card.js" },
+      currentScript: { src: "file:///standalone/seneye-card.js" },
       createElement: () => ({}),
       querySelector: (sel) =>
         haMarker && sel === "home-assistant" ? {} : null,
@@ -1801,10 +1902,11 @@ function scenario({ haMarker, readyState }) {
 console.log(JSON.stringify({
   // HA page, frontend still booting: no define, no timeout.
   haBooting: scenario({ haMarker: true, readyState: "complete" }),
-  // Plain demo page: defines without waiting.
-  demo: scenario({ haMarker: false, readyState: "complete" }),
-  // Demo page still parsing: defines at DOMContentLoaded.
-  demoLoading: scenario({ haMarker: false, readyState: "loading" }),
+  // Plain standalone page: defines without waiting.
+  standalone: scenario({ haMarker: false, readyState: "complete" }),
+  // Standalone page still parsing: defines at DOMContentLoaded.
+  standaloneLoading: scenario(
+    { haMarker: false, readyState: "loading" }),
 }));
 """
 
@@ -1888,18 +1990,26 @@ class CardEditorTests(unittest.TestCase):
                 self.assertIsNone(result["reopenEntity"])
                 self.assertEqual(result["reopenCleared"], [first_key])
 
-    def test_demo_stub_hint_and_no_autofill(self):
-        self.assertIn("Demo data is on", self.out["demo"]["html"])
-        self.assertIn("Pick your Seneye device",
-                      self.out["demo"]["html"])
-        self.assertEqual(self.out["demo"]["changed"], 0)
+    def test_legacy_demo_editor_autofills_no_demo_tick(self):
+        html = self.out["demo"]["html"]
+        self.assertNotIn("Demo data is on", html)
+        self.assertNotIn('id="demo"', html)
+        self.assertIn("Pick your Seneye device", html)
+        # One real tank: auto-fill saved its entities and
+        # dropped the legacy demo flag.
+        self.assertGreaterEqual(self.out["demo"]["changed"], 1)
+        config = self.out["demo"]["config"]
+        self.assertNotIn("demo", config)
+        self.assertEqual(
+            config["entities"]["temperature"],
+            "sensor.reef_temperature")
 
     def test_slide_code_survives_rerender(self):
         self.assertEqual(self.out["slideCode"]["value"], "ABC123")
         self.assertTrue(self.out["slideCode"]["focused"])
         self.assertEqual(self.out["slideCode"]["selection"], [3, 3])
 
-    def test_define_timing_ha_vs_demo(self):
+    def test_define_timing_ha_vs_standalone(self):
         proc = subprocess.run(
             ["node", "-e", DEFINE_HARNESS, str(CARD_JS)],
             capture_output=True, text=True, timeout=30,
@@ -1910,10 +2020,10 @@ class CardEditorTests(unittest.TestCase):
         self.assertFalse(out["haBooting"]["before"])
         self.assertFalse(out["haBooting"]["after"])
         self.assertEqual(out["haBooting"]["timers"], [])
-        # Demo pages define without <home-assistant>.
-        self.assertTrue(out["demo"]["before"])
-        self.assertFalse(out["demoLoading"]["before"])
-        self.assertTrue(out["demoLoading"]["after"])
+        # Standalone pages define without <home-assistant>.
+        self.assertTrue(out["standalone"]["before"])
+        self.assertFalse(out["standaloneLoading"]["before"])
+        self.assertTrue(out["standaloneLoading"]["after"])
 
     def test_rings_gauges_look(self):
         # Default + explicit tiles + bogus: tiles, no dials,
@@ -1927,7 +2037,7 @@ class CardEditorTests(unittest.TestCase):
             self.assertGreater(self.out[key]["dials"], 0, key)
             self.assertTrue(self.out[key]["slideRing"], key)
             self.assertFalse(self.out[key]["slideBar"], key)
-            # Demo never judges: no red dial from sample data.
+            # In-limit real readings: no red dial.
             self.assertFalse(self.out[key]["badDial"], key)
             self.assertTrue(self.out[key]["trendUp"], key)
             self.assertTrue(self.out[key]["trendDown"], key)
@@ -1951,18 +2061,18 @@ class CardEditorTests(unittest.TestCase):
         # Light dial: real 50% of 100%.
         self.assertAlmostEqual(g["lightHalfFill"], 106.8, delta=1)
 
-    def test_device_picker_fills_entities_and_kills_demo(self):
+    def test_device_picker_fills_entities_drops_legacy_demo(self):
         pick = self.out["devicePick"]
         # Device picker is the first field, before tank name.
         self.assertTrue(pick["deviceFirst"])
         self.assertTrue(pick["hasReef"])
         # dev-other only has other_temperature: filled from
-        # that device, demo off, device remembered.
+        # that device, legacy demo dropped, device remembered.
         self.assertEqual(pick["temperature"],
                          "sensor.other_temperature")
         self.assertIsNone(pick["demo"])
         self.assertEqual(pick["deviceId"], "dev-other")
-        # Picking a single entity in demo turns demo off too.
+        # Picking a single entity drops the legacy flag too.
         self.assertNotIn("demo", self.out["demoPick"])
         self.assertEqual(
             self.out["demoPick"]["entities"]["temperature"],
@@ -1984,7 +2094,7 @@ class CardEditorTests(unittest.TestCase):
         )
         self.assertEqual(
             self.out["existing"]["ph"], "sensor.reef_ph")
-    def test_demo_does_not_hide_real_entities(self):
+    def test_legacy_demo_flag_does_not_hide_real_entities(self):
         self.assertTrue(self.out["demoReal"])
 
     def test_compact_all_metrics_show(self):
@@ -1994,29 +2104,34 @@ class CardEditorTests(unittest.TestCase):
         self.assertEqual(compact["missingItems"], 2)
         self.assertTrue(compact["missingUnavailable"])
 
-    def test_demo_badged_no_alert_buttons_history(self):
+    def test_legacy_demo_cards_show_placeholders_no_fake(self):
         for tag, result in self.out["demoCards"].items():
             with self.subTest(tag=tag):
-                self.assertTrue(result["badge"])
-                self.assertFalse(result["alert"])
-                self.assertFalse(result["buttons"])
-                self.assertFalse(result["asReported"])
-                self.assertFalse(result["history"])
-                self.assertFalse(result["statusPill"])
-                # Demo models a Reef: PAR tile, no Light tile.
-                self.assertFalse(result["lightTile"])
-                self.assertFalse(result["lightSection"])
-        light = self.out["demoCards"]["seneye-light-card"]
-        self.assertTrue(light["parTile"])
-        # No Lux spectrum duplicated from the PAR sample.
-        self.assertFalse(light["luxSpectrum"])
-        self.assertTrue(light["demoSpectrumNote"])
-        # Editor forces the device pick in demo; a real card
-        # has no demo tick to turn on over its entities.
-        self.assertTrue(self.out["demoEditor"]["demoTick"])
-        self.assertIn("Do not save it as demo",
-                      self.out["demoEditor"]["html"])
+                self.assertFalse(result["badge"])
+                self.assertFalse(result["sampleValues"])
+                self.assertTrue(result["emptyNote"])
+                self.assertTrue(result["placeholder"])
+                self.assertFalse(result["statusPillGood"])
+                self.assertFalse(result["spectrumNote"])
+        # Feed shortcut with a missing entity: disabled with
+        # the real reason on the kinds that render buttons.
+        for tag in ("seneye-card", "seneye-status-card"):
+            self.assertTrue(
+                self.out["demoCards"][tag]["feedReason"], tag)
+        # No demo tick in any editor.
+        self.assertFalse(self.out["demoEditor"]["demoTick"])
+        self.assertNotIn(
+            "Do not save it as demo",
+            self.out["demoEditor"]["html"])
         self.assertFalse(self.out["realEditorDemoTick"])
+        # Picker-preview stubs: no demo, no entities, and
+        # the preview itself is an honest placeholder.
+        for tag, result in self.out["stubConfigs"].items():
+            with self.subTest(stub=tag):
+                self.assertNotIn("demo", result["stub"])
+                self.assertNotIn("entities", result["stub"])
+                self.assertTrue(result["emptyNote"])
+                self.assertFalse(result["badge"])
 
     def test_autofill_same_device_platform_and_ties(self):
         # Several tanks, nothing picked: fill nothing.
@@ -2167,6 +2282,28 @@ class CardEditorTests(unittest.TestCase):
         self.assertTrue(src["partialOver"])
         self.assertTrue(src["partialPar"])
         self.assertTrue(src["noWidgetNeutral"])
+        # Anchors + shade in the card curve.
+        anch = self.out["spectrumAnchors"]
+        self.assertEqual(anch["fullAnchors"], 2)
+        self.assertTrue(anch["fullLeft"])
+        self.assertTrue(anch["fullRight"])
+        self.assertEqual(anch["fullShade"], 1)
+        self.assertTrue(anch["fullShadeFill"])
+        self.assertTrue(anch["fullCaption"])
+        self.assertEqual(anch["noBlueAnchors"], 1)
+        self.assertFalse(anch["noBlueLeft"])
+        self.assertTrue(anch["noBlueCaption"])
+        self.assertEqual(anch["noRedAnchors"], 1)
+        self.assertFalse(anch["noRedRight"])
+        self.assertTrue(anch["noRedCaption"])
+        self.assertEqual(anch["noGreenAnchors"], 2)
+        self.assertEqual(anch["noGreenShade"], 2)
+        self.assertTrue(anch["noGreenCaption"])
+        self.assertEqual(anch["zeroAnchors"], 2)
+        self.assertEqual(anch["zeroShade"], 1)
+        self.assertTrue(anch["zeroFlat"])
+        self.assertFalse(anch["greenOnlyAnchor"])
+        self.assertFalse(anch["greenOnlyShade"])
 
     # ---- Group 5: vanishing / all-clear (simulated) ----
 

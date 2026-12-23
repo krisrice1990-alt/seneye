@@ -21,20 +21,17 @@ from homeassistant.helpers.aiohttp_client import (
     async_create_clientsession,
     async_get_clientsession,
 )
+from homeassistant.helpers.storage import Store
 
 from .api import SeneyeClient
-from .backup import async_clear_snapshots, async_save_snapshot
 from .const import (
     CONF_EMAIL,
-    CONF_GRAPH_RANGES,
     CONF_PASSWORD,
     CONF_SPECTRUM,
     DOMAIN,
     REQUEST_TIMEOUT,
-    SERVICE_CLEAR_SETTINGS_BACKUP,
     entry_identity,
     parse_device_identifier,
-    validate_graph_ranges,
     validate_poll_interval,
     validate_spectrum,
 )
@@ -60,33 +57,45 @@ PLATFORMS = [
 ]
 
 
-async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    """Register the custom card JS and the backup-clear service.
+async def _async_purge_legacy_settings_backup(
+    hass: HomeAssistant,
+) -> None:
+    """Delete the pre-v0.5.12 settings-backup storage, if any.
 
-    The service is registered here, not per entry, so it stays
-    available after the entry is removed -- that is when deleting
-    the saved settings backup matters.
+    Older versions saved a copy of the account login and
+    settings in ``.storage/seneye.settings_backup`` so a
+    removed entry could be restored. That system is gone;
+    without this purge the saved password copy would be
+    orphaned in storage forever. Same key and version the
+    old backup module used. Idempotent (removing storage
+    that is not there is a no-op) and best-effort: a purge
+    failure logs a warning and never breaks setup.
     """
-    await async_register_card(hass)
-    if not hass.services.has_service(
-        DOMAIN, SERVICE_CLEAR_SETTINGS_BACKUP
-    ):
-
-        async def _async_clear_settings_backup(call) -> None:
-            await async_clear_snapshots(hass)
-
-        hass.services.async_register(
-            DOMAIN,
-            SERVICE_CLEAR_SETTINGS_BACKUP,
-            _async_clear_settings_backup,
+    try:
+        await Store(
+            hass, 1, f"{DOMAIN}.settings_backup"
+        ).async_remove()
+    except Exception:  # noqa: BLE001 - purge is best-effort
+        _LOGGER.warning(
+            "Could not delete the old Seneye settings backup "
+            "from Home Assistant storage; delete "
+            ".storage/seneye.settings_backup by hand"
         )
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    """Register the custom card JS; purge the legacy backup."""
+    await _async_purge_legacy_settings_backup(hass)
+    await async_register_card(hass)
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Seneye from a config entry."""
     # No-op after the first call; covers entry setups that run
-    # without async_setup having registered the card.
+    # without async_setup having registered the card. The
+    # legacy-backup purge runs here too, for the same reason.
+    await _async_purge_legacy_settings_backup(hass)
     await async_register_card(hass)
     if not getattr(entry, "unique_id", None):
         # Older/hand-made entry with no identity: assign one
@@ -182,12 +191,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Build/update the picked dashboard form in the sidebar. Fully
     # guarded inside: a dashboard failure never breaks the sensors.
     async_schedule_dashboard_sync(hass, entry, coordinator)
-    # Refresh the saved settings snapshot so removing and re-adding
-    # the entry can restore it. A backup failure never breaks setup.
-    try:
-        await async_save_snapshot(hass, entry)
-    except Exception:  # noqa: BLE001 - backup is best-effort
-        _LOGGER.warning("Could not save the Seneye settings backup")
     return True
 
 
@@ -208,15 +211,7 @@ _RELOAD_OPTION_KEYS = frozenset({
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload only when an option that needs it changed.
-
-    Every options save refreshes the settings-backup
-    snapshot first. Dashboard-only saves never reload, so
-    without this their snapshot copy stayed stale until the
-    next setup/tweak and a remove/re-add restored the old
-    dashboard picks; reload saves are covered too, in case
-    the reload itself then fails.
-    """
+    """Reload only when an option that needs it changed."""
     coordinator = getattr(entry, "runtime_data", None)
     previous = getattr(coordinator, "options_snapshot", None)
     current = dict(entry.options)
@@ -228,31 +223,6 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
             if previous.get(key) != current.get(key)
         }
         coordinator.options_snapshot = current
-    # A preset switch resets tweaks (the unconfirmed/Reef
-    # pair is the same numbers, so confirming keeps them);
-    # the coordinator still holds the old preset's tweaks
-    # until the reload, so do not serialise them under the
-    # new preset.
-    reset_tweaks = False
-    if isinstance(previous, dict) and (
-        "graph_ranges" in changed
-        or "graph_ranges_confirmed" in changed
-    ):
-        old_preset = validate_graph_ranges(
-            previous.get(CONF_GRAPH_RANGES)
-        )
-        new_preset = validate_graph_ranges(
-            current.get(CONF_GRAPH_RANGES)
-        )
-        reset_tweaks = old_preset != new_preset and {
-            old_preset, new_preset
-        } != {"unconfirmed", "reef"}
-    try:
-        await async_save_snapshot(
-            hass, entry, reset_range_tweaks=reset_tweaks
-        )
-    except Exception:  # noqa: BLE001 - backup is best-effort
-        _LOGGER.warning("Could not save the Seneye settings backup")
     if coordinator is not None and isinstance(previous, dict):
         if not (changed & _RELOAD_OPTION_KEYS):
             # Dashboard-only change: rebuild the dashboard,

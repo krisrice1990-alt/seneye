@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.11"
+VERSION = "0.5.12"
 
 def entry_identity(entry: object) -> str:
     """Stable identity prefix for device/entity unique ids.
@@ -48,8 +48,8 @@ def entry_identity(entry: object) -> str:
 # ids could already belong to a different tank; the old
 # registry entries are left for the user/HA to remove, never
 # silently reused. Parsers below accept both formats and
-# always return the exact device component, so cleanup and
-# device triggers never match by loose prefix.
+# always return the exact device component, so cleanup
+# never matches by loose prefix.
 _UNIQUE_ID_V2_PREFIX = "v2:"
 
 
@@ -238,10 +238,6 @@ def parse_entity_unique_id_any(
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"  # noqa: S105 - config key name, not a secret
 
-# Delete the saved settings backup (see backup.py). Registered in
-# async_setup so it stays available after the entry is removed.
-SERVICE_CLEAR_SETTINGS_BACKUP = "clear_settings_backup"
-
 # Readings only change every 30 minutes on the device, and Seneye's
 # API is rate-limited (exact limit undocumented; ~20 requests/hour is
 # the community-reported figure). The primary device-list call
@@ -382,8 +378,7 @@ def validate_dashboard_form(value: object) -> str:
 # nothing vanishes silently) with the suggestion values they
 # already showed, labelled unconfirmed in their names and
 # attributes, but nothing judges against them: no good/bad
-# colours, banner, gauges, device triggers or blueprint
-# alerts/cutoffs. Saving Reef/Freshwater/Off in Safety ranges
+# colours, banner, gauges or blueprint alerts/cutoffs. Saving Reef/Freshwater/Off in Safety ranges
 # is the confirmation (CONF_GRAPH_RANGES_CONFIRMED).
 CONF_GRAPH_RANGES = "graph_ranges"
 CONF_GRAPH_RANGES_CONFIRMED = "graph_ranges_confirmed"
@@ -419,11 +414,6 @@ RANGE_LINES = {
 RANGE_LINE_KEYS = tuple(
     line for lines in RANGE_LINES.values() for line in lines
 )
-# Range line key -> the reading it belongs to.
-RANGE_LINE_READING = {
-    line: reading for reading, lines in RANGE_LINES.items() for line in lines
-}
-
 # Preset suggestion values, canonical units (Celsius / pH /
 # ppm). Only the NH3 max (0.02 ppm, Seneye's own documented
 # "safe" band edge) is sourced from Seneye; the temperature,
@@ -558,128 +548,6 @@ def validate_range_value(line_key: str, value: object) -> float | None:
     return max(low, min(high, number))
 
 
-# Tweaked user-limit values, carried in the settings-backup
-# snapshot (inside its copy of the options) so removing and
-# restoring an entry brings the tweaks back too, not just the
-# preset. Shape: {"preset": <preset the tweaks were made
-# under>, "values": {device_id: {line_key: canonical value}}}.
-# Internal only: no options-flow field edits it, and a preset
-# switch resets it exactly like restore-state does.
-CONF_RANGE_TWEAKS = "range_tweaks"
-
-
-def validate_range_tweaks(value: object) -> dict:
-    """Sanitized range-tweak payload, or {} if unusable.
-
-    Every level is type-checked: a corrupt snapshot must fall
-    back to preset values, never crash setup or seed a line
-    with a nonsense type. Unknown line keys are dropped and
-    values clamped to the same bounds the number entities use.
-    Inverted min/max pairs are rejected (reset to the preset):
-    both tweaked and min >= max drops both; a single tweak
-    that crosses the preset's other line drops that tweak.
-    A restored pair must never read backwards.
-    """
-    if not isinstance(value, dict):
-        return {}
-    preset = value.get("preset")
-    values = value.get("values")
-    if preset not in GRAPH_RANGE_CHOICES or not isinstance(values, dict):
-        return {}
-    cleaned: dict[str, dict[str, float]] = {}
-    for device_id, lines in values.items():
-        if not isinstance(device_id, str) or not device_id:
-            continue
-        if not isinstance(lines, dict):
-            continue
-        device_lines: dict[str, float] = {}
-        for line_key, raw in lines.items():
-            if line_key not in RANGE_LINE_KEYS:
-                continue
-            number = validate_range_value(line_key, raw)
-            if number is not None:
-                device_lines[line_key] = number
-        values_preset = graph_range_values_preset(preset)
-        preset_values = (
-            RANGE_PRESET_VALUES[values_preset]
-            if values_preset is not None
-            else {}
-        )
-        for min_key, max_key in RANGE_LINE_PAIRS:
-            low = device_lines.get(min_key)
-            high = device_lines.get(max_key)
-            if low is not None and high is not None:
-                if low >= high:
-                    del device_lines[min_key]
-                    del device_lines[max_key]
-            elif low is not None and (
-                max_key in preset_values
-                and low >= preset_values[max_key]
-            ):
-                del device_lines[min_key]
-            elif high is not None and (
-                min_key in preset_values
-                and high <= preset_values[min_key]
-            ):
-                del device_lines[max_key]
-        if device_lines:
-            cleaned[device_id] = device_lines
-    if not cleaned:
-        return {}
-    return {"preset": preset, "values": cleaned}
-
-
-def range_tweaks_for_preset(
-    value: object, preset: str
-) -> dict[tuple[str, str], float]:
-    """Seed {(device_id, line_key): value} for a preset, or {}.
-
-    Tweaks only apply under the preset they were made under,
-    with the same unconfirmed/Reef equivalence the number
-    entities' restore-state uses (confirming the suggested
-    preset keeps its tweaks). A different preset resets them.
-    """
-    tweaks = validate_range_tweaks(value)
-    if not tweaks:
-        return {}
-    stored_preset = tweaks["preset"]
-    if stored_preset != preset and {
-        stored_preset, preset
-    } != {GRAPH_RANGES_UNCONFIRMED, "reef"}:
-        return {}
-    return {
-        (device_id, line_key): number
-        for device_id, lines in tweaks["values"].items()
-        for line_key, number in lines.items()
-    }
-
-
-def serialize_range_tweaks(
-    range_values: object, preset: str
-) -> dict:
-    """Snapshot payload from coordinator range_values, or {}."""
-    if not isinstance(range_values, dict):
-        return {}
-    values: dict[str, dict[str, float]] = {}
-    for key, raw in range_values.items():
-        if not (
-            isinstance(key, tuple)
-            and len(key) == 2
-            and isinstance(key[0], str)
-            and key[0]
-            and key[1] in RANGE_LINE_KEYS
-        ):
-            continue
-        number = validate_range_value(key[1], raw)
-        if number is not None:
-            values.setdefault(key[0], {})[key[1]] = number
-    if not values:
-        return {}
-    return validate_range_tweaks(
-        {"preset": preset, "values": values}
-    )
-
-
 # Light spectrum (red/green/blue %) from the seneye.me website.
 # The official API sends no colour data; the website dashboard
 # does, behind the normal website login. That route is unofficial
@@ -689,10 +557,6 @@ def serialize_range_tweaks(
 CONF_SPECTRUM = "spectrum"
 SPECTRUM_CHOICES = ("on", "off")
 DEFAULT_SPECTRUM = "on"
-SPECTRUM_LABELS = {
-    "on": "On (seneye.me website data)",
-    "off": "Off",
-}
 
 
 def validate_spectrum(value: object) -> str:
@@ -810,10 +674,6 @@ def validate_dashboard_card_order(value: object) -> str:
 CONF_DASHBOARD_HEADER = "dashboard_header"
 DASHBOARD_HEADER_CHOICES = ("on", "off")
 DEFAULT_DASHBOARD_HEADER = "on"
-DASHBOARD_HEADER_LABELS = {
-    "on": "On (current reading over each graph)",
-    "off": "Off (plain graph titles)",
-}
 
 
 def validate_dashboard_header(value: object) -> str:
@@ -878,7 +738,6 @@ CONF_DASHBOARD_LONG_TERM_STATS = "dashboard_long_term_stats"
 CONF_DASHBOARD_TANK_COMPARE = "dashboard_tank_compare"
 CONF_DASHBOARD_BIG_SPECTRUM = "dashboard_big_spectrum"
 DASHBOARD_TOGGLE_CHOICES = ("on", "off")
-DASHBOARD_TOGGLE_LABELS = {"on": "On", "off": "Off"}
 # Toggle key -> default. Standard presentations on;
 # 30-day trends and tank compare opt-in.
 DASHBOARD_TOGGLE_DEFAULTS = {

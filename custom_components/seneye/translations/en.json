@@ -10,7 +10,6 @@
       "invalid_auth": "Seneye rejected that email or password. Use the same login as seneye.me.",
       "invalid_response": "The Seneye cloud answered with something unexpected. Try again in a few minutes.",
       "no_devices": "That account has no Seneye devices yet. The entry will keep retrying until a monitor is added in the Seneye app or on seneye.me.",
-      "restore_mismatch": "The saved settings do not match that account, so they were not restored. Enter your Seneye login to set up manually.",
       "unknown": "Something went wrong. Try again.",
       "invalid_email": "Enter a valid email address.",
       "empty_password": "Enter your Seneye password."
@@ -28,7 +27,7 @@
           "email": "Email",
           "password": "Password"
         },
-        "description": "Enter your Seneye account login (the same as seneye.me). Your monitor should be uploading through a Seneye Web Server or the Seneye app; an account with no monitor yet is accepted and keeps retrying until one appears. While the entry is set up, your login and settings (including tweaked user limits) are also saved as a restore backup in Home Assistant storage; removing the entry does not delete that backup — see the README for how to clear it for all accounts.",
+        "description": "Enter your Seneye account login (the same as seneye.me). Your monitor should be uploading through a Seneye Web Server or the Seneye app; an account with no monitor yet is accepted and keeps retrying until one appears.",
         "title": "Add Seneye account"
       },
       "reconfigure": {
@@ -36,24 +35,8 @@
           "email": "Email",
           "password": "Password"
         },
-        "description": "Change the Seneye account email or password. Leave password blank to keep the current password. Your devices and entities stay the same. Changing the email deletes the saved settings backup for the old account; a fresh backup is saved under the new email. Warning: changing to a different account replaces the tanks — devices/entities for tanks not on the new account are removed after two successful polls without them.",
+        "description": "Change the Seneye account email or password. Leave password blank to keep the current password. Your devices and entities stay the same. Warning: changing to a different account replaces the tanks — devices/entities for tanks not on the new account are removed after two successful polls without them.",
         "title": "Reconfigure Seneye account"
-      },
-      "restore_menu": {
-        "title": "Saved Seneye settings found",
-        "menu_options": {
-          "restore": "Restore saved settings",
-          "user_new": "Set up a new account",
-          "clear_backup": "Delete saved settings for ALL accounts"
-        },
-        "description": "Saved settings from removed Seneye entries are kept in Home Assistant storage, including the saved login for each account. Deleting saved settings deletes the backups for ALL accounts, not just one."
-      },
-      "restore": {
-        "title": "Restore Seneye settings",
-        "description": "Saved settings from a removed Seneye entry, kept in Home Assistant storage. Restoring reconnects with the saved login and brings back every option — dashboard, card look, readings, graphs, safety ranges and tweaked user limits — with no password to retype.",
-        "data": {
-          "restore_choice": "Saved account"
-        }
       }
     }
   },
@@ -177,29 +160,6 @@
     },
     "error": {
       "invalid_option": "That pick is not one of the offered choices. Pick a listed value and save again."
-    }
-  },
-  "device_automation": {
-    "trigger_type": {
-      "disconnected": "Tank disconnected",
-      "out_of_water": "Tank out of water",
-      "wrong_slide": "Wrong slide in tank",
-      "slide_expired": "Slide expired",
-      "stale_readings": "Readings gone stale",
-      "slide_days_low": "Slide days left below 7",
-      "temperature_safe_min_crossed": "Temperature below your limit min",
-      "temperature_safe_max_crossed": "Temperature above your limit max",
-      "ph_safe_min_crossed": "pH below your limit min",
-      "ph_safe_max_crossed": "pH above your limit max",
-      "nh3_safe_max_crossed": "Ammonia (NH3) above your limit max",
-      "o2_safe_min_crossed": "Oxygen (O2) below your limit min"
-    }
-  },
-  "services": {
-    "clear_settings_backup": {
-      "name": "Clear settings backups (all accounts)",
-      "description": "Delete the saved Seneye settings backups for ALL accounts from Home Assistant storage, including each saved login, options and tweaked user limits. Removing a config entry does not delete its backup, so run this after removing entries to remove their settings for good. While an entry is set up, its backup is saved again.",
-      "fields": {}
     }
   },
   "issues": {

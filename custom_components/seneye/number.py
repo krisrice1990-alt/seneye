@@ -13,10 +13,7 @@ attributes, so a restart or a unit change keeps the tweak, but
 picking a different preset in options resets every line to that
 preset. Storing them in config entry options instead would
 reload the whole entry on every tweak (the options update
-listener), which is why restore-state is used. Each tweak
-(and each restore) also refreshes the settings-backup
-snapshot, whose copy of the options carries the tweaks, so
-removing and restoring the entry brings them back too.
+listener), which is why restore-state is used.
 """
 
 from __future__ import annotations
@@ -33,7 +30,6 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .api import SeneyeDevice
-from .backup import async_save_snapshot
 from .const import (
     CONF_CONCENTRATION_UNIT,
     CONF_GRAPH_RANGES,
@@ -92,8 +88,7 @@ async def async_setup_entry(
 
     def build(device: SeneyeDevice) -> list[NumberEntity]:
         # Standard water limit settings up front and visible
-        # (so device triggers and the device page are
-        # complete from the start).
+        # (so the device page is complete from the start).
         entities = []
         for reading_key, line_keys in RANGE_LINES.items():
             for line_key in line_keys:
@@ -195,7 +190,7 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         # Restore payload: canonical value + preset it was set
         # under. A different preset on restore means reset.
-        # Provenance rides along so cards/blueprints/triggers
+        # Provenance rides along so cards/blueprints
         # can refuse to judge an unconfirmed suggestion.
         return {
             "canonical_value": self._canonical(),
@@ -203,25 +198,6 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
                 self._preset, self._confirmed, self._line_key
             ),
         }
-
-    async def _async_refresh_backup(self) -> None:
-        """Refresh the settings-backup snapshot after a tweak.
-
-        Best-effort: the tweak itself already applied (and
-        restore-state keeps it across restarts), so a backup
-        failure only warns. Skipped when the entity is not in
-        Home Assistant yet or the coordinator has no entry.
-        """
-        hass = getattr(self, "hass", None)
-        entry = getattr(self.coordinator, "entry", None)
-        if hass is None or entry is None:
-            return
-        try:
-            await async_save_snapshot(hass, entry)
-        except Exception:  # noqa: BLE001 - backup is best-effort
-            _LOGGER.warning(
-                "Could not save the Seneye settings backup"
-            )
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -253,11 +229,6 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
         set_range_value(
             self.coordinator, self._device_id, self._line_key, restored
         )
-        # The restored tweak may be newer than the backup
-        # snapshot (e.g. it was made before tweaks were
-        # carried in the snapshot): refresh it now.
-        await self._async_refresh_backup()
-
     def _pending_pair_restores(self) -> dict:
         """Joint min/max restore state, shared via coordinator.
 
@@ -287,7 +258,7 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
         values are known. A valid pair is preserved whole;
         an inverted/equal pair is rejected whole, back to
         the values in place before the restore (preset or
-        backup-seeded), never half-applied. A single line
+        never half-applied. A single line
         whose sibling never restores stays unapplied if it
         would cross the current sibling. The decision is
         made synchronously before any await, so entities
@@ -359,7 +330,6 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
                     "invert; resetting both lines to the "
                     "values in place before the restore"
                 )
-                await self._async_refresh_backup()
                 return
             set_range_value(
                 self.coordinator, self._device_id, min_key, low
@@ -367,7 +337,6 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
             set_range_value(
                 self.coordinator, self._device_id, max_key, high
             )
-            await self._async_refresh_backup()
             return
         # Only one line of the pair has restored so far.
         sibling_key = max_key if self._line_key == min_key else min_key
@@ -398,7 +367,6 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
         set_range_value(
             self.coordinator, self._device_id, self._line_key, restored
         )
-        await self._async_refresh_backup()
 
     async def async_set_native_value(self, value: float) -> None:
         canonical = to_canonical(
@@ -440,4 +408,3 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
                     (self._device_id, min_key, max_key), None
                 )
         self.async_write_ha_state()
-        await self._async_refresh_backup()

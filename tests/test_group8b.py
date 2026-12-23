@@ -198,7 +198,7 @@ class ShippedFileTests(unittest.TestCase):
 
     def test_blueprint_ha_version_aligned(self):
         hacs = json.loads(self.read("hacs.json"))
-        for name in ("seneye_safety.yaml", "seneye_warnings.yaml"):
+        for name in ("seneye_safety.yaml",):
             text = self.read(
                 "blueprints", "automation",
                 "krisrice1990-alt", name,

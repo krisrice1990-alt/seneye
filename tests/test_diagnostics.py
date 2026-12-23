@@ -99,39 +99,33 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class DiagnosticsBackupTruthTests(unittest.TestCase):
-    """Group 7: diagnostics must not repeat the false claim
-    that credentials live in the config entry only."""
+class DiagnosticsCredentialsTruthTests(unittest.TestCase):
+    """v0.5.12: credentials live in the config entry only;
+    no settings-backup section in the payload."""
 
-    def test_credentials_text_names_backup_and_clear(self):
+    def test_credentials_text_config_entry_only(self):
         payload = diagnostics.build_diagnostics_payload(
-            integration_version="0.5.11",
+            integration_version="0.5.12",
             home_assistant_version=None,
             config_data={"email": "a@b.example", "password": "hunter2"},
             config_options={},
             snapshot={},
-            backup_account_count=2,
-            backup_saved_for_this_account=True,
         )
         credentials = payload["integration"]["credentials"]
-        self.assertIn("settings-backup", credentials)
-        self.assertIn("survives entry removal", credentials)
-        self.assertIn("clear_settings_backup", credentials)
-        self.assertIn("all accounts", credentials)
-        self.assertNotIn("config entry and redacted", credentials)
-        backup = payload["settings_backup"]
-        self.assertEqual(backup["saved_accounts"], 2)
-        self.assertIs(backup["saved_for_this_account"], True)
-        self.assertIn("not included", backup["contents"])
+        self.assertIn("config entry", credentials)
+        self.assertNotIn("settings-backup", credentials)
+        self.assertNotIn("clear_settings_backup", credentials)
+        self.assertNotIn("settings_backup", payload)
         text = json.dumps(payload)
         self.assertNotIn("a@b.example", text)
         self.assertNotIn("hunter2", text)
 
 
+
 class DiagnosticsRangeTweaksTests(unittest.TestCase):
     def test_range_tweaks_summarized_without_device_ids(self):
         payload = diagnostics.build_diagnostics_payload(
-            integration_version="0.5.11",
+            integration_version="0.5.12",
             home_assistant_version=None,
             config_data={"email": "a@b.example", "password": "hunter2"},
             config_options={

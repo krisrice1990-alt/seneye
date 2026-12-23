@@ -1,7 +1,7 @@
-"""Group 7 README/strings truth tests (grep-level, simulated).
+"""README/strings truth tests (grep-level, simulated).
 
 These pin the claims the audit found false so they cannot
-creep back: backup disclosure, one-request wording, history,
+creep back: credential storage, one-request wording, history,
 spectrum curve vs measured wavelength spectrum, maintenance
 duration, entity table, manual ZIP layout, blueprint pin.
 """
@@ -27,20 +27,24 @@ def _component_text():
 
 
 class ReadmeClaimsTest(unittest.TestCase):
-    def test_backup_section_truth(self):
-        self.assertIn("Settings backup and restore", README)
+    def test_credential_storage_truth(self):
+        # v0.5.12 trim: no settings backup/restore system.
+        # The login lives in the config entry, and the old
+        # backup copy is deleted on first setup.
+        self.assertIn("Where your login is stored", README)
         self.assertIn(".storage/seneye.settings_backup", README)
-        self.assertIn("email and password", README)
-        self.assertIn(
+        self.assertIn("deletes that", README)
+        self.assertIn("no separate settings backup", README)
+        self.assertNotIn("Settings backup and restore", README)
+        self.assertNotIn("seneye.clear_settings_backup", README)
+        self.assertNotIn(
             "Removing the integration entry does not delete",
             README,
         )
-        self.assertIn("seneye.clear_settings_backup", README)
-        self.assertIn("ALL accounts", README)
-        self.assertIn("tweaked user-limit", README)
-        # The false claim is gone everywhere.
-        self.assertNotIn("config entry only", README)
-        self.assertNotIn("config entry only", _component_text())
+        component = _component_text()
+        self.assertNotIn("clear_settings_backup", component)
+        self.assertNotIn("Restore saved settings", component)
+
 
     def test_one_request_claim_corrected(self):
         self.assertNotIn("one request covers every tank", README)
@@ -121,23 +125,25 @@ class ReadmeClaimsTest(unittest.TestCase):
             README.count("confirmed readings, the"), 1
         )
 
-    def test_clear_strings_plural_all_accounts(self):
+    def test_strings_have_no_backup_or_trigger_keys(self):
         strings = json.loads((COMPONENT / "strings.json").read_text())
         en = json.loads(
             (COMPONENT / "translations" / "en.json").read_text()
         )
         self.assertEqual(strings, en)
-        service = strings["services"]["clear_settings_backup"]
-        self.assertIn("all accounts", service["name"])
-        self.assertIn("ALL accounts", service["description"])
-        menu = strings["config"]["step"]["restore_menu"]
-        self.assertIn(
-            "ALL accounts", menu["menu_options"]["clear_backup"]
+        self.assertNotIn("services", strings)
+        self.assertNotIn("device_automation", strings)
+        steps = strings["config"]["step"]
+        self.assertNotIn("restore", steps)
+        self.assertNotIn("restore_menu", steps)
+        self.assertNotIn(
+            "restore_mismatch", strings["config"]["error"]
         )
-        self.assertIn("ALL accounts", menu["description"])
-        # Setup itself discloses the backup.
-        user = strings["config"]["step"]["user"]["description"]
-        self.assertIn("restore backup", user)
+        # Setup text makes no backup claim.
+        user = steps["user"]["description"]
+        self.assertNotIn("backup", user.lower())
+        reconfigure = steps["reconfigure"]["description"]
+        self.assertNotIn("backup", reconfigure.lower())
 
 
 if __name__ == "__main__":
@@ -157,13 +163,13 @@ class ReauditGroupCReadmeTest(unittest.TestCase):
             "no warning\nbanner or alert strip", README
         )
 
-    def test_nh3_axis_floor_and_trigger_wording(self):
+    def test_nh3_axis_floor_wording(self):
         self.assertIn("0.01 floor", README)
         self.assertIn("max\n  tweaked to 0", README)
         self.assertNotIn(
             "that is what creates the\nsettings", README
         )
-        self.assertIn("exist\nbefore confirmation", README)
+        self.assertIn("unconfirmed suggestion", README)
 
     def test_zero_device_troubleshooting_and_429(self):
         self.assertNotIn(
@@ -179,8 +185,10 @@ class ReauditGroupCReadmeTest(unittest.TestCase):
         self.assertNotIn("(or light upgrade) only", README)
         self.assertIn("light upgrade on a Home/Pond is unproven", README)
 
-    def test_slide_forecast_below_and_daily_all_good(self):
-        self.assertIn("forecast below 14, 7 and 3", README)
-        self.assertNotIn("forecast at 14, 7 and 3", README)
-        self.assertIn("known to be off", README)
-        self.assertIn("expired\n  slide (0 days)", README)
+    def test_warnings_blueprint_and_triggers_gone(self):
+        # v0.5.12 trim: safety blueprint only, no device
+        # triggers section.
+        self.assertNotIn("seneye_warnings.yaml", README)
+        self.assertNotIn("Extra warnings blueprint", README)
+        self.assertNotIn("### Device triggers", README)
+        self.assertIn("seneye_safety.yaml", README)

@@ -4,12 +4,8 @@ Settings -> Devices & services -> Seneye -> three-dot menu
 -> Download diagnostics. The account email and password are always
 redacted, including where they might appear inside an error message
 or a URL. The payload states plainly where credentials live: the
-config entry and the settings-backup snapshot in Home Assistant
-storage, which survives entry removal until cleared for all
-accounts (see backup.py). Only the snapshot count and whether
-this account has one are reported, never its contents. The
-payload builder is a pure function so redaction is unit-testable
-without Home Assistant.
+config entry. The payload builder is a pure function so redaction
+is unit-testable without Home Assistant.
 """
 
 from __future__ import annotations
@@ -77,8 +73,6 @@ def build_diagnostics_payload(
     config_data: dict[str, Any],
     config_options: dict[str, Any],
     snapshot: dict[str, Any],
-    backup_account_count: int | None = None,
-    backup_saved_for_this_account: bool | None = None,
 ) -> dict[str, Any]:
     """Build the diagnostics payload from plain data, credentials out."""
     email = config_data.get(CONF_EMAIL)
@@ -86,9 +80,11 @@ def build_diagnostics_payload(
     password = config_data.get(CONF_PASSWORD)
     password = password if isinstance(password, str) else None
 
-    # Tweaked user limits are keyed by device id in the
-    # options copy; diagnostics are meant to be shared, so
-    # only the preset and counts are reported, never ids.
+    # A pre-v0.5.12 entry restored from the old settings
+    # backup can still carry tweaked user limits keyed by
+    # device id in its options; diagnostics are meant to be
+    # shared, so only the preset and counts are reported,
+    # never ids.
     options = dict(config_options)
     tweaks = options.get("range_tweaks")
     if isinstance(tweaks, dict):
@@ -124,23 +120,10 @@ def build_diagnostics_payload(
             "version": integration_version,
             "home_assistant_version": home_assistant_version,
             "credentials": (
-                "account email and password are stored in the config "
-                "entry and in the settings-backup snapshot in Home "
-                "Assistant storage (.storage/seneye.settings_backup), "
-                "which survives entry removal until cleared for all "
-                "accounts with the seneye.clear_settings_backup "
-                "service or the config flow; both copies are "
-                "redacted here and never logged"
+                "account email and password are stored in the "
+                "config entry; they are redacted here and never "
+                "logged"
             ),
-        },
-        "settings_backup": {
-            "storage_key": "seneye.settings_backup",
-            "saved_accounts": backup_account_count,
-            "saved_for_this_account": (
-                backup_saved_for_this_account
-            ),
-            "contents": "not included; holds the account login, "
-            "options and tweaked user limits for restore",
         },
         "config_entry": {
             "data": redacted_data,
@@ -177,25 +160,10 @@ async def async_get_config_entry_diagnostics(
         except Exception:  # diagnostics must never fail over a version
             version = VERSION
 
-    # Backup presence only: count + this account, never contents.
-    backup_count: int | None = None
-    backup_saved: bool | None = None
-    try:
-        from .backup import async_load_snapshots, snapshot_key
-
-        snapshots = await async_load_snapshots(hass)
-        backup_count = len(snapshots)
-        backup_saved = snapshot_key(dict(entry.data)) in snapshots
-    except Exception:  # diagnostics must never fail over the backup
-        backup_count = None
-        backup_saved = None
-
     return build_diagnostics_payload(
         integration_version=version,
         home_assistant_version=getattr(hass.config, "version", None),
         config_data=dict(entry.data),
         config_options=dict(entry.options),
         snapshot=snapshot,
-        backup_account_count=backup_count,
-        backup_saved_for_this_account=backup_saved,
     )

@@ -39,14 +39,10 @@ from .api import (
 )
 from .const import (
     CONF_EMAIL,
-    CONF_GRAPH_RANGES,
     CONF_PASSWORD,
-    CONF_RANGE_TWEAKS,
     DOMAIN,
     entry_identity,
     parse_device_identifier,
-    range_tweaks_for_preset,
-    validate_graph_ranges,
 )
 from .web import (
     SeneyeWebAuthError,
@@ -138,20 +134,10 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         # so two overlapping posts would flip it twice.
         self._write_lock = asyncio.Lock()
         # Tweaked graph range line values, (device_id, line_key)
-        # -> canonical value. See ranges.py; empty = preset values.
-        # Seeded from the settings-backup snapshot's copy of the
-        # options when an entry was restored, so tweaks survive
-        # remove/re-add; the number entities' restore-state then
-        # overwrites with anything newer. A preset switch seeds
-        # nothing (tweaks reset, same as restore-state).
-        self.range_values: dict[tuple[str, str], float] = (
-            range_tweaks_for_preset(
-                entry.options.get(CONF_RANGE_TWEAKS),
-                validate_graph_ranges(
-                    entry.options.get(CONF_GRAPH_RANGES)
-                ),
-            )
-        )
+        # -> canonical value. See ranges.py; empty = preset
+        # values. The number entities' restore-state fills
+        # this in on setup, so tweaks survive restarts.
+        self.range_values: dict[tuple[str, str], float] = {}
         # Light spectrum from the seneye.me website (web.py).
         # device_id -> latest reading; empty when off/unavailable.
         self.spectrum_enabled = spectrum_enabled

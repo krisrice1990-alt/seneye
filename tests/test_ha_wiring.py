@@ -445,7 +445,6 @@ def _install_stubs():
 
 pkg = _install_stubs()
 api = importlib.import_module("seneye_pkg.api")
-backup_mod = importlib.import_module("seneye_pkg.backup")
 config_flow = importlib.import_module("seneye_pkg.config_flow")
 const = importlib.import_module("seneye_pkg.const")
 coordinator_mod = importlib.import_module("seneye_pkg.coordinator")
@@ -664,15 +663,19 @@ class WiringTests(unittest.TestCase):
         try:
             entry = FakeEntry(options={"poll_interval_minutes": "bad"})
             hass = FakeHass([entry])
+        # A pre-v0.5.12 settings-backup copy in storage.
+            hass.data["_test_store_seneye.settings_backup"] = {
+                "snapshots": {"x": {"data": dict(entry.data)}}
+            }
             self.assertTrue(asyncio.run(pkg.async_setup_entry(hass, entry)))
         finally:
             pkg.SeneyeCoordinator = original
         self.assertEqual(captured["poll_minutes"], 5)
         self.assertIsInstance(entry.runtime_data, FakeCoordinator)
-        # Setup refreshes the saved settings snapshot for restore.
-        snapshots = asyncio.run(backup_mod.async_load_snapshots(hass))
-        self.assertEqual(
-            list(snapshots), [backup_mod.snapshot_key(entry.data)]
+        # Setup purged the legacy backup storage, password
+        # copy and all; nothing is saved back.
+        self.assertNotIn(
+            "_test_store_seneye.settings_backup", hass.data
         )
         self.assertIsNotNone(entry.update_listener)
         self.assertEqual(const.validate_poll_interval(999), 30)
@@ -2421,8 +2424,8 @@ class DashboardTests(unittest.TestCase):
             manifest["dependencies"], ["frontend", "http"]
         )
         self.assertEqual(manifest["after_dependencies"], ["lovelace"])
-        self.assertEqual(manifest["version"], "0.5.11")
-        self.assertEqual(const.VERSION, "0.5.11")
+        self.assertEqual(manifest["version"], "0.5.12")
+        self.assertEqual(const.VERSION, "0.5.12")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -2468,7 +2471,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.11",
+            "/seneye-card/seneye-card.js?v=0.5.12",
         )
 
         registered = []
@@ -2521,13 +2524,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(registered[0].url_path, "/seneye-card")
         self.assertTrue(registered[0].path.endswith("frontend"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.11"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.12"]
         )
         # Lovelace module resource created for dashboards.
         self.assertEqual(
             resources.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.11"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.12"}],
         )
         # Second call: static path once per run, no duplicate
         # resource (extra-JS stub appends; real HA dedupes).
@@ -2553,11 +2556,11 @@ class DashboardTests(unittest.TestCase):
             {"id": "c", "res_type": "module",
              "url": "/hacsfiles/other/other.js"},
             {"id": "d", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.11"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.12"},
             {"id": "e", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.11"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.12"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.11"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.12"},
             {"id": "g", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=custom"},
         ])
@@ -2580,7 +2583,7 @@ class DashboardTests(unittest.TestCase):
             {"id": "a", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=0.5.1"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.11"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.12"},
         ])
         hass2b.data["lovelace"] = _Lovelace(different)
         self.assertTrue(
@@ -2590,7 +2593,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             different.updated,
             [("a", {"res_type": "module",
-                    "url": "/seneye-card/seneye-card.js?v=0.5.11"})],
+                    "url": "/seneye-card/seneye-card.js?v=0.5.12"})],
         )
         self.assertEqual(different.deleted, [])
 
@@ -4907,9 +4910,10 @@ class GraphRangeTests(unittest.TestCase):
         asyncio.run(numbers["o2_safe_min"].async_set_native_value(999))
         self.assertEqual(lines["o2_safe_min"].native_value, 20.0)
 
-    def test_number_tweak_refreshes_backup_snapshot(self):
-        # Group 7: a tweak lands in the settings backup, so
-        # remove/restore brings it back (simulated storage).
+    def test_number_tweak_writes_no_backup(self):
+        # v0.5.12: a tweak applies and persists through
+        # restore-state only; no settings-backup storage is
+        # written (simulated storage).
         _entry, coordinator, _added = self._build_sensors({})
         numbers = self._build_numbers({}, coordinator)
         hass = FakeHass()
@@ -4922,13 +4926,9 @@ class GraphRangeTests(unittest.TestCase):
         number = numbers["temperature_safe_min"]
         number.hass = hass
         asyncio.run(number.async_set_native_value(25.5))
-        snapshots = asyncio.run(
-            backup_mod.async_load_snapshots(hass)
-        )
-        saved = next(iter(snapshots.values()))
-        self.assertEqual(
-            saved["options"]["range_tweaks"]["values"],
-            {"1": {"temperature_safe_min": 25.5}},
+        self.assertEqual(number.native_value, 25.5)
+        self.assertNotIn(
+            "_test_store_seneye.settings_backup", hass.data
         )
 
     def test_number_restore_tweak_preset_switch_resets(self):
@@ -6002,49 +6002,114 @@ class SpectrumTests(unittest.TestCase):
         )
 
 
-class BackupTests(unittest.TestCase):
-    """Settings-backup snapshots (backup.py, added in v0.5.4 flow)."""
+class TrimTests(unittest.TestCase):
+    """v0.5.12 trim: backup/restore, device triggers gone.
 
-    def test_snapshot_key_matches_normalized_email(self):
-        key = backup_mod.snapshot_key({"email": " A@B.example "})
-        self.assertTrue(key)
-        self.assertEqual(
-            key, backup_mod.snapshot_key({"email": "a@b.example"})
-        )
-        self.assertEqual(backup_mod.snapshot_key({}), "")
-        self.assertEqual(backup_mod.snapshot_key({"email": 42}), "")
+    Simulated only: fake hass/storage, no live account.
+    """
 
-    def test_save_load_clear_round_trip(self):
+    def test_legacy_backup_purged_on_setup(self):
         hass = FakeHass()
-        entry = FakeEntry(
-            email="a@b.example", options={"poll_interval_minutes": 9}
+        hass.data["_test_store_seneye.settings_backup"] = {
+            "snapshots": {"x": {"data": {"email": "a@b.example"}}}
+        }
+        self.assertTrue(asyncio.run(pkg.async_setup(hass, {})))
+        self.assertNotIn(
+            "_test_store_seneye.settings_backup", hass.data
         )
+        # Idempotent: purging absent storage is a no-op.
+        self.assertTrue(asyncio.run(pkg.async_setup(hass, {})))
 
-        async def run():
-            self.assertEqual(
-                await backup_mod.async_load_snapshots(hass), {}
-            )
-            await backup_mod.async_save_snapshot(hass, entry)
-            snapshots = await backup_mod.async_load_snapshots(hass)
-            self.assertEqual(list(snapshots), [
-                backup_mod.snapshot_key(entry.data)
-            ])
-            saved = next(iter(snapshots.values()))
-            self.assertEqual(saved["data"], entry.data)
-            self.assertEqual(saved["options"], entry.options)
-            self.assertEqual(saved["unique_id"], entry.unique_id)
-            self.assertEqual(saved["title"], entry.title)
-            await backup_mod.async_clear_snapshots(hass)
-            self.assertEqual(
-                await backup_mod.async_load_snapshots(hass), {}
-            )
+    def test_purge_failure_does_not_break_setup(self):
+        class BoomStore:
+            def __init__(self, hass, version, key):
+                self.key = key
 
-        asyncio.run(run())
+            async def async_remove(self):
+                raise OSError("storage is read-only")
 
-    def test_options_save_refreshes_snapshot(self):
-        # Re-audit B12: dashboard-only options saves never
-        # reload, so the snapshot copy went stale. Every
-        # options save refreshes it now.
+        original = pkg.Store
+        pkg.Store = BoomStore
+        try:
+            hass = FakeHass()
+            with self.assertLogs(pkg._LOGGER, level="WARNING"):
+                self.assertTrue(
+                    asyncio.run(pkg.async_setup(hass, {}))
+                )
+            # Entry setup carries on too.
+            captured = {}
+
+            class FakeCoordinator:
+                def __init__(self, hass, entry, client, poll, **kw):
+                    captured["entry"] = entry
+
+                async def async_config_entry_first_refresh(self):
+                    pass
+
+                async def async_close(self):
+                    pass
+
+            original_coordinator = pkg.SeneyeCoordinator
+            pkg.SeneyeCoordinator = FakeCoordinator
+            try:
+                entry = FakeEntry()
+                hass = FakeHass([entry])
+                with self.assertLogs(pkg._LOGGER, level="WARNING"):
+                    self.assertTrue(asyncio.run(
+                        pkg.async_setup_entry(hass, entry)
+                    ))
+            finally:
+                pkg.SeneyeCoordinator = original_coordinator
+            self.assertIs(captured["entry"], entry)
+        finally:
+            pkg.Store = original
+
+    def test_backup_and_trigger_system_gone(self):
+        for name in ("backup.py", "device_trigger.py",
+                     "services.yaml"):
+            self.assertFalse((COMPONENT / name).exists(), name)
+        strings = json.loads(
+            (COMPONENT / "strings.json").read_text()
+        )
+        self.assertNotIn("services", strings)
+        self.assertNotIn("device_automation", strings)
+        self.assertFalse(hasattr(
+            const, "SERVICE_CLEAR_SETTINGS_BACKUP"
+        ))
+        flow = config_flow.SeneyeConfigFlow()
+        for step in ("async_step_restore",
+                     "async_step_restore_menu",
+                     "async_step_clear_backup"):
+            self.assertFalse(hasattr(flow, step), step)
+        # Setup registers no service.
+        registered = []
+
+        class FakeServices:
+            def has_service(self, domain, service):
+                return False
+
+            def async_register(self, domain, service, handler):
+                registered.append((domain, service))
+
+        hass = FakeHass()
+        hass.services = FakeServices()
+        self.assertTrue(asyncio.run(pkg.async_setup(hass, {})))
+        self.assertEqual(registered, [])
+
+    def test_config_flow_offers_no_restore(self):
+        # Even with a legacy backup still in storage (purge
+        # has not run yet), setup is the plain login form.
+        flow = config_flow.SeneyeConfigFlow()
+        hass = FakeHass()
+        hass.data["_test_store_seneye.settings_backup"] = {
+            "snapshots": {"x": {"data": {"email": "a@b.example"}}}
+        }
+        flow.hass = hass
+        result = asyncio.run(flow.async_step_user(None))
+        self.assertEqual(result["type"], "form")
+        self.assertEqual(result["step_id"], "user")
+
+    def test_options_listener_dashboard_vs_reload(self):
         hass = FakeHass()
         entry = FakeEntry(options={
             "dashboard_form": "compact",
@@ -6061,280 +6126,29 @@ class BackupTests(unittest.TestCase):
         )
         entry.runtime_data = coordinator
         asyncio.run(pkg._async_update_listener(hass, entry))
-        # Dashboard-only: no reload, snapshot current,
-        # tweaks carried.
+        # Dashboard-only: no reload, no backup written.
         self.assertEqual(hass.config_entries.reloads, [])
-        snapshots = asyncio.run(
-            backup_mod.async_load_snapshots(hass)
+        self.assertNotIn(
+            "_test_store_seneye.settings_backup", hass.data
         )
-        saved = next(iter(snapshots.values()))
-        self.assertEqual(
-            saved["options"]["dashboard_form"], "compact"
-        )
-        self.assertEqual(
-            saved["options"]["range_tweaks"]["values"]["1"]
-            ["temperature_safe_min"],
-            25.5,
-        )
-        # Reload option: snapshot refreshed before reload.
+        # Reload option: entry reloads.
         entry.options = {
             **entry.options, "poll_interval_minutes": 9,
         }
         asyncio.run(pkg._async_update_listener(hass, entry))
         self.assertEqual(hass.config_entries.reloads, ["entry-1"])
-        snapshots = asyncio.run(
-            backup_mod.async_load_snapshots(hass)
-        )
-        saved = next(iter(snapshots.values()))
-        self.assertEqual(
-            saved["options"]["poll_interval_minutes"], 9
-        )
-        # Preset switch: old preset's tweaks are not
-        # serialised under the new preset.
-        entry.options = {
-            **entry.options, "graph_ranges": "freshwater",
-        }
-        asyncio.run(pkg._async_update_listener(hass, entry))
-        snapshots = asyncio.run(
-            backup_mod.async_load_snapshots(hass)
-        )
-        saved = next(iter(snapshots.values()))
-        self.assertEqual(
-            saved["options"]["graph_ranges"], "freshwater"
-        )
-        self.assertNotIn("range_tweaks", saved["options"])
 
-    def test_corrupt_storage_loads_as_empty(self):
-        hass = FakeHass()
-        hass.data["_test_store_seneye.settings_backup"] = {
-            "snapshots": {"x": "junk", "y": {"data": "junk"}}
-        }
-        self.assertEqual(
-            asyncio.run(backup_mod.async_load_snapshots(hass)), {}
+    def test_generic_pur_reading_surfaces_plainly(self):
+        # No PUR special case: if a payload ever reports it,
+        # the generic fallback surfaces it as a plain
+        # reading with no invented unit.
+        description = sensor_mod._generic_description("pur")
+        self.assertEqual(description.key, "pur")
+        self.assertEqual(description.name, "Pur")
+        self.assertIsNone(
+            description.native_unit_of_measurement
         )
 
-
-class BackupGroup7Tests(unittest.TestCase):
-    """Group 7: lock, type validation, email change, tweaks.
-
-    Simulated only: fake hass/storage, no live account.
-    """
-
-    def test_validate_snapshot_refuses_corrupt_types(self):
-        good = {
-            "data": {"email": "a@b.example", "password": "hunter2"},
-            "options": {"poll_interval_minutes": 9},
-            "title": "Seneye",
-            "unique_id": "stable-id",
-        }
-        self.assertIsNotNone(backup_mod.validate_snapshot(good))
-        for raw in (
-            None,
-            "junk",
-            {**good, "data": "junk"},
-            {**good, "data": {"email": 42, "password": "hunter2"}},
-            {**good, "data": {"email": "no-at-sign", "password": "x"}},
-            {**good, "data": {"email": "a@b.example", "password": 42}},
-            {**good, "data": {"email": "a@b.example", "password": ""}},
-            {**good, "options": ["not", "a", "dict"]},
-            {**good, "options": {"x": object()}},
-            {**good, "title": 42},
-            {**good, "unique_id": 42},
-            {**good, "unique_id": ""},
-        ):
-            self.assertIsNone(
-                backup_mod.validate_snapshot(raw), repr(raw)[:80]
-            )
-        # Extra data keys are dropped, never restored.
-        cleaned = backup_mod.validate_snapshot({
-            **good,
-            "data": {**good["data"], "evil": {"nested": True}},
-        })
-        self.assertEqual(
-            set(cleaned["data"]), {"email", "password"}
-        )
-
-    def test_load_refuses_key_mismatch_and_bad_types(self):
-        hass = FakeHass()
-        entry = FakeEntry(email="a@b.example")
-        key = backup_mod.snapshot_key(entry.data)
-        hass.data["_test_store_seneye.settings_backup"] = {
-            "snapshots": {
-                # Filed under another account's key.
-                backup_mod.snapshot_key({"email": "c@d.example"}): {
-                    "data": dict(entry.data),
-                    "options": {},
-                    "title": "Seneye",
-                    "unique_id": "stable-id",
-                },
-                key: {
-                    "data": {"email": "a@b.example", "password": 42},
-                    "options": {},
-                },
-            }
-        }
-        self.assertEqual(
-            asyncio.run(backup_mod.async_load_snapshots(hass)), {}
-        )
-
-    def test_concurrent_saves_do_not_lose_accounts(self):
-        hass = FakeHass()
-
-        class SlowStore:
-            """Storage with real suspension points, so an
-            unlocked read/modify/write would lose an account."""
-
-            def __init__(self):
-                self.data = None
-
-            async def async_load(self):
-                await asyncio.sleep(0.01)
-                return copy.deepcopy(self.data)
-
-            async def async_save(self, data):
-                await asyncio.sleep(0.01)
-                self.data = copy.deepcopy(data)
-
-            async def async_remove(self):
-                await asyncio.sleep(0.01)
-                self.data = None
-
-        hass.data[backup_mod._HASS_DATA_KEY] = SlowStore()
-        first = FakeEntry(email="a@b.example", unique_id="id-a")
-        second = FakeEntry(email="c@d.example", unique_id="id-c")
-
-        async def run():
-            await asyncio.gather(
-                backup_mod.async_save_snapshot(hass, first),
-                backup_mod.async_save_snapshot(hass, second),
-            )
-            snapshots = await backup_mod.async_load_snapshots(hass)
-            self.assertEqual(len(snapshots), 2)
-            # Delete-one leaves the other account alone.
-            self.assertTrue(
-                await backup_mod.async_delete_snapshot_for_email(
-                    hass, "A@B.example"
-                )
-            )
-            snapshots = await backup_mod.async_load_snapshots(hass)
-            self.assertEqual(
-                list(snapshots),
-                [backup_mod.snapshot_key(second.data)],
-            )
-            self.assertFalse(
-                await backup_mod.async_delete_snapshot_for_email(
-                    hass, "a@b.example"
-                )
-            )
-
-        asyncio.run(run())
-
-    def test_range_tweaks_in_snapshot_and_seed(self):
-        hass = FakeHass()
-        entry = FakeEntry(options={
-            "graph_ranges": "reef",
-            "graph_ranges_confirmed": True,
-        })
-        entry.runtime_data = types.SimpleNamespace(range_values={
-            ("1", "temperature_safe_min"): 25.5,
-            ("1", "bogus_line"): 1.0,
-            ("2", "ph_safe_max"): "junk",
-            ("2", "o2_safe_min"): 999.0,  # clamped to bounds
-        })
-
-        async def run():
-            await backup_mod.async_save_snapshot(hass, entry)
-            snapshots = await backup_mod.async_load_snapshots(hass)
-            return next(iter(snapshots.values()))
-
-        saved = asyncio.run(run())
-        tweaks = saved["options"]["range_tweaks"]
-        self.assertEqual(tweaks["preset"], "reef")
-        self.assertEqual(
-            tweaks["values"],
-            {"1": {"temperature_safe_min": 25.5},
-             "2": {"o2_safe_min": 20.0}},
-        )
-        # Seeding: same preset applies, different preset resets,
-        # unconfirmed/Reef equivalence keeps tweaks.
-        self.assertEqual(
-            const.range_tweaks_for_preset(tweaks, "reef"),
-            {("1", "temperature_safe_min"): 25.5,
-             ("2", "o2_safe_min"): 20.0},
-        )
-        self.assertEqual(
-            const.range_tweaks_for_preset(tweaks, "freshwater"), {}
-        )
-        unconfirmed = {
-            "preset": "unconfirmed",
-            "values": {"1": {"temperature_safe_min": 25.5}},
-        }
-        self.assertEqual(
-            const.range_tweaks_for_preset(unconfirmed, "reef"),
-            {("1", "temperature_safe_min"): 25.5},
-        )
-        self.assertEqual(const.validate_range_tweaks("junk"), {})
-        self.assertEqual(
-            const.validate_range_tweaks(
-                {"preset": "reef", "values": {"1": {"x": 1}}}
-            ),
-            {},
-        )
-
-    def test_email_change_deletes_old_snapshot_only(self):
-        async def validate(hass, email, password):
-            return 1, None
-
-        config_flow._async_validate = validate
-        hass = FakeHass()
-        entry = FakeEntry(email="old@example.com")
-        other = FakeEntry(email="other@example.com", unique_id="id-o")
-        hass.config_entries.entries = [entry, other]
-
-        async def run():
-            await backup_mod.async_save_snapshot(hass, entry)
-            await backup_mod.async_save_snapshot(hass, other)
-            flow = config_flow.SeneyeConfigFlow()
-            flow.hass = hass
-            flow._reconfigure_entry = entry
-            result = await flow.async_step_reconfigure(
-                {"email": "new@example.com", "password": ""}
-            )
-            self.assertEqual(
-                result["reason"], "reconfigure_successful"
-            )
-            snapshots = await backup_mod.async_load_snapshots(hass)
-            # Old account gone; other account untouched. The
-            # new account's snapshot is saved by setup reload,
-            # which this simulated flow does not run.
-            self.assertEqual(
-                list(snapshots),
-                [backup_mod.snapshot_key(other.data)],
-            )
-
-        asyncio.run(run())
-
-    def test_restore_refuses_corrupt_snapshot_types(self):
-        calls = []
-
-        async def validate(hass, email, password):
-            calls.append(email)
-            return 1, None
-
-        config_flow._async_validate = validate
-        flow = config_flow.SeneyeConfigFlow()
-        flow.hass = FakeHass()
-        result = asyncio.run(
-            flow._async_restore_snapshot(
-                "whatever",
-                {
-                    "data": {"email": "a@b.example", "password": 42},
-                    "options": {},
-                },
-            )
-        )
-        self.assertEqual(result["errors"]["base"], "restore_mismatch")
-        self.assertEqual(calls, [])
 
 
 class ReauditGroupCTests(unittest.TestCase):
@@ -6348,62 +6162,6 @@ class ReauditGroupCTests(unittest.TestCase):
         config_flow._async_validate = self._validate
         config_flow._ACCOUNT_RESERVATIONS.clear()
 
-    def test_restored_range_tweaks_never_invert(self):
-        # Both tweaked, inverted/equal: pair resets.
-        for low, high in ((28.0, 25.0), (26.0, 26.0)):
-            self.assertEqual(
-                const.validate_range_tweaks({
-                    "preset": "reef",
-                    "values": {"1": {
-                        "temperature_safe_min": low,
-                        "temperature_safe_max": high,
-                        "nh3_safe_max": 0.05,
-                    }},
-                })["values"],
-                {"1": {"nh3_safe_max": 0.05}},
-            )
-        # Single tweak crossing the preset sibling drops.
-        self.assertEqual(
-            const.validate_range_tweaks({
-                "preset": "reef",
-                "values": {"1": {"ph_safe_min": 9.0}},
-            }),
-            {},
-        )
-        self.assertEqual(
-            const.validate_range_tweaks({
-                "preset": "reef",
-                "values": {"1": {"ph_safe_max": 7.0}},
-            }),
-            {},
-        )
-        # Valid shifted pair (28-29, preset 24-27) survives
-        # jointly in the backup payload too.
-        shifted = {
-            "preset": "reef",
-            "values": {"1": {
-                "temperature_safe_min": 28.0,
-                "temperature_safe_max": 29.0,
-            }},
-        }
-        self.assertEqual(
-            const.range_tweaks_for_preset(shifted, "reef"),
-            {("1", "temperature_safe_min"): 28.0,
-             ("1", "temperature_safe_max"): 29.0},
-        )
-        # Valid pair survives; seeding cannot invert either.
-        good = {
-            "preset": "reef",
-            "values": {"1": {
-                "temperature_safe_min": 25.0,
-                "temperature_safe_max": 26.0,
-            }},
-        }
-        self.assertEqual(
-            const.range_tweaks_for_preset(good, "reef"),
-            {("1", "temperature_safe_min"): 25.0,
-             ("1", "temperature_safe_max"): 26.0},
-        )
 
     def test_unique_id_legacy_kept_v2_when_ambiguous(self):
         # Unambiguous: exact legacy ids, no migration.
