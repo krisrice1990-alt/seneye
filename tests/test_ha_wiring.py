@@ -1977,7 +1977,14 @@ class DashboardTests(unittest.TestCase):
             "seneye", "entry-1", devices
         )
         cards = seneye["views"][0]["cards"]
-        self.assertEqual(len(cards), 9)
+        # 9 readings + the honest spectrum note card (no
+        # spectrum entities in this device dict: the section
+        # says why instead of silently vanishing).
+        self.assertEqual(len(cards), 10)
+        notes = [c for c in cards if c["type"] == "markdown"]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("No spectrum data yet", notes[0]["content"])
+        cards = [c for c in cards if c["type"] != "markdown"]
         # Each reading: header tile (current value) + 24h graph.
         for card in cards:
             self.assertEqual(card["type"], "vertical-stack")
@@ -2014,7 +2021,7 @@ class DashboardTests(unittest.TestCase):
         }
         self.assertEqual(
             types_seen,
-            {"vertical-stack", "statistics-graph"},
+            {"vertical-stack", "statistics-graph", "markdown"},
         )
 
     def test_card_form_custom_card_plus_history(self):
@@ -2027,9 +2034,12 @@ class DashboardTests(unittest.TestCase):
         )
         config = dashboard_mod.build_dashboard_config(
             "card", "entry-1", devices,
-            dashboard_mod.DashboardSettings.from_options(
-                {"dashboard_form": "card"}
-            ),
+            dashboard_mod.DashboardSettings.from_options({
+                "dashboard_form": "card",
+                "dashboard_gauges": "off",
+                "dashboard_slide_countdown": "off",
+                "dashboard_big_spectrum": "off",
+            }),
         )
         cards = config["views"][0]["cards"]
         card = cards[0]
@@ -2047,8 +2057,8 @@ class DashboardTests(unittest.TestCase):
         ):
             self.assertIn(key, entities)
         self.assertNotIn("spectrum_curve", entities)
-        # Group 8A: spectrum shows once by default (in-card
-        # bars); no duplicate picture or RGB history below.
+        # Big spectrum off: spectrum shows once (in-card
+        # curve); no duplicate picture or RGB history below.
         # History graphs below, plain titled.
         graphs = cards[1:]
         self.assertTrue(
@@ -2068,6 +2078,9 @@ class DashboardTests(unittest.TestCase):
             "dashboard_alert_banner": "off",
             "dashboard_range_lines": "none",
             "dashboard_graph_hours": 48,
+            "dashboard_gauges": "off",
+            "dashboard_slide_countdown": "off",
+            "dashboard_big_spectrum": "off",
         })
         config = dashboard_mod.build_dashboard_config(
             "card", "entry-1", devices, settings
@@ -2104,7 +2117,11 @@ class DashboardTests(unittest.TestCase):
         devices = self._full_devices()[:1]
         config = dashboard_mod.build_dashboard_config(
             "card", "entry-1", devices,
-            dashboard_mod.DashboardSettings.from_options({}),
+            dashboard_mod.DashboardSettings.from_options({
+                "dashboard_gauges": "off",
+                "dashboard_slide_countdown": "off",
+                "dashboard_big_spectrum": "off",
+            }),
         )
         card = config["views"][0]["cards"][0]
         self.assertEqual(card["language"], "en")
@@ -2139,6 +2156,9 @@ class DashboardTests(unittest.TestCase):
                 "dashboard_feed_entity": "button.feeder",
                 "dashboard_readings": ["o2", "temperature", "par"],
                 "dashboard_card_look": "rings",
+                "dashboard_gauges": "off",
+                "dashboard_slide_countdown": "off",
+                "dashboard_big_spectrum": "off",
             }),
         )
         card = config["views"][0]["cards"][0]
@@ -2159,9 +2179,12 @@ class DashboardTests(unittest.TestCase):
         # Unticked-everything readings = no tiles, honoured.
         config = dashboard_mod.build_dashboard_config(
             "card", "entry-1", devices,
-            dashboard_mod.DashboardSettings.from_options(
-                {"dashboard_readings": []}
-            ),
+            dashboard_mod.DashboardSettings.from_options({
+                "dashboard_readings": [],
+                "dashboard_gauges": "off",
+                "dashboard_slide_countdown": "off",
+                "dashboard_big_spectrum": "off",
+            }),
         )
         self.assertEqual(
             config["views"][0]["cards"][0]["readings"], []
@@ -2322,6 +2345,9 @@ class DashboardTests(unittest.TestCase):
             "dashboard_readings": [
                 "temperature", "light", "par", "lux", "kelvin",
             ],
+            "dashboard_gauges": "off",
+            "dashboard_slide_countdown": "off",
+            "dashboard_big_spectrum": "off",
         })
         reef = device(
             "Reef", "reef", "Seneye Reef", "3", all_keys)
@@ -2395,8 +2421,8 @@ class DashboardTests(unittest.TestCase):
             manifest["dependencies"], ["frontend", "http"]
         )
         self.assertEqual(manifest["after_dependencies"], ["lovelace"])
-        self.assertEqual(manifest["version"], "0.5.9")
-        self.assertEqual(const.VERSION, "0.5.9")
+        self.assertEqual(manifest["version"], "0.5.10")
+        self.assertEqual(const.VERSION, "0.5.10")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -2442,7 +2468,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.9",
+            "/seneye-card/seneye-card.js?v=0.5.10",
         )
 
         registered = []
@@ -2495,13 +2521,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(registered[0].url_path, "/seneye-card")
         self.assertTrue(registered[0].path.endswith("frontend"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.9"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.10"]
         )
         # Lovelace module resource created for dashboards.
         self.assertEqual(
             resources.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.9"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.10"}],
         )
         # Second call: static path once per run, no duplicate
         # resource (extra-JS stub appends; real HA dedupes).
@@ -2527,11 +2553,11 @@ class DashboardTests(unittest.TestCase):
             {"id": "c", "res_type": "module",
              "url": "/hacsfiles/other/other.js"},
             {"id": "d", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.9"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.10"},
             {"id": "e", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.9"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.10"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.9"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.10"},
             {"id": "g", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=custom"},
         ])
@@ -2554,7 +2580,7 @@ class DashboardTests(unittest.TestCase):
             {"id": "a", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=0.5.1"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.9"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.10"},
         ])
         hass2b.data["lovelace"] = _Lovelace(different)
         self.assertTrue(
@@ -2564,7 +2590,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             different.updated,
             [("a", {"res_type": "module",
-                    "url": "/seneye-card/seneye-card.js?v=0.5.9"})],
+                    "url": "/seneye-card/seneye-card.js?v=0.5.10"})],
         )
         self.assertEqual(different.deleted, [])
 
@@ -2701,6 +2727,20 @@ class DashboardTests(unittest.TestCase):
         ]
 
     def _settings(self, **options):
+        # Feature tests configure the standard extras
+        # explicitly: gauges/slide countdown/big spectrum
+        # default ON in the integration (v0.5.10), so this
+        # helper turns them off unless a test asks for them,
+        # keeping each test about the feature it names. The
+        # default-on behaviour itself is covered by
+        # test_dashboard_settings_defaults_identical and
+        # test_standard_extras_default_on.
+        for key in (
+            "dashboard_gauges",
+            "dashboard_slide_countdown",
+            "dashboard_big_spectrum",
+        ):
+            options.setdefault(key, "off")
         return dashboard_mod.DashboardSettings.from_options(options)
 
     def test_dashboard_settings_defaults_identical(self):
@@ -2714,11 +2754,11 @@ class DashboardTests(unittest.TestCase):
             dashboard_header="on",
             dashboard_range_lines="all",
             dashboard_alert_banner="on",
-            dashboard_gauges="off",
-            dashboard_slide_countdown="off",
+            dashboard_gauges="on",
+            dashboard_slide_countdown="on",
             dashboard_long_term_stats="off",
             dashboard_tank_compare="off",
-            dashboard_big_spectrum="off",
+            dashboard_big_spectrum="on",
         )
         for form in ("seneye", "compact", "grouped"):
             plain = dashboard_mod.build_dashboard_config(
@@ -2727,7 +2767,8 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(
                 plain,
                 dashboard_mod.build_dashboard_config(
-                    form, "entry-1", devices, self._settings()
+                    form, "entry-1", devices,
+                    dashboard_mod.DashboardSettings.from_options({}),
                 ),
                 form,
             )
@@ -2739,7 +2780,7 @@ class DashboardTests(unittest.TestCase):
                 form,
             )
         # Corrupt stored options fall back to the defaults.
-        corrupt = self._settings(
+        corrupt = dashboard_mod.DashboardSettings.from_options(dict(
             dashboard_graph_hours="soon",
             dashboard_cards="everything",
             dashboard_card_order="sideways",
@@ -2751,10 +2792,10 @@ class DashboardTests(unittest.TestCase):
             dashboard_long_term_stats=None,
             dashboard_tank_compare="both",
             dashboard_big_spectrum="huge",
-        )
+        ))
         self.assertEqual(corrupt, dashboard_mod.DashboardSettings())
-        # The banner is the only default extra: turning it off
-        # removes exactly the conditional cards, nothing else.
+        # Turning the banner off removes exactly the
+        # conditional cards, nothing else.
         for form in ("seneye", "compact", "grouped"):
             default = dashboard_mod.build_dashboard_config(
                 form, "entry-1", devices
@@ -3041,7 +3082,8 @@ class DashboardTests(unittest.TestCase):
             "seneye", "entry-1", plain
         )
         self.assertNotIn("conditional", str(config))
-        self.assertEqual(len(self._cards(config)), 9)
+        # 9 readings + spectrum note card.
+        self.assertEqual(len(self._cards(config)), 10)
 
     def test_dashboard_gauges_and_countdown(self):
         devices = self._full_devices()
@@ -3321,14 +3363,16 @@ class DashboardTests(unittest.TestCase):
             self.assertTrue(stacks, form)
             tiles = stacks[0]["cards"][1]["cards"]
             self.assertEqual(
-                [t["name"] for t in tiles], ["Red", "Green", "Blue"]
+                [t["name"] for t in tiles], ["Blue", "Green", "Red"]
             )
-        # Compact without big spectrum: still no spectrum cards.
+        # Compact with big spectrum off: no spectrum cards.
         config = dashboard_mod.build_dashboard_config(
-            "compact", "entry-1", devices
+            "compact", "entry-1", devices,
+            self._settings(dashboard_big_spectrum="off"),
         )
         self.assertNotIn("spectrum_curve", str(config))
-        # No spectrum entities: big pick adds nothing fake.
+        # No spectrum entities: big pick adds no fake curve,
+        # only the honest note card with the reason.
         plain = [{
             "name": "Reef",
             "entities": {
@@ -3340,7 +3384,10 @@ class DashboardTests(unittest.TestCase):
             "seneye", "entry-1", plain,
             self._settings(dashboard_big_spectrum="on"),
         )
-        self.assertEqual(len(self._cards(config)), 9)
+        self.assertEqual(len(self._cards(config)), 10)
+        self.assertIn(
+            "No spectrum data yet", str(self._cards(config))
+        )
 
     def test_dashboard_card_form_spectrum_graphs(self):
         # Group 8A: spectrum once by default. Card forms draw
@@ -3435,12 +3482,16 @@ class DashboardTests(unittest.TestCase):
         created = asyncio.run(flow.async_step_dashboard({}))
         data = created["data"]
         self.assertEqual(data["dashboard_alert_banner"], "on")
+        # Standard extras default on; trends/compare opt-in.
         for key in (
             "dashboard_gauges",
             "dashboard_slide_countdown",
+            "dashboard_big_spectrum",
+        ):
+            self.assertEqual(data[key], "on", key)
+        for key in (
             "dashboard_long_term_stats",
             "dashboard_tank_compare",
-            "dashboard_big_spectrum",
         ):
             self.assertEqual(data[key], "off", key)
         self.assertEqual(
@@ -3451,6 +3502,12 @@ class DashboardTests(unittest.TestCase):
         )
         self.assertEqual(
             const.validate_dashboard_toggle("dashboard_gauges", "junk"),
+            "on",
+        )
+        self.assertEqual(
+            const.validate_dashboard_toggle(
+                "dashboard_tank_compare", "junk"
+            ),
             "off",
         )
 
@@ -3472,6 +3529,7 @@ class DashboardTests(unittest.TestCase):
         gauges = [
             c for c in saved["views"][0]["cards"]
             if c["type"] == "gauge"
+            and "Slide countdown" not in str(c.get("name"))
         ]
         self.assertEqual(len(gauges), 4)
         temp = gauges[0]
@@ -5327,15 +5385,20 @@ class SpectrumTests(unittest.TestCase):
             [{"name": "Reef", "entities": entities}],
         )
         types = [c["type"] for c in config["views"][0]["cards"]]
-        # Status, bar picture, then reading graphs: spectrum
-        # once, near the top, no duplicate RGB history.
+        # Status, then big-spectrum stack (curve picture +
+        # B/G/R tiles, default on) near the top, then the
+        # RGB history once, then reading graphs.
         self.assertEqual(
-            types[:2], ["entities", "picture-entity"]
+            types[:2], ["entities", "vertical-stack"]
+        )
+        stack = config["views"][0]["cards"][1]
+        self.assertEqual(
+            stack["cards"][0]["type"], "picture-entity"
         )
         titles = [
             c.get("title") for c in config["views"][0]["cards"]
         ]
-        self.assertNotIn("Light spectrum RGB", titles)
+        self.assertEqual(titles.count("Light spectrum RGB"), 1)
 
     def test_spectrum_sensors_and_image(self):
         device = self._device()
@@ -5840,13 +5903,25 @@ class SpectrumTests(unittest.TestCase):
         titles = [
             c.get("title") or c.get("name") for c in cards
         ]
-        # Each widget's bar picture once, near the top, under
-        # the same spectrum tick; no duplicate RGB history.
-        self.assertEqual(
-            titles[1:3], ["Light spectrum", "Lux spectrum"]
+        # Each widget's curve picture once in the big-
+        # spectrum stack near the top, under the same
+        # spectrum tick; each RGB history once.
+        stack = next(
+            c for c in cards if c["type"] == "vertical-stack"
+            and any(
+                sub["type"] == "picture-entity"
+                for sub in c["cards"]
+            )
         )
-        self.assertNotIn("Light spectrum RGB", titles)
-        self.assertNotIn("Lux spectrum RGB", titles)
+        self.assertEqual(
+            [
+                sub.get("name") for sub in stack["cards"]
+                if sub["type"] == "picture-entity"
+            ],
+            ["Light spectrum", "Lux spectrum"],
+        )
+        self.assertEqual(titles.count("Light spectrum RGB"), 1)
+        self.assertEqual(titles.count("Lux spectrum RGB"), 1)
         # Spectrum tick off hides Lux cards too.
         settings = dashboard_mod.DashboardSettings.from_options(
             {
@@ -5888,20 +5963,28 @@ class SpectrumTests(unittest.TestCase):
                 for card in view["cards"]
             ]
             picture = [
-                c for c in cards if c["type"] == "picture-entity"
+                sub
+                for c in cards
+                for sub in (
+                    c["cards"]
+                    if c["type"] == "vertical-stack"
+                    else [c]
+                )
+                if sub["type"] == "picture-entity"
             ]
             self.assertEqual(len(picture), 1, form)
             self.assertEqual(
                 picture[0]["entity"],
                 "image.reef_6_foot_light_spectrum",
             )
-            # No duplicate RGB history beside the picture.
+            # Big spectrum default on: RGB history once.
             rgb = [
                 c for c in cards
                 if c.get("title") == "Light spectrum RGB"
             ]
-            self.assertEqual(rgb, [], form)
-        # Without spectrum entities: no spectrum cards, rest intact.
+            self.assertEqual(len(rgb), 1, form)
+        # Without spectrum entities: honest note card with
+        # the reason, rest intact — never silently absent.
         plain = [{
             "name": "Reef 6 Foot",
             "entities": {
@@ -5912,7 +5995,11 @@ class SpectrumTests(unittest.TestCase):
         config = dashboard_mod.build_dashboard_config(
             "seneye", "entry-1", plain
         )
-        self.assertEqual(len(config["views"][0]["cards"]), 9)
+        self.assertEqual(len(config["views"][0]["cards"]), 10)
+        self.assertIn(
+            "No spectrum data yet",
+            str(config["views"][0]["cards"]),
+        )
 
 
 class BackupTests(unittest.TestCase):

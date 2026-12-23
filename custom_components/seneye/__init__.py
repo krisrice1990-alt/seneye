@@ -32,12 +32,15 @@ from .const import (
     DOMAIN,
     REQUEST_TIMEOUT,
     SERVICE_CLEAR_SETTINGS_BACKUP,
+    entry_identity,
+    parse_device_identifier,
     validate_graph_ranges,
     validate_poll_interval,
     validate_spectrum,
 )
 from .coordinator import SeneyeCoordinator
 from .dashboard import async_remove_dashboard, async_schedule_dashboard_sync
+from .entity import async_repair_registry_entities
 from .frontend import async_register_card
 from .web import SeneyeWebClient
 
@@ -153,6 +156,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # ConfigEntryAuthFailed if the login is rejected.
         await coordinator.async_config_entry_first_refresh()
         entry.runtime_data = coordinator
+        # Before platforms load: unhide entities earlier
+        # versions created hidden, and adopt orphaned
+        # entities for these tanks onto the current identity
+        # (keeping entity_ids) instead of duplicating them.
+        # Guarded inside; never breaks setup.
+        async_repair_registry_entities(
+            hass, entry, list((getattr(coordinator, "data", None) or {}).keys())
+        )
 
         def _clear_runtime_data() -> None:
             entry.runtime_data = None
@@ -274,6 +285,30 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await coordinator.async_close()
     entry.runtime_data = None
     return True
+
+
+async def async_remove_config_entry_device(
+    hass: HomeAssistant, entry: ConfigEntry, device_entry
+) -> bool:
+    """Allow deleting a tank device that left the account.
+
+    The integration never removes registry devices/entities
+    itself (a partial account list must not delete a live
+    tank's customizations), so a tank removed from Seneye
+    stays as unavailable entities until the user deletes
+    the device here. A tank still on the account cannot be
+    deleted out from under its live entities.
+    """
+    coordinator = getattr(entry, "runtime_data", None)
+    current = set((getattr(coordinator, "data", None) or {}).keys())
+    identity = entry_identity(entry)
+    for ident in getattr(device_entry, "identifiers", set()) or set():
+        if len(ident) != 2 or ident[0] != DOMAIN:
+            continue
+        parsed = parse_device_identifier(ident[1], identity)
+        if parsed is not None:
+            return parsed[1] not in current
+    return False
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

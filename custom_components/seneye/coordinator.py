@@ -45,7 +45,6 @@ from .const import (
     DOMAIN,
     entry_identity,
     parse_device_identifier,
-    parse_entity_unique_id,
     range_tweaks_for_preset,
     validate_graph_ranges,
 )
@@ -160,15 +159,21 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         self.spectrum: dict[str, SpectrumReading] = {}
         self.spectrum_last_success: datetime | None = None
         self.spectrum_last_error: str | None = None
+        # Eligible tanks the last website fetch could not
+        # match to a board by identity (partial assignment):
+        # their spectrum is unavailable with this reason,
+        # never guessed from another tank's board.
+        self.spectrum_unassigned: int = 0
+        self.spectrum_boards: int = 0
         self._spectrum_failures = 0
         self._spectrum_next_attempt: datetime | None = None
         self._spectrum_task: asyncio.Task | None = None
         self._closed = False
         self._reauth_started = False
-        # Removed-tank cleanup: device_id -> consecutive
-        # successful polls it was absent from. Two in a row
-        # before registry removal, so one partial list can
-        # never delete a tank's customizations.
+        # Missing-tank tracking: device_id -> consecutive
+        # successful polls it was absent from. Logged after
+        # two in a row; registry entities are never removed
+        # here (see _cleanup_removed_devices).
         self._missing_device_polls: dict[str, int] = {}
         # Options snapshot for reload-only-when-needed.
         self.options_snapshot: dict[str, Any] = dict(entry.options)
@@ -222,9 +227,11 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                     if getattr(reading, "lux_reading", None)
                     is not None
                 ),
+                "boards_found": self.spectrum_boards,
+                "unassigned_tanks": self.spectrum_unassigned,
                 # Which widget each tank's spectrum came from:
-                # PAR bars only ever come from the PAR widget,
-                # Lux bars only from the LUX widget.
+                # PAR curve only ever from the PAR widget,
+                # Lux curve only from the LUX widget.
                 "sources": sorted(
                     str(getattr(reading, "source", "unknown"))
                     for reading in self.spectrum.values()
@@ -328,22 +335,25 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
     def _cleanup_removed_devices(
         self, current: dict[str, SeneyeDevice]
     ) -> None:
-        """Remove registry devices for tanks gone from account.
+        """Track tanks missing from the account; never delete.
 
-        Only after two consecutive successful polls without
-        the tank (a partial/glitch list never deletes), and
-        only this entry's devices. An empty account never
-        reaches here: zero devices is a failed poll, so the
-        last tank's entities go unavailable instead of being
-        deleted on a possible glitch (flagged decision).
+        Registry devices/entities are never removed here: a
+        partial/glitch account list (or a tank briefly
+        missing from Seneye's answer) must not delete a live
+        tank's entities, entity_ids and customizations and
+        leave dashboards unavailable. A tank that really
+        left the account stays visible/unavailable until the
+        user deletes its device in Home Assistant
+        (async_remove_config_entry_device allows that once
+        the tank is no longer reported). After two
+        consecutive successful polls without the tank this
+        logs once so the reason is findable.
         """
         try:
             from homeassistant.helpers import device_registry as dr
-            from homeassistant.helpers import entity_registry as er
 
             registry = dr.async_get(self.hass)
             identity = entry_identity(self.entry)
-            removed = []
             for device_entry in list(registry.devices.values()):
                 identifiers = getattr(
                     device_entry, "identifiers", set()
@@ -384,61 +394,20 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                         + 1
                     )
                     self._missing_device_polls[seneye_id] = count
-                    if count >= 2:
-                        removed.append(
-                            (device_entry, seneye_id)
+                    self.spectrum.pop(seneye_id, None)
+                    if count == 2:
+                        _LOGGER.warning(
+                            "Seneye tank %s has been missing "
+                            "from the account for two polls; "
+                            "its entities stay unavailable and "
+                            "are not deleted. Delete its "
+                            "device in Home Assistant if the "
+                            "tank was removed from Seneye",
+                            seneye_id,
                         )
-            if not removed:
-                return
-            entity_registry = er.async_get(self.hass)
-            for device_entry, seneye_id in removed:
-                _LOGGER.info(
-                    "Seneye tank %s is no longer on the account; "
-                    "removing its device/entities", seneye_id,
-                )
-                for entity_entry in list(
-                    entity_registry.entities.values()
-                ):
-                    # Exact device component, never a prefix:
-                    # removing tank "1" must not delete tank
-                    # "1_x" entities. Registry ownership, when
-                    # present, must also match this device and
-                    # entry exactly.
-                    parsed = parse_entity_unique_id(
-                        getattr(entity_entry, "unique_id", ""),
-                        identity,
-                    )
-                    entity_device_id = getattr(
-                        entity_entry, "device_id", None
-                    )
-                    entity_config_entry_id = getattr(
-                        entity_entry, "config_entry_id", None
-                    )
-                    if (
-                        getattr(entity_entry, "platform", None)
-                        == DOMAIN
-                        and parsed is not None
-                        and parsed[1] == seneye_id
-                        and (
-                            entity_device_id is None
-                            or entity_device_id
-                            == device_entry.id
-                        )
-                        and (
-                            entity_config_entry_id is None
-                            or entity_config_entry_id
-                            == self.entry.entry_id
-                        )
-                    ):
-                        entity_registry.async_remove(
-                            entity_entry.entity_id
-                        )
-                registry.async_remove_device(device_entry.id)
-                self._missing_device_polls.pop(seneye_id, None)
-                self.spectrum.pop(seneye_id, None)
         except Exception:
             _LOGGER.debug(
-                "Seneye removed-tank cleanup skipped",
+                "Seneye missing-tank check skipped",
                 exc_info=True,
             )
 
@@ -561,6 +530,13 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                 datetime.now(timezone.utc) + backoff
             )
             self.spectrum = {}
+            self.spectrum_unassigned = len(eligible)
+            assignment = getattr(
+                self.web_client, "last_assignment", None
+            ) or {}
+            self.spectrum_boards = int(
+                assignment.get("boards") or 0
+            )
             self.spectrum_last_error = self._scrub(
                 f"{type(err).__name__}: {err}"
             )
@@ -580,8 +556,46 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             lux = getattr(reading, "lux_reading", None)
             if lux is not None and lux.fetched_at is None:
                 lux.fetched_at = self.spectrum_last_success
+        # Unchanged-values tracking: same fingerprint as
+        # last fetch keeps the original first-seen time.
+        def _fp(r):
+            return (r.red, r.green, r.blue, r.source,
+                    r.source_value)
+        for dev_id, reading in spectrum.items():
+            prev = self.spectrum.get(dev_id)
+            pairs = [(reading, prev)]
+            if reading.lux_reading is not None:
+                pairs.append((reading.lux_reading,
+                              prev.lux_reading if prev else None))
+            for cur, old in pairs:
+                if old is not None and _fp(old) == _fp(cur) \
+                        and old.values_unchanged_since:
+                    cur.values_unchanged_since = (
+                        old.values_unchanged_since)
+                elif cur.values_unchanged_since is None:
+                    cur.values_unchanged_since = (
+                        cur.fetched_at
+                        or self.spectrum_last_success)
         self.spectrum = spectrum
         self.spectrum_last_error = None
+        eligible_ids = {
+            str(item.get("device_id") or "") for item in eligible
+        }
+        self.spectrum_unassigned = len(
+            eligible_ids - set(spectrum)
+        )
+        assignment = getattr(
+            self.web_client, "last_assignment", None
+        ) or {}
+        self.spectrum_boards = int(assignment.get("boards") or 0)
+        if self.spectrum_unassigned:
+            _LOGGER.warning(
+                "Seneye spectrum matched %d of %d tank(s) by "
+                "board identity; the rest stay unavailable "
+                "rather than guessed",
+                len(spectrum),
+                len(eligible_ids),
+            )
         self._spectrum_next_attempt = (
             self.spectrum_last_success + _SPECTRUM_INTERVAL
         )
@@ -589,6 +603,41 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             "Seneye spectrum ok: %d tank(s)", len(spectrum)
         )
         self._notify_listeners()
+
+    def spectrum_status(self, device_id: str) -> str:
+        """Plain reason for this tank's spectrum state.
+
+        Shown on the spectrum sensors and the dashboard so a
+        missing curve says why instead of silently vanishing.
+        """
+        if not self.spectrum_enabled:
+            return (
+                "Light spectrum is off in Configure -> "
+                "Readings"
+            )
+        reading = self.spectrum.get(device_id)
+        if reading is not None and spectrum_is_fresh(reading):
+            return "ok"
+        if reading is not None:
+            return (
+                "last spectrum point is stale or undated; "
+                "waiting for a fresh seneye.me point"
+            )
+        if self.spectrum_last_error:
+            return self.spectrum_last_error
+        if self.spectrum_unassigned:
+            # Unassigned is account-wide: do not claim this
+            # specific tank was the unmatched one.
+            return (
+                "could not match every tank to a seneye.me "
+                "dashboard board by tank name or device id; "
+                "this tank has no spectrum point attributed "
+                "to it, and spectrum is left unattributed "
+                "rather than guessed onto the wrong tank"
+            )
+        if self.spectrum_last_success is None:
+            return "waiting for the first seneye.me fetch"
+        return "no spectrum point for this tank yet"
 
     async def async_close(self) -> None:
         """Single close path: cancel+await spectrum, close web.

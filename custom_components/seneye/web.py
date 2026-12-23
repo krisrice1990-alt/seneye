@@ -14,8 +14,9 @@ reported per widget, not claimed as two physical spectra.
 That is all the colour data there is: three percentages.
 No wavelength points are sent, so no measured spectrum
 can be drawn from it — the picture entity shows the reported
-percentages as bars, nothing invented between them, and no
-PAR/Lux weighting shape is ever presented as measured.
+percentages as a curve through the three reported points
+(blue, green, red), and no PAR/Lux weighting shape is ever
+presented as measured.
 
 This module logs in to the website the same way a browser does
 (SAML SSO: www.seneye.me/login redirects through
@@ -129,6 +130,11 @@ class SpectrumReading:
     kelvin_value: float | None = None
     kelvin_measured_at: datetime | None = None
     fetched_at: datetime | None = None
+    # Fetch-based tracking (coordinator): when these exact
+    # values were first seen unchanged. seneye.me can keep
+    # sending fresh timestamps with static percentages
+    # (lights off), so age alone does not prove live.
+    values_unchanged_since: datetime | None = None
     # Distinct LUX-widget spectrum, only when the board exposes
     # both widgets and this reading came from PAR. When LUX is
     # the only source this stays None — the primary entities
@@ -601,7 +607,7 @@ def parse_spectrum_point(
     """Latest current r/g/b percentages from one widget payload.
 
     ``source`` is the widget this payload came from ("par" or
-    "lux") and stays attached to the reading: the bars are
+    "lux") and stays attached to the reading: the curve is
     only ever titled by that widget. The newest fresh point
     carrying at least one channel wins; a missing/invalid
     channel is None (not reported) and never hides the real
@@ -800,16 +806,17 @@ def assign_boards(
 
 
 # Spectrum picture. Seneye sends only the three r/g/b
-# percentages — no wavelength data — so the picture is three
-# bars at exactly those values. An earlier version drew a
-# modelled shape around them; a tester rightly called that
-# generic (2026-12-22), so it is gone: nothing here is
-# invented, interpolated or weighted, and the bars are
-# labelled by the widget that actually supplied them.
-_BAR_CHANNELS = (
-    ("red", "R", "#ef5350"),
-    ("green", "G", "#66bb6a"),
+# percentages — no wavelength data — so the picture is a
+# curve through those three reported points, ordered blue,
+# green, red (short to long wavelength order), each point
+# at exactly its reported percentage and labelled B/G/R
+# with the exact value. The curve only connects the three
+# reported points; it is not a measured wavelength
+# spectrum and no weighting/reference shape is drawn.
+_CURVE_CHANNELS = (
     ("blue", "B", "#42a5f5"),
+    ("green", "G", "#66bb6a"),
+    ("red", "R", "#ef5350"),
 )
 
 
@@ -818,7 +825,7 @@ def _exact(value: float) -> str:
 
     Full repr, never a fixed-precision format: .10g rounded
     a reported 12.345678901234 to 12.3456789 in the label
-    while the bar drew the real value. An integral float
+    while the point drew the real value. An integral float
     drops only its trailing ".0" (50.0 labels 50, exactly).
     """
     text = repr(value)
@@ -827,32 +834,69 @@ def _exact(value: float) -> str:
     return text
 
 
+def _curve_path(points: list[tuple[float, float]]) -> str:
+    """Smooth path through every point, in order.
+
+    Catmull-Rom segments converted to cubic Beziers pass
+    through each reported point exactly (a single quadratic
+    through B/G/R would miss G). Fewer than two points: no
+    line, just the point markers the caller draws.
+    """
+    if len(points) < 2:
+        return ""
+    path = f"M {points[0][0]:.1f} {points[0][1]:.1f}"
+    for index in range(len(points) - 1):
+        p0 = points[index - 1] if index else points[index]
+        p1 = points[index]
+        p2 = points[index + 1]
+        p3 = (
+            points[index + 2]
+            if index + 2 < len(points)
+            else p2
+        )
+        # Control points clamped to the segment's own
+        # height range: the curve never overshoots above
+        # or below the reported points it connects.
+        lo_y, hi_y = min(p1[1], p2[1]), max(p1[1], p2[1])
+        c1 = (
+            p1[0] + (p2[0] - p0[0]) / 6,
+            min(max(p1[1] + (p2[1] - p0[1]) / 6, lo_y), hi_y),
+        )
+        c2 = (
+            p2[0] - (p3[0] - p1[0]) / 6,
+            min(max(p2[1] - (p3[1] - p1[1]) / 6, lo_y), hi_y),
+        )
+        path += (
+            f" C {c1[0]:.1f} {c1[1]:.1f}, "
+            f"{c2[0]:.1f} {c2[1]:.1f}, "
+            f"{p2[0]:.1f} {p2[1]:.1f}"
+        )
+    return path
+
+
 def spectrum_svg(
     reading: SpectrumReading,
     title: str = "Light spectrum",
     kind: str | None = None,
 ) -> bytes:
-    """Reported R/G/B bars over a labelled reference curve.
+    """Curve through Seneye's reported B/G/R percentages.
 
-    The dashed curve is an illustrative weighting overlay
-    (PAR pigment / Lux human sensitivity), labelled not
-    measured; it is never Seneye data.
-
-    Bar heights and labels are Seneye's exact percentages
-    (tester R50 G100 B83 draws bars at 50/100/83; R50.6
+    Points are ordered blue, green, red; each point's
+    height and label are Seneye's exact percentage (tester
+    R50 G100 B83 draws B83, G100, R50 in that order; R50.6
     labels 50.6). A value above 100 (or below 0) rescales
-    the axis so bar and label still agree — the bar is never
-    clamped to 100 under a larger label. A channel Seneye
-    did not report gets no bar and a "not reported" label;
-    the reported channels beside it still show. ``kind`` is
-    kept for call compatibility and ignored: the title the
-    caller passes carries the source widget's name. Served
-    through an image entity because HA's markdown card
-    strips inline SVG.
+    the axis so point and label still agree — never
+    clamped. A channel Seneye did not report gets no point
+    and a "not reported" label, and no curve segment is
+    drawn across it; the reported channels beside it still
+    show. ``kind`` is kept for call compatibility and
+    ignored: the title the caller passes carries the
+    source widget's name (PAR only from the PAR widget,
+    Lux only from the LUX widget). Served through an image
+    entity because HA's markdown card strips inline SVG.
     """
-    source = kind if kind in ("par", "lux") else reading.source
     width, height = 640, 320
-    left, right, top, bottom = 48, 16, 36, 36
+    left, right, top, bottom = 48, 16, 52, 36
     plot_w = width - left - right
     plot_h = height - top - bottom
     values = reading.channels()
@@ -864,9 +908,8 @@ def spectrum_svg(
     def py(pct: float) -> float:
         return top + (axis_hi - pct) / span * plot_h
 
-    grid_values = [axis_lo, 0.0, 50.0, 100.0, axis_hi]
     grid = []
-    for pct in dict.fromkeys(grid_values):
+    for pct in dict.fromkeys([axis_lo, 0.0, 50.0, 100.0, axis_hi]):
         if not axis_lo <= pct <= axis_hi:
             continue
         y = py(pct)
@@ -877,77 +920,105 @@ def spectrum_svg(
             f'font-size="12" text-anchor="end">{_exact(pct)}</text>'
         )
     slot = plot_w / 3
-    bar_w = slot * 0.45
-    bars = []
-    for index, (channel, label, colour) in enumerate(_BAR_CHANNELS):
-        x = left + slot * index + (slot - bar_w) / 2
-        centre = x + bar_w / 2
+    centres = [
+        left + slot * index + slot / 2 for index in range(3)
+    ]
+    # Curve segments only between neighbouring reported
+    # channels: a missing channel breaks the curve instead
+    # of the line implying a value for it.
+    segments = []
+    run: list[tuple[float, float]] = []
+    for index, (channel, _label, _colour) in enumerate(
+        _CURVE_CHANNELS
+    ):
         value = values[channel]
         if value is None:
-            bars.append(
+            if len(run) > 1:
+                segments.append(run)
+            run = []
+        else:
+            run.append((centres[index], py(value)))
+    if len(run) > 1:
+        segments.append(run)
+    curve = "".join(
+        f'<path d="{_curve_path(segment)}" fill="none" '
+        f'stroke="#e8e8e8" stroke-width="3" '
+        f'stroke-linecap="round"/>'
+        for segment in segments
+    )
+    marks = []
+    for index, (channel, label, colour) in enumerate(
+        _CURVE_CHANNELS
+    ):
+        centre = centres[index]
+        value = values[channel]
+        if value is None:
+            marks.append(
                 f'<text x="{centre:.1f}" y="{py(0) - 10:.1f}" '
                 f'fill="#9aa3b2" font-size="13" font-weight="bold" '
                 f'text-anchor="middle">{label} not reported</text>'
             )
         else:
-            bar_top = min(py(value), py(0))
-            bar_height = abs(py(0) - py(value))
             label_y = (
-                max(py(value) - 10, 14)
+                max(py(value) - 14, 14)
                 if value >= 0
-                else min(py(value) + 20, height - bottom)
+                else min(py(value) + 24, height - bottom)
             )
-            bars.append(
-                f'<rect x="{x:.1f}" y="{bar_top:.1f}" '
-                f'width="{bar_w:.1f}" height="{bar_height:.1f}" '
-                f'rx="6" fill="{colour}"/>'
+            marks.append(
+                f'<circle cx="{centre:.1f}" cy="{py(value):.1f}" '
+                f'r="7" fill="{colour}"/>'
                 f'<text x="{centre:.1f}" y="{label_y:.1f}" '
                 f'fill="{colour}" font-size="15" '
                 f'font-weight="bold" text-anchor="middle">'
                 f"{label} {_exact(value)}%</text>"
             )
-        bars.append(
+        marks.append(
             f'<text x="{centre:.1f}" y="{height - 12}" '
             f'fill="#9aa3b2" font-size="12" '
             f'text-anchor="middle">{channel.capitalize()}</text>'
         )
-    # One curved graph, honestly: a dashed illustrative
-    # reference overlay (PAR pigment-absorption weighting /
-    # Lux human-sensitivity weighting), never measured data.
-    # The bars in front of it are the only reported values.
-    overlay = ""
-    if source in ("par", "lux"):
-        import math
-        def weight(x):
-            if source == "par":
-                return 100 * max(
-                    0.95 * math.exp(-((x - 0.16) ** 2) / 0.012),
-                    math.exp(-((x - 0.86) ** 2) / 0.008),
-                    0.08 * math.exp(-((x - 0.5) ** 2) / 0.03),
-                )
-            return 100 * math.exp(-((x - 0.52) ** 2) / 0.045)
-        pts = []
-        for i in range(61):
-            x = left + plot_w * i / 60
-            pts.append(f"{x:.1f},{py(weight(i / 60)):.1f}")
-        label = ("PAR reference overlay (pigment weighting)"
-                 if source == "par" else
-                 "Lux reference overlay (human sensitivity)")
-        overlay = (
-            f'<polyline points="{" ".join(pts)}" fill="none" '
-            f'stroke="#e8e8e8" stroke-width="2" '
-            f'stroke-dasharray="6 4" opacity="0.65"/>'
-            f'<text x="{width - right}" y="{top + 14}" '
-            f'fill="#c8cdd6" font-size="11" text-anchor="end">'
-            f"{label} — not measured</text>"
+    # Count-aware caption: never claim three points (or a
+    # connecting curve) when channels are missing.
+    reported = len(present)
+    if reported == 3:
+        caption_text = (
+            "Seneye reports only B/G/R %; curve connects "
+            "those three reported points, not a measured "
+            "wavelength spectrum"
         )
-    caption_text = ("Reference overlay only — not measured · "
-                    "Bars as reported by Seneye (R/G/B % only)"
-                    if overlay else
-                    "As reported by Seneye (R/G/B % only)")
+    elif reported == 2 and segments:
+        caption_text = (
+            "Seneye reports only B/G/R %; curve connects "
+            "the two reported points, not a measured "
+            "wavelength spectrum"
+        )
+    elif reported == 2:
+        caption_text = (
+            "Seneye reports only B/G/R %; only the two "
+            "reported points are shown, no curve across "
+            "the missing channel, not a measured "
+            "wavelength spectrum"
+        )
+    elif reported == 1:
+        caption_text = (
+            "Seneye reports only B/G/R %; only the one "
+            "reported point is shown, not a measured "
+            "wavelength spectrum"
+        )
+    else:
+        caption_text = (
+            "Seneye reports only B/G/R %; no reported "
+            "points to show, not a measured wavelength "
+            "spectrum"
+        )
     if reading.measured_at is not None:
         caption_text += (
             f" · measured {reading.measured_at.isoformat()}"
+        )
+    if reading.values_unchanged_since is not None:
+        caption_text += (
+            " · values unchanged since "
+            f"{reading.values_unchanged_since.isoformat()}"
         )
     caption = (
         f'<text x="{left}" y="20" fill="#9aa3b2" font-size="12">'
@@ -961,8 +1032,8 @@ def spectrum_svg(
         f'<rect width="{width}" height="{height}" fill="#14171d"/>'
         + caption
         + "".join(grid)
-        + overlay
-        + "".join(bars)
+        + curve
+        + "".join(marks)
         + "</svg>"
     )
     return svg.encode("utf-8")
@@ -998,6 +1069,9 @@ class SeneyeWebClient:
         self._discovered_at: datetime | None = None
         self._lock = asyncio.Lock()
         self._shell_html = ""
+        # Counts only (no names/ids): diagnostics for a
+        # spectrum that could not be matched to a tank.
+        self.last_assignment: dict[str, int] = {}
 
     def _scrub(self, text: str) -> str:
         return scrub_secrets(text, self._email, self._password)
@@ -1459,6 +1533,11 @@ class SeneyeWebClient:
                     **assigned,
                     **assign_boards(boards, devices),
                 }
+        self.last_assignment = {
+            "boards": len(boards),
+            "assigned": len(assigned),
+            "unassigned": len(eligible_ids - set(assigned)),
+        }
         if not assigned:
             raise SeneyeWebError(
                 "Could not match seneye.me spectrum to a tank "

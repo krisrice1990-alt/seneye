@@ -386,12 +386,13 @@ class WebParsingTests(unittest.TestCase):
             now,
         ))
 
-    def test_spectrum_svg_bars(self):
-        # Tester 2026-12-22, R50 G100 B83: "The graph is just
-        # generic, Not showing actual data from sensor." He
-        # was right — Seneye sends only r/g/b %, no wavelength
-        # data. The picture is now three bars at exactly the
-        # reported percentages, no curve, no nm axis.
+    def test_spectrum_svg_curve_blue_green_red(self):
+        # Tester R50 G100 B83, then: "move back to the
+        # spectrum curve style. Start with blue, then green,
+        # then red. Have the points moving up and down
+        # depending on their percentage." Curve through the
+        # three reported points in B/G/R order, exact %,
+        # no reference overlay, no nm axis.
         for source in ("par", "lux"):
             text = web.spectrum_svg(
                 web.SpectrumReading(
@@ -403,27 +404,41 @@ class WebParsingTests(unittest.TestCase):
             self.assertIn(">R 50%</text>", text)
             self.assertIn(">G 100%</text>", text)
             self.assertIn(">B 83%</text>", text)
-            self.assertIn("Bars as reported by Seneye", text)
-            self.assertIn("Reference overlay only", text)
-            self.assertIn("not measured", text)
-            self.assertIn("<polyline", text)  # labelled overlay
+            # Blue first, then green, then red.
+            self.assertLess(
+                text.index(">B 83%"), text.index(">G 100%")
+            )
+            self.assertLess(
+                text.index(">G 100%"), text.index(">R 50%")
+            )
+            self.assertIn(
+                "curve connects those three reported points",
+                text,
+            )
+            self.assertIn(
+                "not a measured wavelength spectrum", text
+            )
+            self.assertIn("<path", text)  # the curve itself
+            self.assertNotIn("polyline", text)
+            self.assertNotIn("reference overlay", text.lower())
+            self.assertNotIn("<rect x=", text.replace(
+                '<rect width="640"', ""))
             for nm in ("400", "450", "550", "660", "700", "nm"):
                 self.assertNotIn(f">{nm}</text>", text)
             self.assertNotIn("<b>spectrum</b>", text)
-        # Bar heights are the exact percentages: plot top=36,
-        # bottom=284 (height 320, bottom margin 36), so 100%
-        # is 248 tall, 50% is 124, 0% is 0.
+        # Point heights are the exact percentages: plot
+        # top=52, bottom=284 (height 320), so 100% sits at
+        # cy=52, 50% at cy=168, 0% at cy=284.
         text = web.spectrum_svg(
             web.SpectrumReading(red=50, green=100, blue=0)
         ).decode()
-        self.assertIn('height="124.0"', text)
-        self.assertIn('height="248.0"', text)
-        self.assertIn('height="0.0"', text)
-        self.assertFalse(hasattr(web, "spectrum_curve_points"))
+        self.assertIn('cy="168.0"', text)
+        self.assertIn('cy="52.0"', text)
+        self.assertIn('cy="284.0"', text)
         # Exact numbers: 50.6 labels 50.6 (never rounded to
         # 51); >100 rescales the axis so bar and label agree;
         # a missing channel shows as not reported beside the
-        # real channels.
+        # real channels, with no curve segment across it.
         text = web.spectrum_svg(
             web.SpectrumReading(
                 red=50.6, green=None, blue=120, source="lux",

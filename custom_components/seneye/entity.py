@@ -13,9 +13,11 @@ import logging
 from .api import SLIDE_READINGS, SeneyeDevice
 from .const import (
     DOMAIN,
+    RANGE_LINE_KEYS,
     device_identifier,
     entity_unique_id,
     entry_identity,
+    parse_entity_unique_id_any,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -101,9 +103,25 @@ def reading_is_available(
 
 
 class SeneyeEntity(CoordinatorEntity[SeneyeCoordinator]):
-    """Base entity tied to one Seneye device (one tank)."""
+    """Base entity tied to one Seneye device (one tank).
+
+    Standard entities are visible and enabled by default,
+    always. Earlier versions created an entity hidden when
+    its reading had not been reported yet at creation time
+    (spectrum entities were always created before the first
+    website fetch landed), and Home Assistant only applies
+    the visible default when the registry entry is first
+    created — so those entities stayed hidden behind an
+    untoggled switch on the device page forever, even after
+    the data arrived. Unreported data is shown as
+    unavailable/unknown on a visible entity, never hidden.
+    The one deliberate exception is the user-limit line
+    sensor (a graph helper), which overrides this.
+    """
 
     _attr_has_entity_name = True
+    _attr_entity_registry_visible_default = True
+    _attr_entity_registry_enabled_default = True
 
     def __init__(
         self,
@@ -137,6 +155,207 @@ class SeneyeEntity(CoordinatorEntity[SeneyeCoordinator]):
     @property
     def available(self) -> bool:
         return super().available and self.device is not None
+
+
+def _registry_flag(value: object) -> str | None:
+    """hidden_by/disabled_by as a plain string, enum or not."""
+    if value is None:
+        return None
+    return str(getattr(value, "value", value)).lower()
+
+
+def async_repair_registry_entities(hass, entry, device_ids) -> dict:
+    """Unhide/adopt this entry's registry entities. Returns counts.
+
+    Two repairs, both conservative:
+
+    * Entities earlier versions created hidden (or disabled)
+      by the integration itself are made visible/enabled
+      again. A hide/disable by the user is never touched.
+      The user-limit line sensors stay hidden: they are
+      graph helpers, hidden on purpose.
+    * Orphaned entities for a tank on this account whose
+      unique id carries an older identity (entry identity
+      assigned/changed, or the entry was removed and
+      re-added) — or the current identity but no live owner
+      (config_entry_id empty or pointing at a removed
+      entry) — are adopted onto this entry,
+      keeping their entity_id, name and history, instead of
+      leaving dashboards pointing at unavailable entities
+      while duplicates are created beside them. Adoption
+      only when the candidate belongs to this entry, to no
+      entry, or to an entry that no longer exists; the tank
+      is on this account now; exactly one candidate exists
+      for that entity; and no entity already carries the
+      current unique id. Another live entry's entities are
+      never taken.
+    """
+    counts = {"unhidden": 0, "enabled": 0, "adopted": 0}
+    try:
+        from homeassistant.helpers import entity_registry as er
+
+        registry = er.async_get(hass)
+        entries = list(registry.entities.values())
+    except Exception:
+        _LOGGER.debug(
+            "Seneye registry repair skipped", exc_info=True
+        )
+        return counts
+    identity = entry_identity(entry)
+    entry_id = getattr(entry, "entry_id", None)
+    current_devices = {str(device_id) for device_id in device_ids}
+
+    def _other_entry_gone(other_id) -> bool:
+        if not other_id or other_id == entry_id:
+            return True
+        config_entries = getattr(hass, "config_entries", None)
+        get_entry = getattr(
+            config_entries, "async_get_entry", None
+        )
+        if not callable(get_entry):
+            return False
+        try:
+            return get_entry(other_id) is None
+        except Exception:
+            return False
+
+    # Existing current-identity entities, by (domain, unique_id).
+    existing = {
+        (
+            getattr(item, "domain", None),
+            getattr(item, "unique_id", None),
+        )
+        for item in entries
+        if getattr(item, "platform", None) == DOMAIN
+    }
+    uid_counts: dict[tuple, int] = {}
+    for item in entries:
+        if getattr(item, "platform", None) == DOMAIN:
+            uid_key = (
+                getattr(item, "domain", None),
+                getattr(item, "unique_id", None),
+            )
+            uid_counts[uid_key] = uid_counts.get(uid_key, 0) + 1
+    candidates: dict[tuple, list] = {}
+    for item in entries:
+        if getattr(item, "platform", None) != DOMAIN:
+            continue
+        parsed = parse_entity_unique_id_any(
+            getattr(item, "unique_id", "")
+        )
+        if parsed is None:
+            continue
+        item_identity, device_id, key = parsed
+        owner = getattr(item, "config_entry_id", None)
+        if item_identity == identity:
+            adopt = False
+            if owner != entry_id:
+                # Same-identity orphan: no owner, or owner
+                # entry removed. Adopt it onto this entry
+                # (keeping entity_id/history) only for a tank
+                # on this account now, never from a live
+                # other entry, and never when a duplicate
+                # already carries this unique id.
+                if owner and not _other_entry_gone(owner):
+                    continue
+                if device_id not in current_devices:
+                    continue
+                if uid_counts.get(
+                    (
+                        getattr(item, "domain", None),
+                        getattr(item, "unique_id", None),
+                    ),
+                    0,
+                ) > 1:
+                    continue
+                adopt = True
+            updates = {}
+            if adopt:
+                updates["config_entry_id"] = entry_id
+            if (
+                key not in RANGE_LINE_KEYS
+                and _registry_flag(
+                    getattr(item, "hidden_by", None)
+                )
+                == "integration"
+            ):
+                updates["hidden_by"] = None
+            if (
+                _registry_flag(
+                    getattr(item, "disabled_by", None)
+                )
+                == "integration"
+            ):
+                updates["disabled_by"] = None
+            if updates:
+                try:
+                    registry.async_update_entity(
+                        item.entity_id, **updates
+                    )
+                except Exception:
+                    _LOGGER.debug(
+                        "Seneye registry unhide failed",
+                        exc_info=True,
+                    )
+                    continue
+                if "hidden_by" in updates:
+                    counts["unhidden"] += 1
+                if "disabled_by" in updates:
+                    counts["enabled"] += 1
+                if adopt:
+                    counts["adopted"] += 1
+            continue
+        # Older identity: an adoption candidate only for a
+        # tank on this account now, owned by nobody live.
+        if device_id not in current_devices:
+            continue
+        if owner and not _other_entry_gone(owner):
+            continue
+        target = entity_unique_id(identity, device_id, key)
+        domain = getattr(item, "domain", None)
+        if (domain, target) in existing:
+            continue
+        candidates.setdefault((domain, device_id, key), []).append(
+            (item, target)
+        )
+    for (_domain, _device_id, key), group in candidates.items():
+        if len(group) != 1:
+            # Two orphans claim the same entity: picking one
+            # could keep the wrong entity_id/history.
+            continue
+        item, target = group[0]
+        updates = {
+            "new_unique_id": target,
+            "config_entry_id": entry_id,
+        }
+        if (
+            key not in RANGE_LINE_KEYS
+            and _registry_flag(getattr(item, "hidden_by", None))
+            == "integration"
+        ):
+            updates["hidden_by"] = None
+        if (
+            _registry_flag(getattr(item, "disabled_by", None))
+            == "integration"
+        ):
+            updates["disabled_by"] = None
+        try:
+            registry.async_update_entity(item.entity_id, **updates)
+        except Exception:
+            _LOGGER.debug(
+                "Seneye registry adoption failed", exc_info=True
+            )
+            continue
+        counts["adopted"] += 1
+    if any(counts.values()):
+        _LOGGER.info(
+            "Seneye registry repair: %d adopted, %d unhidden, "
+            "%d re-enabled",
+            counts["adopted"],
+            counts["unhidden"],
+            counts["enabled"],
+        )
+    return counts
 
 
 def async_add_discovered_entities(

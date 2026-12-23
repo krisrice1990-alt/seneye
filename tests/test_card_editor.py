@@ -349,9 +349,10 @@ pickEditor.shadowRoot
     stopPropagation() {} });
 out.demoPick = pickEditor.events[pickEditor.events.length - 1]
   .detail.config;
-// Spectrum graphs: real RGB draws bars, unavailable RGB
-// says so in place, no RGB entities stays clean, and the
-// show_spectrum tick hides them. Editor offers the tick.
+// Spectrum graphs: real RGB draws the B/G/R curve,
+// unavailable RGB says so in place with the reason, no RGB
+// entities shows the honest placeholder (never silently
+// absent), and the show_spectrum tick hides them.
 function spectrumCard(config, rgbState) {
   const c = document.createElement("seneye-light-card");
   c.setConfig({ type: "custom:seneye-light-card", ...config });
@@ -392,22 +393,30 @@ out.demoReal = (() => {
 out.spectrum = {
   real: spectrumCard({ entities: rgbEntities }, "50")
     .includes("PAR spectrum"),
-  // Tester R50 G100 B83: bars at exactly those percentages
-  // over a labelled reference overlay, no nm axis.
-  bars: (() => {
+  // Tester R50 G100 B83: curve through the points in
+  // blue, green, red order at exactly those percentages,
+  // no reference overlay, no nm axis.
+  curve: (() => {
     const html = spectrumCard({ entities: rgbEntities },
       { light_red: "50", light_green: "100",
         light_blue: "83" });
     return html.includes("R 50%") && html.includes("G 100%")
       && html.includes("B 83%")
-      && html.includes("Bars as reported by Seneye")
-      && html.includes("not measured")
-      && html.includes("polyline") && !html.includes(">550<");
+      && html.indexOf("B 83%") < html.indexOf("G 100%")
+      && html.indexOf("G 100%") < html.indexOf("R 50%")
+      && html.includes("curve connects those three reported points")
+      && html.includes("not a measured wavelength spectrum")
+      && !html.includes("polyline") && !html.includes(">550<");
   })(),
   unavailable: spectrumCard({ entities: rgbEntities }, "unavailable")
     .includes("No spectrum data yet"),
-  none: spectrumCard({ entities: { par: "sensor.reef_par" } }, null)
-    .includes("PAR spectrum"),
+  none: (() => {
+    const html = spectrumCard(
+      { entities: { par: "sensor.reef_par" } }, null);
+    return html.includes("No spectrum data yet")
+      && html.includes("not set up")
+      && !html.includes("PAR spectrum");
+  })(),
   hidden: spectrumCard(
     { entities: rgbEntities, show_spectrum: false }, "50")
     .includes("PAR spectrum"),
@@ -418,7 +427,7 @@ out.spectrum = {
     return e.shadowRoot.innerHTML.includes('id="show_spectrum"');
   })(),
 };
-// Group 4: title from source widget, partial/exact bars,
+// Group 4: title from source widget, partial/exact curve,
 // measured age. Lux-only data is never titled PAR.
 out.spectrumSource = (() => {
   function card(rgb, widget, extraEntities, extraStates) {
@@ -463,6 +472,9 @@ out.spectrumSource = (() => {
     age: luxOnly.includes("measured 12 min ago"),
     partialExact: partial.includes("R 50.6%"),
     partialMissing: partial.includes("G not reported"),
+    partialCaption: partial.includes(
+        "only the two reported points are shown")
+      && !partial.includes("three reported points"),
     partialOver: partial.includes("B 120%"),
     partialPar: partial.includes("PAR spectrum"),
     noWidgetNeutral: noWidget.includes("Light spectrum")
@@ -2130,9 +2142,9 @@ class CardEditorTests(unittest.TestCase):
     def test_spectrum_graphs(self):
         spec = self.out["spectrum"]
         self.assertTrue(spec["real"])
-        self.assertTrue(spec["bars"])
+        self.assertTrue(spec["curve"])
         self.assertTrue(spec["unavailable"])
-        self.assertFalse(spec["none"])
+        self.assertTrue(spec["none"])
         self.assertFalse(spec["hidden"])
         self.assertTrue(spec["editorTick"])
         # Group 4: source-titled, partial, exact, aged.
@@ -2142,6 +2154,7 @@ class CardEditorTests(unittest.TestCase):
         self.assertTrue(src["age"])
         self.assertTrue(src["partialExact"])
         self.assertTrue(src["partialMissing"])
+        self.assertTrue(src["partialCaption"])
         self.assertTrue(src["partialOver"])
         self.assertTrue(src["partialPar"])
         self.assertTrue(src["noWidgetNeutral"])

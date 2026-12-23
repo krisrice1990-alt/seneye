@@ -2,7 +2,7 @@
 
 These pin the claims the audit found false so they cannot
 creep back: backup disclosure, one-request wording, history,
-spectrum bars vs measured/weighting shapes, maintenance
+spectrum curve vs measured wavelength spectrum, maintenance
 duration, entity table, manual ZIP layout, blueprint pin.
 """
 
@@ -61,13 +61,20 @@ class ReadmeClaimsTest(unittest.TestCase):
         self.assertIn("PAR vs Lux, honestly", README)
         self.assertIn("µmol/s·m²", README)
         self.assertIn("human eye sensitivity", README)
-        self.assertIn("reference overlay curve", README)
-        self.assertIn('labelled "not measured"', README)
-        self.assertIn("never\npresented as measured", README)
+        # Curve through the three reported points, blue
+        # green red, honestly not a measured spectrum.
+        self.assertIn("curve through", README)
+        self.assertIn("blue, green, red", README)
+        self.assertIn(
+            "not a measured wavelength spectrum", README)
+        self.assertNotIn("reference overlay", README)
+        self.assertNotIn("spectrum bars", README)
         self.assertIn("entity id still", README)
         self.assertIn("`spectrum_curve`", README)
-        # Every curve mention carries the not-measured label.
-        self.assertIn("not measured", _component_text())
+        # Component wording carries the same honest caption.
+        self.assertIn(
+            "not a measured wavelength spectrum",
+            _component_text())
 
     def test_entity_table_complete_with_units(self):
         for row in (

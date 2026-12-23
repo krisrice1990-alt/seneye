@@ -93,17 +93,16 @@ async def async_setup_entry(
             for description in PROBLEM_DESCRIPTIONS
         ]
         # Standard set up front: maintenance binary exists
-        # from the start, hidden while Seneye has not
-        # reported maintenance state (unknown, not off).
-        maintenance = SeneyeProblemSensor(
-            coordinator,
-            entry,
-            device.device_id,
-            MAINTENANCE_DESCRIPTION,
+        # and is visible from the start (unknown while
+        # Seneye has not reported maintenance, not off).
+        entities.append(
+            SeneyeProblemSensor(
+                coordinator,
+                entry,
+                device.device_id,
+                MAINTENANCE_DESCRIPTION,
+            )
         )
-        if device.maintenance_active is None:
-            maintenance._attr_entity_registry_visible_default = False
-        entities.append(maintenance)
         return entities
 
     async_add_discovered_entities(entry, coordinator, async_add_entities, build)

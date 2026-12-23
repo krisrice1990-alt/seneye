@@ -91,9 +91,9 @@ async def async_setup_entry(
     )
 
     def build(device: SeneyeDevice) -> list[NumberEntity]:
-        # Standard water limit settings up front (so device
-        # triggers and the device page are complete from the
-        # start), hidden while their reading is unreported.
+        # Standard water limit settings up front and visible
+        # (so device triggers and the device page are
+        # complete from the start).
         entities = []
         for reading_key, line_keys in RANGE_LINES.items():
             for line_key in line_keys:
@@ -108,10 +108,6 @@ async def async_setup_entry(
                     concentration_unit=concentration_unit,
                     temperature_unit=temperature_unit,
                 )
-                if reading_key not in device.readings:
-                    entity._attr_entity_registry_visible_default = (
-                        False
-                    )
                 entities.append(entity)
         return entities
 

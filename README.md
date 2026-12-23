@@ -23,7 +23,7 @@ copying templates.
 ## Status: partly proven, more testing welcome
 
 A tester has confirmed readings, the automatic dashboard, the
-graph range lines and the light spectrum bars working on a
+graph range lines and the light spectrum working on a
 real Reef tank (Home Assistant 2026.12.3). The separate Lux
 spectrum, safety blueprints, device triggers and the custom
 cards (including the rings/gauges look) have not been
@@ -85,8 +85,8 @@ One device per tank, with the readings your model reports:
 | PAR | µmol/s·m² — Reef only; a Home/Pond has no PAR here (a light upgrade on a Home/Pond is unproven and not shown as PAR) |
 | Kelvin | K (colour temperature) — only when the tank reports it |
 | PAR light red / green / blue, or Lux light red / green / blue | Spectrum %, from seneye.me, named for the widget that supplied it (neutral "Light red/green/blue" while no current point); see Light spectrum below |
-| PAR spectrum / Lux spectrum | R/G/B bar picture (image entity), from seneye.me, titled by its source widget; neutral "Light spectrum" while no current point |
-| Lux light red / green / blue + Lux spectrum | Separate Lux-widget spectrum % and bars, only when seneye.me exposes both PAR and Lux widgets for the tank |
+| PAR spectrum / Lux spectrum | B/G/R curve picture (image entity), from seneye.me, titled by its source widget; neutral "Light spectrum" while no current point |
+| Lux light red / green / blue + Lux spectrum | Separate Lux-widget spectrum % and curve, only when seneye.me exposes both PAR and Lux widgets for the tank |
 | Status | Connected / Disconnected / unknown when Seneye does not report it, with slide and status attributes |
 | Slide expires / Slide serial / Last reading | Diagnostic; unknown when Seneye does not report them |
 | Slide days left | Diagnostic; whole days rounded up, with exact days and source in attributes; unknown when Seneye reports neither expiry nor days left |
@@ -157,22 +157,24 @@ Good to know:
 - **Standard entities exist from the start.** Each model's
   normal set (Reef: PAR/Lux/Kelvin, no Light; Home/Pond:
   Light, no PAR, Lux-only spectrum) is created up front.
-  Anything Seneye has not reported yet is hidden in the
-  registry and unavailable/unknown — never a fake value —
-  and starts reporting when it appears. A hidden entity may
-  stay hidden in the registry after data appears; unhide it
-  on the device page if you want it visible.
+  Anything Seneye has not reported yet is visible and
+  enabled, unavailable/unknown — never a fake value — and
+  starts reporting when it appears. (Earlier versions
+  created some entities hidden until data appeared, which
+  left them hidden behind an untoggled switch; on setup
+  those are unhidden again, unless you hid them yourself.
+  The user-limit line sensors stay hidden on purpose:
+  they are graph helpers.)
 - **No PUR sensor is invented.** Seneye's PC app and Web
   Server calculate PUR % live, but no cloud payload or
   seneye.me widget this integration reads has been seen
   carrying it, so there is nothing honest to show. If a
   payload ever reports PUR, it appears as "PUR (estimated
-  by Seneye)" in %. The spectrum graph shows Seneye's
-  reported red/green/blue percentages as bars over one
-  dashed illustrative reference overlay curve (PAR pigment
-  weighting / Lux human-sensitivity weighting), clearly
-  labelled "not measured" — the curve is never presented
-  as measured spectrum data.
+  by Seneye)" in %. The spectrum graph is a curve through
+  Seneye's three reported blue/green/red percentages, in
+  that order, each point at exactly its reported % — the
+  curve only connects those three reported points and is
+  not a measured wavelength spectrum.
 - **Kelvin 0 means darkness**, not a real 0 K: it shows
   unknown, with the reason in attributes.
 - **Zero tanks / last tank removed:** a login-proven account
@@ -180,18 +182,23 @@ Good to know:
   tank appears (a wrong password still fails as a login
   error, never as "no tanks"). If the last tank is removed,
   entities go unavailable rather than being deleted on a
-  possible glitch. A tank missing from two successful polls
-  in a row has its entities/device cleaned up.
+  possible glitch. A tank missing from the account is
+  never deleted automatically: its entities stay
+  unavailable (a warning is logged after two missing
+  polls), and you can delete its device yourself in
+  Home Assistant once the tank really is gone.
 - **Entity ids:** normal tanks keep their existing entity
   and device ids. Only a tank whose entry/device id itself
   falls outside the old joined id's safe charset (letters,
   digits and hyphens — an underscore, colon or similar made
   the old joined id ambiguous between tanks, or able to
   collide with the new form) moves to a length-prefixed id
-  form, so its entities/device appear as new registry
-  entries and the old ambiguous ones are left to remove —
-  flagged because reusing them could attach one tank's
-  history to another.
+  form. Where an orphaned entity for the same tank can be
+  matched unambiguously (same tank, same reading, no live
+  entity already using the current id), it is adopted onto
+  the current id keeping its entity id and history;
+  ambiguous orphans are left alone rather than risk
+  attaching one tank's history to another.
 - **Writes are verified, not assumed.** Maintenance and
   slide activation refresh and check Seneye's real state
   afterwards; if Seneye accepts but the follow-up poll
@@ -364,12 +371,12 @@ hand. There are six, all sharing the same look settings:
 - **Seneye card** — everything in one card: tank name and
   status, out-of-range alert strip, big reading tiles coloured
   green/red against your confirmed user limits, the light row
-  (PAR/Lux/Kelvin), PAR and Lux spectrum bars drawn in-card,
+  (PAR/Lux/Kelvin), PAR and Lux spectrum curves drawn in-card,
   slide life, problem pills, and buttons for Maintenance and
   Activate slide (activate asks first).
 - **Seneye readings card** — reading tiles only.
 - **Seneye light card** — PAR/Lux/Kelvin/Light tiles with both
-  spectrum bars.
+  spectrum curves.
 - **Seneye status card** — status, slide life (days and expiry
   date; expired slides say by how many days), problem pills
   and the buttons. It never duplicates the out-of-range
@@ -417,7 +424,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.9**) so a stale cached card file
+version (**Seneye cards v0.5.10**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -482,8 +489,8 @@ covers the same options for hand-made cards:
   first card of a set (never repeated), and the HA built-in
   forms show it as a picture card at the top of each tank.
 - **Layout** — Full (default) or Compact (tiles and buttons, no
-  spectrum bars or slide bar in the card, and no spectrum
-  picture/history below it unless Big spectrum is on).
+  spectrum curve or slide bar in the card; the spectrum
+  picture/history below it follows Big spectrum).
 - **Feed shortcut** — optional entity shown as a button on
   the full/status cards. Only button, switch, input_boolean,
   script or timer entities (press / toggle / toggle / start /
@@ -510,12 +517,12 @@ entity can still be changed under it. Tiles is the default
 look; Rings/Gauges are opt-in.
 
 **Card shows Configuration error / "Custom element doesn't
-exist"?** Update to v0.5.9 or newer, restart Home Assistant,
+exist"?** Update to v0.5.10 or newer, restart Home Assistant,
 then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.9` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.10` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -552,7 +559,7 @@ Card look applies to the shipped-card forms on every tank;
 the HA built-in Seneye style, compact and grouped forms use
 Home Assistant's own cards and ignore it, except the tank
 photo.
-Spectrum bars on/off is the Light spectrum card tick in
+The spectrum curve on/off is the Light spectrum card tick in
 **Dashboard** (the website fetch itself is the Light spectrum
 toggle in **Readings**).
 
@@ -611,7 +618,7 @@ dashboard the way you want:
   its warning. While limits are unconfirmed it says so
   instead of judging; with ranges Off there is nothing to
   judge against, so no warning shows.
-- **Dashboard gauges** — off by default. Dial gauges for
+- **Dashboard gauges** — on by default. Dial gauges for
   temperature, pH, NH3 and O2, green inside your confirmed
   user limits and red outside — no yellow warn zone. The
   colours follow your limit numbers; changing a number
@@ -626,7 +633,7 @@ dashboard the way you want:
   moves. Needs confirmed limits. There is no NH4 gauge:
   NH4 safety depends on pH and temperature, which the NH3
   gauge already covers.
-- **Dashboard slide countdown** — off by default. A big slide
+- **Dashboard slide countdown** — on by default. A big slide
   days-left dial at the top of each tank: red at 0/expired,
   yellow 1–7 days, green 8+ — the same scheme as the card
   slide bar/ring. Needs Status ticked. Its 30-day full scale
@@ -639,15 +646,15 @@ dashboard the way you want:
   tab with every tank's temperature and pH on shared graphs.
   Only appears when you have more than one tank, and only for
   readings ticked under Dashboard cards shown.
-- **Dashboard big spectrum** — off by default. The extra
-  spectrum presentation: the bars as a picture with the
-  red/green/blue numbers as tiles under them, plus the R/G/B
-  history graphs. By default the spectrum shows once (below);
-  turn this on only if you want the extra picture/history as
-  well. Only shows once spectrum data exists, and needs the
-  Light spectrum card ticked under Dashboard cards. It brings
-  the spectrum into the Compact layouts too (they normally
-  show none).
+- **Dashboard big spectrum** — on by default. The extra
+  spectrum presentation: the curve as a picture with the
+  blue/green/red numbers as tiles under it, plus the B/G/R
+  history graphs, beside the in-card curve. Needs the
+  Light spectrum card ticked under Dashboard cards, brings
+  the spectrum into the Compact layouts too, and shows a
+  note with the reason while no spectrum data exists yet
+  instead of silently vanishing. Turn it off if you only
+  want the in-card curve.
 
 ### Graph ranges (your user limits)
 
@@ -732,7 +739,7 @@ Good to know:
   widgets at all. So Seneye does hold history on the website,
   but this integration does not import it — your graphs start
   when Home Assistant starts recording.
-- The light **spectrum bars** are included (see below).
+- The light **spectrum curve** is included (see below).
 - If you edit the generated dashboard yourself, it becomes yours:
   the integration stops updating it, will not delete it, and
   dashboard options stop applying to it. That is surfaced as a
@@ -746,7 +753,7 @@ Good to know:
   including an empty one: it is left alone and surfaced,
   never overwritten or deleted on a guess.
 
-### Light spectrum (red/green/blue bars)
+### Light spectrum (blue/green/red curve)
 
 Seneye's official API sends no colour data at all — only Kelvin.
 The red/green/blue percentages seneye.me shows
@@ -759,26 +766,28 @@ posts your login anywhere except Seneye's own hosts. You get:
 
 - **PAR light red / green / blue** or **Lux light red /
   green / blue** sensors (%) — named for the widget the
-  percentages actually came from. PAR bars only ever come
-  from the PAR widget and Lux bars only from the LUX widget:
+  percentages actually came from. The PAR curve only ever
+  comes from the PAR widget and the Lux curve only from
+  the LUX widget:
   if Seneye only gives your tank the Lux values, you get a
   Lux spectrum and no PAR graph is made up from it.
-- The spectrum bars **once** by default: in-card on the full
-  and light Seneye cards (with how long ago the point was
-  measured), or as a **PAR spectrum** / **Lux spectrum** bar
-  picture on the HA built-in forms — bars (red, green, blue)
-  at exactly the percentages Seneye reports. No duplicate
-  picture or RGB history graph sits beside them unless you
-  turn on **Dashboard big spectrum**, the opt-in extra
-  presentation (picture + R/G/B tiles + RGB history). The
-  compact strip and compact layout show no spectrum by
-  default. If spectrum data has not landed yet the card says
-  "No spectrum data yet" in place of the bars instead of
-  hiding them. Hand-made cards can turn the in-card bars off
-  with the editor's **Spectrum graphs** tick (or
-  `show_spectrum: false` in YAML).
+- The spectrum curve in-card on the full and light Seneye
+  cards (with how long ago the point was measured), and as
+  a **PAR spectrum** / **Lux spectrum** curve picture on
+  the HA built-in forms — points ordered blue, green, red
+  at exactly the percentages Seneye reports. **Dashboard
+  big spectrum** (on by default) adds the picture + B/G/R
+  tiles + RGB history beside the in-card curve and brings
+  the spectrum into the Compact layouts; turn it off for
+  the in-card curve only. If spectrum data has not landed
+  yet, or the tank could not be matched to a seneye.me
+  board, the card/dashboard says "No spectrum data yet"
+  with the reason instead of hiding the section. Hand-made
+  cards can turn the in-card curve off with the editor's
+  **Spectrum graphs** tick (or `show_spectrum: false` in
+  YAML).
 - When the seneye.me board exposes **both** PAR and Lux
-  widgets, each widget's bars show once, with separate
+  widgets, each widget's curve shows once, with separate
   **Lux light red / green / blue** sensors for the Lux widget.
   If only one widget exists, only that one spectrum is shown
   and no duplicate copy is made. A Reef can show both; a Home
@@ -796,31 +805,32 @@ can be converted into the other without knowing the lamp's
 actual spectrum. Kelvin (K) is colour temperature, a third
 separate thing.
 
-Plainly: Seneye sends **only** the three red/green/blue
+Plainly: Seneye sends **only** the three blue/green/red
 percentages per widget — no wavelength data — so there is no
-measured spectrum to draw, and this integration does not
-invent one. The spectrum picture is the three bars, labelled
-PAR or Lux for the widget that actually supplied them, over
-one dashed illustrative reference overlay curve (PAR pigment
-weighting / Lux human-sensitivity weighting), clearly
-labelled "not measured" — a weighting shape is never
-presented as measured data. (The picture's entity id still
-ends in `spectrum_curve` from an earlier version, kept so
-existing dashboards keep working.) The
-bars are Seneye's exact reported numbers
-(50.6% shows as 50.6, and a value over 100 rescales the
-graph instead of being clamped), nothing modelled or
-interpolated between them. If Seneye reports only some
-channels, those show and the missing one says "not
-reported". A point more than two hours old, undated, or
+measured wavelength spectrum to draw, and this integration
+does not invent one. The spectrum graph is a curve through
+those three reported points, ordered blue, green, red,
+labelled PAR or Lux for the widget that actually supplied
+them; the curve only connects the three reported points
+and is not a measured wavelength spectrum. (The picture's
+entity id still ends in `spectrum_curve`, kept so existing
+dashboards keep working.) The points are Seneye's exact
+reported numbers (50.6% shows as 50.6, and a value over
+100 rescales the graph instead of being clamped). If
+Seneye reports only some channels, those show, the missing
+one says "not reported", and no curve segment is drawn
+across it. A point more than two hours old, undated, or
 from a disconnected/stale monitor is not shown as current:
-the spectrum sensors and bars go *unavailable* instead.
-Boards are matched to tanks by identity only — the tank
-name seneye.me shows for the board, or a device id — never
-by similar values or by there being one tank, so spectrum
-is never put on the wrong tank; if seneye.me gives no
-identity for a board, its spectrum is left unshown and the
-diagnostics spectrum section says why.
+the spectrum sensors and curve go *unavailable* instead,
+with the reason in the sensors' `spectrum_status`
+attribute. Boards are matched to tanks by identity only —
+the tank name seneye.me shows for the board, or a device
+id — never by similar values or by there being one tank,
+so spectrum is never put on the wrong tank; if seneye.me
+gives no identity for a board, its spectrum is left
+unshown, the dashboard says so, and the diagnostics
+spectrum section (boards found, unassigned tanks, last
+error) says why.
 
 The RGB history lines are Home Assistant recorder history
 and grow from when the sensors first record. The seneye.me
@@ -837,7 +847,7 @@ fetched at most every 30 minutes in the background.
 Honest catch: this is an **unofficial website route**. If
 Seneye changes the seneye.me site, spectrum can break until the
 integration catches up. When that happens the spectrum sensors
-and bars go *unavailable* and a warning is logged — **your
+and curve go *unavailable* and a warning is logged — **your
 core readings are never affected**, because they come from the
 official API on a separate path. Pick **Off** if you never want
 the integration to log in to the website. If spectrum is not
@@ -849,17 +859,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.9 release** — use
+import links below are pinned to the **v0.5.10 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.9%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.10%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.9/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.10/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temperature
@@ -971,10 +981,10 @@ Assistant, so it works before you set up phone notifications.
 A second blueprint, every warning **off by default** — turn on
 only the ones you want:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.9%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_warnings.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.10%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_warnings.yaml)
 
 Or import by hand, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.9/blueprints/automation/krisrice1990-alt/seneye_warnings.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.10/blueprints/automation/krisrice1990-alt/seneye_warnings.yaml`
 
 - Fast temperature / pH change between readings (the
   temperature change number has its own °C/°F unit pick,

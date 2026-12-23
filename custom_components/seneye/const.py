@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.9"
+VERSION = "0.5.10"
 
 def entry_identity(entry: object) -> str:
     """Stable identity prefix for device/entity unique ids.
@@ -201,6 +201,35 @@ def parse_entity_unique_id(
     if not value.startswith(prefix):
         return None
     device_id, sep, key = value[len(prefix):].partition("_")
+    if not sep or not _legacy_component_safe(device_id) or not key:
+        return None
+    return identity, device_id, key
+
+
+def parse_entity_unique_id_any(
+    value: object,
+) -> tuple[str, str, str] | None:
+    """(identity, device_id, key) from any Seneye entity unique id.
+
+    Used only for registry repair/migration, where the identity
+    in the stored id may be an older one for the same tank.
+    Legacy ids parse only when identity and device_id are both
+    in the safe charset (no underscore), so the first two
+    underscores delimit exactly; anything else is not guessed.
+    """
+    if not isinstance(value, str) or not value:
+        return None
+    parsed = _parse_v2_components(value)
+    if parsed is not None:
+        if not parsed[2]:
+            return None
+        return parsed[0], parsed[1], parsed[2]
+    if value.startswith(_UNIQUE_ID_V2_PREFIX):
+        return None
+    identity, sep, rest = value.partition("_")
+    if not sep or not _legacy_component_safe(identity):
+        return None
+    device_id, sep, key = rest.partition("_")
     if not sep or not _legacy_component_safe(device_id) or not key:
         return None
     return identity, device_id, key
@@ -837,8 +866,11 @@ def validate_dashboard_range_lines(value: object) -> str:
 # defaults ON: with confirmed limits it is a conditional
 # card, invisible while every reading is inside them; while
 # limits are unconfirmed it shows the confirm note instead.
-# Every other extra defaults OFF, so the default dashboard is
-# otherwise exactly the v0.3.9 one.
+# Gauges, slide countdown and big spectrum are standard
+# presentations, so they default ON too (v0.5.10: a tester
+# found them untoggled and the light curve missing from the
+# dashboard). 30-day trends and tank compare stay opt-in.
+# A stored explicit pick always wins over these defaults.
 CONF_DASHBOARD_ALERT_BANNER = "dashboard_alert_banner"
 CONF_DASHBOARD_GAUGES = "dashboard_gauges"
 CONF_DASHBOARD_SLIDE_COUNTDOWN = "dashboard_slide_countdown"
@@ -847,14 +879,15 @@ CONF_DASHBOARD_TANK_COMPARE = "dashboard_tank_compare"
 CONF_DASHBOARD_BIG_SPECTRUM = "dashboard_big_spectrum"
 DASHBOARD_TOGGLE_CHOICES = ("on", "off")
 DASHBOARD_TOGGLE_LABELS = {"on": "On", "off": "Off"}
-# Toggle key -> default. Banner on, rest off.
+# Toggle key -> default. Standard presentations on;
+# 30-day trends and tank compare opt-in.
 DASHBOARD_TOGGLE_DEFAULTS = {
     CONF_DASHBOARD_ALERT_BANNER: "on",
-    CONF_DASHBOARD_GAUGES: "off",
-    CONF_DASHBOARD_SLIDE_COUNTDOWN: "off",
+    CONF_DASHBOARD_GAUGES: "on",
+    CONF_DASHBOARD_SLIDE_COUNTDOWN: "on",
     CONF_DASHBOARD_LONG_TERM_STATS: "off",
     CONF_DASHBOARD_TANK_COMPARE: "off",
-    CONF_DASHBOARD_BIG_SPECTRUM: "off",
+    CONF_DASHBOARD_BIG_SPECTRUM: "on",
 }
 
 
@@ -1088,7 +1121,7 @@ CONF_DASHBOARD_LAYOUT = "dashboard_layout"
 DASHBOARD_LAYOUTS = ("full", "compact")
 DEFAULT_DASHBOARD_LAYOUT = "full"
 DASHBOARD_LAYOUT_LABELS = {
-    "full": "Full (spectrum bars and slide life)",
+    "full": "Full (spectrum curve and slide life)",
     "compact": "Compact (tiles and buttons only)",
 }
 

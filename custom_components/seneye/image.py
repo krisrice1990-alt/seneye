@@ -1,13 +1,14 @@
-"""Image platform for Seneye: the light spectrum bars.
+"""Image platform for Seneye: the light spectrum curve.
 
 Seneye reports only red/green/blue percentages (see web.py),
-no wavelength data, so the picture is three bars at exactly
-those values — nothing modelled or weighted. An image
+no wavelength data, so the picture is a curve through
+those three reported points (blue, green, red) at exactly
+their values — nothing modelled or weighted. An image
 entity is used because HA's markdown card strips inline
 SVG; the generated dashboard shows this with a built-in
 picture-entity card. The entity unique ids still end in
 "spectrum_curve" from an earlier version, kept so existing
-dashboards keep working; the picture itself is bars.
+dashboards keep working; the picture itself is the curve.
 """
 
 from __future__ import annotations
@@ -40,53 +41,41 @@ async def async_setup_entry(
         return
 
     def build(device: SeneyeDevice) -> list[ImageEntity]:
-        # Spectrum bar pictures created up front from the
+        # Spectrum curve pictures created up front from the
         # model when the option is on: Reef/unknown get the
         # primary plus distinct Lux picture; Home/Pond Lux
-        # only (never PAR). Hidden/unavailable until a fresh
+        # only (never PAR). Visible/unavailable until a fresh
         # point for that widget exists.
         home_pond = device.type_code in ("1", "2")
-        spectrum = (getattr(coordinator, "spectrum", None) or {}).get(
-            device.device_id
-        )
-        primary = SeneyeSpectrumImage(
-            hass, coordinator, entry, device.device_id
-        )
-        if (
-            spectrum is None
-            or not spectrum.has_channel()
-            or (home_pond and spectrum.source != "lux")
-        ):
-            primary._attr_entity_registry_visible_default = False
-        images = [primary]
+        images = [
+            SeneyeSpectrumImage(
+                hass, coordinator, entry, device.device_id
+            )
+        ]
         if not home_pond:
-            lux = SeneyeSpectrumImage(
-                hass, coordinator, entry, device.device_id, lux=True
+            images.append(
+                SeneyeSpectrumImage(
+                    hass, coordinator, entry, device.device_id,
+                    lux=True,
+                )
             )
-            lux_reading = (
-                getattr(spectrum, "lux_reading", None)
-                if spectrum is not None else None
-            )
-            if lux_reading is None or not lux_reading.has_channel():
-                lux._attr_entity_registry_visible_default = False
-            images.append(lux)
         return images
 
     async_add_discovered_entities(entry, coordinator, async_add_entities, build)
 
 
 class SeneyeSpectrumImage(SeneyeEntity, ImageEntity):
-    """Spectrum R/G/B bar picture for one tank.
+    """Spectrum B/G/R curve picture for one tank.
 
     Named for the widget that supplied the point — "PAR
     spectrum" only from the PAR widget, "Lux spectrum" only
     from the LUX widget — and renamed if a later fetch's
     source changes. Unavailable when the point is stale,
     undated, or the monitor is known disconnected, out of
-    water, or stale: old bars are never served as current.
+    water, or stale: an old curve is never served as current.
     """
 
-    _attr_icon = "mdi:chart-bar"
+    _attr_icon = "mdi:chart-line"
     _attr_content_type = "image/svg+xml"
 
     def __init__(

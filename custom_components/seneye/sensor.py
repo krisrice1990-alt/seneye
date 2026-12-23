@@ -300,9 +300,9 @@ async def async_setup_entry(
         # Standard set per model, created up front: Reef
         # PAR/Lux/Kelvin + water (no Light); Home/Pond Light
         # + water + Lux/Kelvin (no PAR). A reading Seneye
-        # has not reported yet is hidden in the registry and
-        # unavailable (unknown), never a fake value, and
-        # starts reporting without a reload when it appears.
+        # has not reported yet is visible and unavailable
+        # (unknown), never a fake value, and starts
+        # reporting without a reload when it appears.
         for description in READING_DESCRIPTIONS:
             if not model_allows(description.key):
                 continue
@@ -310,13 +310,11 @@ async def async_setup_entry(
                 coordinator, entry, device.device_id,
                 with_unit(description),
             )
-            if description.key not in device.readings:
-                entity._attr_entity_registry_visible_default = False
             entities.append(entity)
         # User-limit lines for the dashboard graphs: constant
         # sensors the history-graph overlays on the reading.
-        # Standard water lines up front, hidden while their
-        # reading is unreported. While the
+        # Standard water lines up front (hidden graph
+        # helpers). While the
         # preset is unconfirmed the lines still exist, named
         # and attributed as an unconfirmed suggestion, but
         # nothing judges against them.
@@ -365,50 +363,29 @@ async def async_setup_entry(
         # option is on: Reef/unknown get the primary spectrum
         # plus the distinct Lux spectrum; Home/Pond get Lux
         # spectrum only (never PAR). Channels with no current
-        # point are hidden/unavailable, never fake values,
-        # and appear when the website fetch lands.
-        spectrum = (getattr(coordinator, "spectrum", None) or {}).get(
-            device.device_id
-        )
+        # point are visible/unavailable, never fake values,
+        # and report when the website fetch lands. (They are
+        # created before that fetch, so hiding them until
+        # data existed hid them forever — see entity.py.)
         home_pond = device.type_code in ("1", "2")
         if spectrum_enabled:
-            for description in SPECTRUM_DESCRIPTIONS:
-                entity = SeneyeSpectrumSensor(
+            entities.extend(
+                SeneyeSpectrumSensor(
                     coordinator, entry, device.device_id, description
                 )
-                channel = SPECTRUM_CHANNELS[description.key]
-                if (
-                    spectrum is None
-                    or getattr(spectrum, channel, None) is None
-                    or (home_pond and spectrum.source != "lux")
-                ):
-                    entity._attr_entity_registry_visible_default = (
-                        False
-                    )
-                entities.append(entity)
+                for description in SPECTRUM_DESCRIPTIONS
+            )
             if not home_pond:
-                lux_reading = (
-                    getattr(spectrum, "lux_reading", None)
-                    if spectrum is not None else None
-                )
-                for description in LUX_SPECTRUM_DESCRIPTIONS:
-                    entity = SeneyeSpectrumSensor(
+                entities.extend(
+                    SeneyeSpectrumSensor(
                         coordinator,
                         entry,
                         device.device_id,
                         description,
                         lux=True,
                     )
-                    channel = SPECTRUM_CHANNELS[description.key]
-                    if (
-                        lux_reading is None
-                        or getattr(lux_reading, channel, None)
-                        is None
-                    ):
-                        entity._attr_entity_registry_visible_default = (
-                            False
-                        )
-                    entities.append(entity)
+                    for description in LUX_SPECTRUM_DESCRIPTIONS
+                )
         known_keys = {description.key for description in READING_DESCRIPTIONS}
         entities.extend(
             SeneyeReadingSensor(
@@ -421,23 +398,19 @@ async def async_setup_entry(
             if key not in known_keys and model_allows(key)
         )
         # Standard diagnostic set up front: slide days and
-        # maintenance ends exist from the start, hidden while
-        # Seneye has not reported them (unknown, not absent
-        # until a lucky poll creates them).
-        slide_days = SeneyeSlideDaysLeftSensor(
-            coordinator, entry, device.device_id
-        )
-        if device.slide_days_left() is None:
-            slide_days._attr_entity_registry_visible_default = False
-        entities.append(slide_days)
-        maintenance_ends = SeneyeMaintenanceEndsSensor(
-            coordinator, entry, device.device_id
-        )
-        if device.maintenance_active is None:
-            maintenance_ends._attr_entity_registry_visible_default = (
-                False
+        # maintenance ends exist and are visible from the
+        # start (unknown while Seneye has not reported them,
+        # not absent until a lucky poll creates them).
+        entities.append(
+            SeneyeSlideDaysLeftSensor(
+                coordinator, entry, device.device_id
             )
-        entities.append(maintenance_ends)
+        )
+        entities.append(
+            SeneyeMaintenanceEndsSensor(
+                coordinator, entry, device.device_id
+            )
+        )
         return entities
 
     async_add_discovered_entities(entry, coordinator, async_add_entities, build)
@@ -720,14 +693,29 @@ class SeneyeSpectrumSensor(SeneyeEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         spectrum = self._spectrum
+        status = getattr(
+            self.coordinator, "spectrum_status", None
+        )
+        reason = (
+            status(self._device_id)
+            if callable(status)
+            else "no spectrum point for this tank yet"
+        )
         if spectrum is None:
-            return {}
+            # Unavailable with the real reason, so the card
+            # and device page say why instead of a bare
+            # unavailable with no explanation.
+            return {
+                "source": "seneye.me website",
+                "spectrum_status": reason,
+            }
         attributes: dict[str, Any] = {
             "source": "seneye.me website",
             # Which widget supplied this point: the card
-            # titles its bars from this, never from a guess.
+            # titles its curve from this, never from a guess.
             "widget": spectrum.source,
             "stale": not spectrum_is_fresh(spectrum),
+            "spectrum_status": reason,
         }
         if spectrum.kelvin_colour is not None:
             attributes["kelvin_colour"] = spectrum.kelvin_colour
@@ -745,6 +733,12 @@ class SeneyeSpectrumSensor(SeneyeEntity, SensorEntity):
         else:
             attributes["measured_at"] = None
             attributes["measured_age_minutes"] = None
+        if spectrum.source_value is not None:
+            attributes["source_value"] = spectrum.source_value
+        if spectrum.values_unchanged_since is not None:
+            attributes["values_unchanged_since"] = (
+                spectrum.values_unchanged_since.isoformat()
+            )
         if spectrum.fetched_at is not None:
             attributes["fetched_at"] = (
                 spectrum.fetched_at.isoformat()
@@ -935,6 +929,24 @@ class SeneyeStatusSensor(SeneyeEntity, SensorEntity):
                 device.maintenance_ends.isoformat()
                 if device.maintenance_ends is not None
                 else None
+            ),
+            "spectrum_enabled": getattr(
+                self.coordinator, "spectrum_enabled", None
+            ),
+            "spectrum_status": (
+                self.coordinator.spectrum_status(self._device_id)
+                if callable(
+                    getattr(
+                        self.coordinator, "spectrum_status", None
+                    )
+                )
+                else None
+            ),
+            "spectrum_boards_found": getattr(
+                self.coordinator, "spectrum_boards", None
+            ),
+            "spectrum_unassigned_tanks": getattr(
+                self.coordinator, "spectrum_unassigned", None
             ),
         }
         for key, value in device.extra_status.items():

@@ -5,7 +5,7 @@
  * config, customization, language, theme, accent and preset:
  *   custom:seneye-card           full card (everything)
  *   custom:seneye-readings-card  reading tiles only
- *   custom:seneye-light-card     PAR/Lux/Kelvin + spectrum bars
+ *   custom:seneye-light-card     PAR/Lux/Kelvin + spectrum curve
  *   custom:seneye-status-card    status, slide, problems, buttons
  *   custom:seneye-compact-card   one-line strip
  *   custom:seneye-graph-card     24h graph, reading picker
@@ -41,7 +41,7 @@
  *                               false when Status is unticked,
  *                               so hidden stays hidden instead
  *                               of a not-set-up placeholder)
- *   show_spectrum: true        (spectrum bars, default on;
+ *   show_spectrum: true        (spectrum curve, default on;
  *                               full + light cards)
  *   show_range_lines: true     (user-limit lines on the
  *                               in-card graph, default on;
@@ -116,11 +116,11 @@
  *   Tap a tile for its 24h graph in-card (user-limit lines;
  *   unconfirmed suggestions draw grey and judge nothing).
  *
- * Spectrum graph: three bars at exactly Seneye's reported
- * R/G/B percentages over one dashed illustrative reference
- * overlay curve (PAR pigment / Lux human-sensitivity
- * weighting), labelled not measured. Seneye sends no
- * wavelength data; the bars are the only reported values.
+ * Spectrum graph: a curve through Seneye's three reported
+ * B/G/R percentages, ordered blue, green, red, each point
+ * at exactly its reported %. Seneye sends no wavelength
+ * data; the curve only connects those three reported
+ * points and is not a measured wavelength spectrum.
  */
 
 const WATER = [
@@ -198,6 +198,7 @@ const ENTITY_FIELDS = {
   ],
   status: [
     ["status", "Status entity", ["sensor"], ["status"]],
+    ["slide_serial", "Slide serial entity", ["sensor"], ["slide_serial"]],
     ["slide_days_left", "Slide days left entity", ["sensor"], ["slide_days_left"]],
     ["slide_expires", "Slide expires entity", ["sensor"], ["slide_expires"]],
     ["last_reading", "Last reading entity", ["sensor"], ["last_reading"]],
@@ -237,7 +238,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.9";
+const SENEYE_CARD_VERSION = "0.5.10";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -750,26 +751,94 @@ function esc(value) {
   }[c]));
 }
 
-function spectrumBarsSvg(rgb, title, note, labels, kind) {
-  // Bars at exactly Seneye's reported percentages: label and
-  // bar always agree (no rounding, no clamp — a value above
-  // 100 rescales the axis). A channel Seneye did not report
-  // (null) gets no bar and a "not reported" label; the real
-  // channels beside it still show. No wavelength data
-  // exists, so only the reported bars are drawn.
-  const w = 320, h = 150, left = 30, right = 8, top = 22, bottom = 22;
+function spectrumCaption(rgb) {
+  // Count-aware caption: never claim three points (or a
+  // connecting curve) when channels are missing.
+  const order = ["blue", "green", "red"];
+  const present = order.filter(
+    (c) => rgb[c] !== null && rgb[c] !== undefined);
+  const connected = present.length === 3
+    || (present.length === 2
+      && Math.abs(order.indexOf(present[0])
+        - order.indexOf(present[1])) === 1);
+  const base = "Seneye reports only B/G/R %; ";
+  const tail = ", not a measured wavelength spectrum";
+  if (present.length === 3) {
+    return `${base}curve connects those three reported points${tail}`;
+  }
+  if (present.length === 2 && connected) {
+    return `${base}curve connects the two reported points${tail}`;
+  }
+  if (present.length === 2) {
+    return `${base}only the two reported points are shown, ` +
+      `no curve across the missing channel${tail}`;
+  }
+  if (present.length === 1) {
+    return `${base}only the one reported point is shown${tail}`;
+  }
+  return `${base}no reported points to show${tail}`;
+}
+
+function spectrumCurveSvg(rgb, title, note, labels) {
+  // Curve through Seneye's reported percentages, ordered
+  // blue, green, red: each point sits at exactly its
+  // reported % (label and point always agree, no rounding,
+  // no clamp — a value above 100 rescales the axis) and is
+  // labelled B/G/R with the exact value. The curve only
+  // connects reported points; Seneye sends no
+  // wavelength data, so it is not a measured spectrum and
+  // no reference/weighting shape is drawn. A channel
+  // Seneye did not report gets no point, a "not reported"
+  // label, and no curve segment across it.
+  const w = 320, h = 160, left = 30, right = 8, top = 26, bottom = 22;
   const pw = w - left - right, ph = h - top - bottom;
-  const present = ["red", "green", "blue"]
+  const present = ["blue", "green", "red"]
     .map((c) => rgb[c]).filter((v) => v !== null && v !== undefined);
   const lo = Math.min(0, ...present);
   const hi = Math.max(100, ...present);
   const py = (pct) => top + ((hi - pct) / (hi - lo)) * ph;
-  const channels = [["red", "R", "#ef5350"], ["green", "G", "#66bb6a"],
-    ["blue", "B", "#42a5f5"]];
-  const slot = pw / 3, barW = slot * 0.45;
-  const bars = channels.map(([channel, label, colour], i) => {
-    const x = left + slot * i + (slot - barW) / 2;
-    const centre = x + barW / 2;
+  const channels = [["blue", "B", "#42a5f5"], ["green", "G", "#66bb6a"],
+    ["red", "R", "#ef5350"]];
+  const slot = pw / 3;
+  const centres = channels.map((_, i) => left + slot * i + slot / 2);
+  // Smooth path through the points (Catmull-Rom to cubic
+  // Bezier passes through every point; control points are
+  // clamped to each segment's height range so the curve
+  // never overshoots a reported value). Segments only
+  // between neighbouring reported channels.
+  const runs = [];
+  let run = [];
+  channels.forEach(([channel], i) => {
+    const value = rgb[channel];
+    if (value === null || value === undefined) {
+      if (run.length > 1) runs.push(run);
+      run = [];
+    } else {
+      run.push([centres[i], py(value)]);
+    }
+  });
+  if (run.length > 1) runs.push(run);
+  const curve = runs.map((points) => {
+    let d = `M ${points[0][0].toFixed(1)} ${points[0][1].toFixed(1)}`;
+    for (let i = 0; i < points.length - 1; i++) {
+      const p0 = i ? points[i - 1] : points[i];
+      const p1 = points[i], p2 = points[i + 1];
+      const p3 = i + 2 < points.length ? points[i + 2] : p2;
+      const loY = Math.min(p1[1], p2[1]), hiY = Math.max(p1[1], p2[1]);
+      const clampY = (y) => Math.min(Math.max(y, loY), hiY);
+      const c1 = [p1[0] + (p2[0] - p0[0]) / 6,
+        clampY(p1[1] + (p2[1] - p0[1]) / 6)];
+      const c2 = [p2[0] - (p3[0] - p1[0]) / 6,
+        clampY(p2[1] - (p3[1] - p1[1]) / 6)];
+      d += ` C ${c1[0].toFixed(1)} ${c1[1].toFixed(1)}, ` +
+        `${c2[0].toFixed(1)} ${c2[1].toFixed(1)}, ` +
+        `${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
+    }
+    return `<path d="${d}" fill="none" stroke="#e8e8e8"
+      stroke-width="2.5" stroke-linecap="round"/>`;
+  }).join("");
+  const marks = channels.map(([channel, label, colour], i) => {
+    const centre = centres[i];
     const value = rgb[channel];
     const foot = `<text x="${centre.toFixed(1)}" y="${h - 6}" class="tick"
         text-anchor="middle">${channel}</text>`;
@@ -779,53 +848,25 @@ function spectrumBarsSvg(rgb, title, note, labels, kind) {
         text-anchor="middle">${label} not reported</text>${foot}`;
     }
     const shown = labels?.[channel] ?? String(value);
-    const barTop = Math.min(py(value), py(0));
-    const barHeight = Math.abs(py(0) - py(value));
-    const labelY = value >= 0 ? Math.max(py(value) - 6, 11)
-      : Math.min(py(value) + 14, h - bottom);
-    return `<rect x="${x.toFixed(1)}" y="${barTop.toFixed(1)}"
-        width="${barW.toFixed(1)}" height="${barHeight.toFixed(1)}"
-        rx="4" fill="${colour}"/>
+    const labelY = value >= 0 ? Math.max(py(value) - 10, 11)
+      : Math.min(py(value) + 18, h - bottom);
+    return `<circle cx="${centre.toFixed(1)}" cy="${py(value).toFixed(1)}"
+        r="5" fill="${colour}"/>
       <text x="${centre.toFixed(1)}" y="${labelY}"
         fill="${colour}" font-size="11" font-weight="700"
         text-anchor="middle">${label} ${esc(shown)}%</text>${foot}`;
   }).join("");
-  // One curved graph, honestly: dashed illustrative
-  // reference overlay (PAR pigment weighting / Lux human
-  // sensitivity), labelled not measured. Bars are the only
-  // reported values. Mixed/unknown source: no overlay.
-  let overlay = "";
-  if (kind === "par" || kind === "lux") {
-    const weight = (x) => kind === "par"
-      ? 100 * Math.max(
-          0.95 * Math.exp(-((x - 0.16) ** 2) / 0.012),
-          Math.exp(-((x - 0.86) ** 2) / 0.008),
-          0.08 * Math.exp(-((x - 0.5) ** 2) / 0.03))
-      : 100 * Math.exp(-((x - 0.52) ** 2) / 0.045);
-    const pts = Array.from({ length: 61 }, (_, i) =>
-      `${(left + pw * i / 60).toFixed(1)},${py(weight(i / 60)).toFixed(1)}`
-    ).join(" ");
-    const label = kind === "par"
-      ? "PAR reference overlay (pigment weighting) — not measured"
-      : "Lux reference overlay (human sensitivity) — not measured";
-    overlay = `<polyline points="${pts}" fill="none"
-        stroke="#e8e8e8" stroke-width="1.6"
-        stroke-dasharray="5 3" opacity="0.65"/>
-      <text x="${w - right}" y="${top + 9}" class="tick"
-        text-anchor="end">${label}</text>`;
-  }
   const grid = [...new Set([lo, 0, 50, 100, hi])]
     .filter((pct) => pct >= lo && pct <= hi).map((pct) =>
     `<line x1="${left}" y1="${py(pct)}" x2="${w - right}" y2="${py(pct)}" class="grid"/>
      <text x="${left - 4}" y="${py(pct) + 4}" class="tick" text-anchor="end">${pct}</text>`
   ).join("");
-  return `<figure class="spectrum-bars">
+  return `<figure class="spectrum-curve">
     <figcaption>${esc(title)}</figcaption>
-    <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(title)} red green blue percentages">
-      ${grid}${overlay}${bars}
+    <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(title)} blue green red percentages">
+      ${grid}${curve}${marks}
     </svg>
-    <p class="spectrum-note">${esc(note ||
-      "Reference overlay only — not measured · Bars as reported by Seneye (R/G/B % only)")}</p>
+    <p class="spectrum-note">${esc(note || spectrumCaption(rgb))}</p>
     </figure>`;
 }
 // YAML config normalisation: hand-written YAML shapes are
@@ -1222,10 +1263,11 @@ class SeneyeBaseCard extends HTMLElement {
       unit: state.attributes?.unit_of_measurement || "",
       raw: state.state,
       // Spectrum provenance: which widget supplied the
-      // point and when it was measured. The bars are titled
+      // point and when it was measured. The curve is titled
       // from this, never from a model guess.
       widget: state.attributes?.widget || null,
       measuredAt: state.attributes?.measured_at || null,
+      unchangedSince: state.attributes?.values_unchanged_since || null,
       fetchedAt: state.attributes?.fetched_at || null,
       // Seneye trend attribute (temperature/NH3/pH/light):
       // >0 rising, <0 falling, 0 steady. Absent = no arrow.
@@ -1566,7 +1608,7 @@ class SeneyeBaseCard extends HTMLElement {
 
   // Title for a spectrum graph from the widget that
   // supplied the point (the sensor's widget attribute):
-  // PAR bars only from the PAR widget, Lux bars only from
+  // PAR curve only from the PAR widget, Lux curve only from
   // the LUX widget. Mixed widgets get the neutral title
   // plus a mixed-widget note (see _spectrum). No attribute
   // (old/hand-made entity) is the neutral Light spectrum,
@@ -1586,11 +1628,10 @@ class SeneyeBaseCard extends HTMLElement {
     return this._t("light_spectrum");
   }
 
-  _spectrumAgeNote(states) {
+  _spectrumAgeNote(states, rgb) {
     const measuredAts = [...new Set(states
       .map((state) => state?.measuredAt).filter(Boolean))];
-    const base = "Reference overlay only — not measured · " +
-      "Bars as reported by Seneye (R/G/B % only)";
+    const base = spectrumCaption(rgb || {});
     // Channels measured at different times have no single
     // honest age; say so instead of ageing them all by
     // the first channel.
@@ -1606,7 +1647,18 @@ class SeneyeBaseCard extends HTMLElement {
       : minutes < 60 ? `measured ${minutes} min ago`
       : `measured ${Math.floor(minutes / 60)}h ` +
         `${minutes % 60}min ago`;
-    return `${base} · ${age}`;
+    let note = `${base} · ${age}`;
+    const unchanged = states.map((s) => s?.unchangedSince)
+      .filter(Boolean).sort()[0];
+    if (unchanged) {
+      const mins = Math.floor(
+        (Date.now() - Date.parse(unchanged)) / 60000);
+      if (Number.isFinite(mins) && mins >= 30) {
+        note += ` · values unchanged for ${mins} min` +
+          " (seneye.me may be static)";
+      }
+    }
+    return note;
   }
 
   _spectrum(prefix) {
@@ -1616,7 +1668,24 @@ class SeneyeBaseCard extends HTMLElement {
     const configured = this._demo() ||
       ["red", "green", "blue"].some(
         (channel) => this._entities()[`${prefix}${channel}`]);
-    if (!configured) return "";
+    if (!configured) {
+      // No spectrum entities on this card at all: the
+      // section must not silently vanish while spectrum is
+      // shown — say so with the reason. The distinct-Lux
+      // set is the one exception (it only exists when both
+      // widgets supplied data), as are pickers the user
+      // cleared on purpose.
+      const cleared = new Set(Array.isArray(
+        this._config?.cleared_entities)
+        ? this._config.cleared_entities : []);
+      const allCleared = ["red", "green", "blue"].every(
+        (channel) => cleared.has(`${prefix}${channel}`));
+      if (prefix !== "light_" || allCleared) return "";
+      const title = this._spectrumTitle([]);
+      return `<figure class="spectrum-curve"><figcaption>${esc(title)}</figcaption>
+             <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))} — spectrum entities are not set up for this tank yet. Check Light spectrum is on in Configure → Readings and the spectrum sensors on the device page; diagnostics show why.</p>
+             </figure>`;
+    }
     const rgb = {};
     const labels = {};
     const states = [];
@@ -1637,10 +1706,15 @@ class SeneyeBaseCard extends HTMLElement {
       presentStates.length ? presentStates : states);
     if (!presentStates.length) {
       // Spectrum entities are set up but have no current
-      // data (website fetch pending/unavailable/stale): say
-      // so in place instead of the graph silently vanishing.
-      return `<figure class="spectrum-bars"><figcaption>${esc(title)}</figcaption>
-             <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}</p>
+      // data (website fetch pending, board not matched by
+      // identity, stale point): say so in place, with the
+      // reason the sensors carry, instead of the graph
+      // silently vanishing.
+      const reason = states
+        .map((state) => state?.attributes?.spectrum_status)
+        .find((value) => value && value !== "ok");
+      return `<figure class="spectrum-curve"><figcaption>${esc(title)}</figcaption>
+             <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}${reason ? ` — ${esc(reason)}` : ""}</p>
              </figure>`;
     }
     const widgets = this._spectrumWidgets(presentStates);
@@ -1648,15 +1722,11 @@ class SeneyeBaseCard extends HTMLElement {
       ? " · channels from mixed widgets (PAR + Lux), " +
         "not one spectrum"
       : "";
-    const kind = widgets.length === 1 ? widgets[0]
-      : this._demo() ? "par"
-      : (this._model() === "home" || this._model() === "pond")
-        ? "lux" : null;
-    return spectrumBarsSvg(rgb, title, this._demo()
+    return spectrumCurveSvg(rgb, title, this._demo()
       ? "Demo sample data — not reported by Seneye · " +
-        "reference overlay only — not measured"
-      : this._spectrumAgeNote(presentStates) + mixed,
-      labels, kind);
+        "curve connects the three sample points only"
+      : this._spectrumAgeNote(presentStates, rgb) + mixed,
+      labels);
   }
 
   // Which spectrum graphs this tank gets, titled by source
@@ -1684,10 +1754,10 @@ class SeneyeBaseCard extends HTMLElement {
       const widgets = widgetsOf(prefix);
       if (widgets.length === 1 && widgets[0] === "par") {
         // Only PAR data exists for a Lux-only model: no
-        // spectrum graph, and never PAR bars relabelled Lux.
-        // (Mixed PAR+Lux hand-config falls through to the
-        // neutral mixed-widget title in _spectrum.)
-        return `<figure class="spectrum-bars"><figcaption>${esc(this._t("lux_spectrum"))}</figcaption>
+        // spectrum graph, and never a PAR curve relabelled
+        // Lux. (Mixed PAR+Lux hand-config falls through to
+        // the neutral mixed-widget title in _spectrum.)
+        return `<figure class="spectrum-curve"><figcaption>${esc(this._t("lux_spectrum"))}</figcaption>
              <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}</p>
              </figure>`;
       }
@@ -1712,6 +1782,11 @@ class SeneyeBaseCard extends HTMLElement {
       return { days: 23, expires: null, reason: null,
         derived: false, note: null };
     }
+    const serialState = this._state("slide_serial");
+    const serialRaw = serialState?.raw ??
+      this._state("status")?.attributes?.slide_serial;
+    const serial = serialRaw && !["unavailable", "unknown"]
+      .includes(String(serialRaw)) ? String(serialRaw) : null;
     const daysState = this._state("slide_days_left");
     const expiresState = this._state("slide_expires");
     const statusAttrs = this._state("status")?.attributes || {};
@@ -1754,7 +1829,7 @@ class SeneyeBaseCard extends HTMLElement {
         const reason = this._missingReason(key);
         if (reason) reasons.push(`${key}: ${reason}`);
       }
-      return { days: null, expires: null, derived: false,
+      return { days: null, expires: null, serial, derived: false,
         reason: reasons.length ? reasons.join("; ")
           : "no slide data reported", note: null };
     }
@@ -1763,7 +1838,7 @@ class SeneyeBaseCard extends HTMLElement {
       : daysState && daysState.value === null
         ? `days entity ${this._missingReason("slide_days_left") || "not a number"}`
         : null;
-    return { days, expires, expiresRaw, derived,
+    return { days, expires, expiresRaw, serial, derived,
       reason: null, note };
   }
 
@@ -1782,6 +1857,7 @@ class SeneyeBaseCard extends HTMLElement {
           this._t(info.days === 1 ? "day_left" : "days_left"));
       }
     }
+    if (info.serial) parts.push(`slide ${info.serial}`);
     if (info.expires !== null && info.expires !== undefined) {
       const date = new Date(info.expires).toISOString().slice(0, 10);
       parts.push(`${info.expires <= Date.now() ? "expired" : "expires"} ${date}`);
@@ -2263,7 +2339,7 @@ class SeneyeBaseCard extends HTMLElement {
           .map(cell).join("") : "";
     const genericTiles = kind === "full" && !picked
       ? genericRows.map(cell).join("") : "";
-    const spectrumBars = config.show_spectrum !== false &&
+    const spectrumCurve = config.show_spectrum !== false &&
         (kind === "light" ||
         (kind === "full" && layout !== "compact"))
       ? this._spectrumGraphs()
@@ -2481,10 +2557,10 @@ class SeneyeBaseCard extends HTMLElement {
       .spectrum-note { opacity: .75; margin: 2px 0 4px; font-size: 12px; }
       .spectrum-graphs { display: grid; gap: 12px; margin-top: 10px;
         grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
-      figure.spectrum-bars { margin: 0; padding: 10px 8px 2px; border-radius: 16px;
+      figure.spectrum-curve { margin: 0; padding: 10px 8px 2px; border-radius: 16px;
         background: rgba(8,12,22,.55); border: 1px solid rgba(255,255,255,.08);
         color: #e8edf5; }
-      .card.light figure.spectrum-bars { background: #101826; }
+      .card.light figure.spectrum-curve { background: #101826; }
       figcaption { font-weight: 750; padding: 0 8px 2px; }
       svg { width: 100%; height: auto; display: block; }
       svg .grid { stroke: rgba(127,127,127,.35); stroke-width: 1; }
@@ -2605,7 +2681,7 @@ class SeneyeBaseCard extends HTMLElement {
       ${strip ? `<div class="strip">${strip}</div>` : ""}
       ${kind === "graph" && !demo ? `<div class="chips">${graphChips}</div>${graphNow}` : ""}
       ${this._historyPanel()}
-      ${spectrumBars ? `<div class="spectrum-graphs">${spectrumBars}</div>` : ""}
+      ${spectrumCurve ? `<div class="spectrum-graphs">${spectrumCurve}</div>` : ""}
       ${slideSection}
       ${problemPills}
       ${this._buttons()}
@@ -3320,7 +3396,7 @@ class SeneyeCardEditor extends HTMLElement {
       ${showSpectrum ? `<label><input id="show_spectrum" type="checkbox"
         ${c.show_spectrum !== false ? "checked" : ""}>
         Spectrum graphs (${this._model() === "home" ||
-          this._model() === "pond" ? "Lux" : "PAR / Lux"} bars)</label>` : ""}
+          this._model() === "pond" ? "Lux" : "PAR / Lux"} curve)</label>` : ""}
       ${showFeed ? `<label><input id="show_buttons" type="checkbox"
         ${c.show_buttons !== false ? "checked" : ""}>
         Maintenance / activate slide / feed buttons</label>` : ""}
@@ -3486,12 +3562,12 @@ function seneyeEditorClass(kind) {
 
 const SENEYE_CARDS = [
   ["seneye-card", "full", "Seneye card",
-    "Everything: readings, user limits, spectrum bars, slide life and buttons."],
+    "Everything: readings, user limits, spectrum curve, slide life and buttons."],
   ["seneye-readings-card", "readings", "Seneye readings card",
     "Reading tiles only, coloured against your confirmed user limits. Tap a tile for its 24h graph."],
   ["seneye-light-card", "light", "Seneye light card",
     "Light tiles for your model (PAR/Lux/Kelvin on Reef, " +
-    "Light on Home/Pond) with spectrum bars."],
+    "Light on Home/Pond) with spectrum curve."],
   ["seneye-status-card", "status", "Seneye status card",
     "Status, slide life, problem pills and maintenance / activate slide buttons."],
   ["seneye-compact-card", "compact", "Seneye compact card",

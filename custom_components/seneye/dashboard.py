@@ -131,14 +131,17 @@ PROBLEM_KEYS = (
     "slide_expired",
     "stale_readings",
 )
-STATUS_KEYS = ("status", "slide_days_left", "slide_expires", "last_reading")
-# Light spectrum from seneye.me: bar picture + R/G/B sensors.
-SPECTRUM_KEYS = ("light_red", "light_green", "light_blue")
+STATUS_KEYS = (
+    "status", "slide_serial", "slide_days_left",
+    "slide_expires", "last_reading",
+)
+# Light spectrum from seneye.me: curve picture + B/G/R sensors.
+SPECTRUM_KEYS = ("light_blue", "light_green", "light_red")
 # Distinct LUX-widget spectrum, when the board exposes both.
 LUX_SPECTRUM_KEYS = (
-    "lux_light_red",
-    "lux_light_green",
     "lux_light_blue",
+    "lux_light_green",
+    "lux_light_red",
 )
 _SPECTRUM_COLORS = {
     "light_red": "#ef5350",
@@ -271,18 +274,19 @@ class DashboardSettings:
     exception is the out-of-limits warning (banner, default
     on): unticking a reading's card never silences its
     warning, and the warning is presented exactly once per
-    tank. Extra cards (gauges, slide_countdown,
-    long_term_stats, tank_compare, big_spectrum; default
-    off) only add a presentation for ticked data.
+    tank. Extra cards only add a presentation for ticked
+    data: gauges, slide_countdown and big_spectrum are on
+    by default; long_term_stats and tank_compare are
+    opt-in.
     range_lines controls limit *lines* on graphs (built-in
     and in-card) only; judging is the banner/gauges/tile
     colours' own picks. Card-look picks apply to the shipped
     Seneye cards; the HA built-in forms honour only the
     photo (a picture card) and the dashboard picks above.
     Spectrum has one default presentation per form (in-card
-    bars on shipped cards, the bar picture on built-in
-    forms); big_spectrum opts into the extra picture/tiles/
-    RGB-history presentation.
+    curve on shipped cards, the curve picture on built-in
+    forms); big_spectrum (default on) adds the extra
+    picture/tiles/RGB-history presentation.
     """
 
     form: str = "card"
@@ -294,11 +298,11 @@ class DashboardSettings:
     header: str = "on"
     range_lines: str = "all"
     banner: bool = True
-    gauges: bool = False
-    slide_countdown: bool = False
+    gauges: bool = True
+    slide_countdown: bool = True
     long_term_stats: bool = False
     tank_compare: bool = False
-    big_spectrum: bool = False
+    big_spectrum: bool = True
     # Card appearance picks (v0.5.0): every card editor option
     # is also an integration setting, so the generated
     # dashboard can be changed without editing the card.
@@ -638,25 +642,53 @@ def _spectrum_history_card(entities, keys, title, settings):
     }
 
 
+def _spectrum_note_card(device: dict) -> dict:
+    """Honest placeholder when there is no spectrum curve.
+
+    The spectrum section must never silently vanish from a
+    dashboard that has it ticked: say there is no data yet
+    and why (fetch pending, board not matched by identity,
+    spectrum off, stale point), with where to look.
+    """
+    reason = str(device.get("spectrum_status") or "").strip()
+    if not reason or reason == "ok":
+        reason = "no spectrum point for this tank yet"
+    return {
+        "type": "markdown",
+        "content": (
+            "## Light spectrum\n\n"
+            "No spectrum data yet — " + reason + ".\n\n"
+            "Spectrum comes from the seneye.me website "
+            "(the official API sends no colour data) and is "
+            "matched to a tank by tank name or device id "
+            "only, never guessed. See the spectrum sensors "
+            "on the device page or download diagnostics "
+            "from **Settings -> Devices & services -> "
+            "Seneye** if this stays."
+        ),
+    }
+
+
 def _spectrum_cards(
     device: dict, settings: DashboardSettings
 ) -> list[dict]:
     """Built-in spectrum presentation, once per widget.
 
-    Default: the bar picture only (PAR and Lux each once
-    when both widgets supplied data; Home/Pond Lux only).
-    No RGB history graph beside it -- that was the same
-    percentages a second/third time. Big spectrum is the
-    opt-in extra presentation: picture + R/G/B tiles +
-    RGB history. If a widget has R/G/B sensors but no bar
-    picture entity yet, its RGB history is the sole
-    presentation instead of nothing. The shipped-card
-    forms draw bars in-card by default and only call this
-    for the big-spectrum extra.
+    Big spectrum (default on) is the full presentation:
+    curve picture + B/G/R tiles + RGB history, once per
+    widget (PAR and Lux each once when both widgets
+    supplied data; Home/Pond Lux only). With it off, the
+    curve picture only. If a widget has B/G/R sensors but
+    no curve picture entity yet, its RGB history is the
+    sole presentation instead of nothing. The shipped-card
+    forms draw the curve in-card and call this for the
+    big-spectrum extra. No spectrum entities/data at all
+    still returns an honest note card with the reason —
+    the section never silently vanishes while ticked.
 
-    Seneye sends only R/G/B percentages, so bars at those
-    percentages are all that is ever drawn -- no weighting
-    shape presented as measured.
+    Seneye sends only B/G/R percentages, so a curve through
+    those three reported points is all that is ever drawn
+    -- no weighting shape presented as measured.
     """
     if not settings.shows("spectrum"):
         return []
@@ -666,7 +698,7 @@ def _spectrum_cards(
     if _model_key(device) in ("home", "pond") and str(
         device.get("spectrum_source") or ""
     ).lower() == "par":
-        return []
+        return [_spectrum_note_card(device)]
     title = _spectrum_title(device)
     # A Lux-primary spectrum plus stale distinct-Lux entities
     # would show the same Lux data twice: the primary already
@@ -719,6 +751,11 @@ def _spectrum_cards(
             )
             if history is not None:
                 cards.append(history)
+        if not cards or (
+            device.get("spectrum_status")
+            and device.get("spectrum_status") != "ok"
+        ):
+            cards.append(_spectrum_note_card(device))
         return cards
     for widget_title, picture_key, rgb_keys in widgets:
         if picture_key in entities:
@@ -737,6 +774,11 @@ def _spectrum_cards(
             )
             if history is not None:
                 cards.append(history)
+    if not cards or (
+        device.get("spectrum_status")
+        and device.get("spectrum_status") != "ok"
+    ):
+        cards.append(_spectrum_note_card(device))
     return cards
 
 
@@ -1641,7 +1683,7 @@ def _card_set_cards(
         ]
         # Spectrum ticked keeps the light card even before
         # spectrum data lands: it says "No spectrum data
-        # yet" in place of the bars instead of hiding them.
+        # yet" in place of the curve instead of hiding it.
         if light_shown or settings.shows("spectrum"):
             cards.append(
                 _custom_card(
@@ -1705,7 +1747,7 @@ def _card_views(
     The card-set pick decides the top cards: the full card,
     the separate readings/light/status/graph cards stacked,
     or the compact strip. Spectrum's one default
-    presentation here is the in-card bars (full/light);
+    presentation here is the in-card curve (full/light);
     the compact strip and compact layout show none. Big
     spectrum opts into the extra picture/tiles/RGB-history
     presentation below the top cards. Built-in history
@@ -2035,15 +2077,26 @@ def _devices_with_entities(
                     if entity_id is None:
                         return None
                     entities[line_key] = entity_id
-        # Spectrum entities appear once the website fetch lands.
-        # Before any spectrum data exists, never block the
-        # dashboard waiting for them (website failure must not
-        # cost the whole dashboard). But once data HAS landed
-        # for this tank, the sensor/image platforms create the
-        # entities on that same coordinator update — if they
-        # are not registered yet, retry (same rule as readings)
-        # instead of saving a dashboard without the spectrum
-        # cards and never resyncing.
+        # Spectrum entities are created up front when the
+        # option is on, so they are always referenced here
+        # when registered — data or no data. Referencing
+        # them only after a website fetch landed meant a
+        # tank whose board could not be matched by identity
+        # (or whose fetch had not run yet) got a dashboard
+        # with no spectrum card at all and no reason. Now
+        # the card shows "No spectrum data yet" with the
+        # reason from the sensors' attributes. Never block
+        # the whole dashboard waiting for spectrum entities
+        # before any data exists (website failure must not
+        # cost the dashboard); once data HAS landed, a
+        # missing entity means registration is still
+        # settling, so retry instead of saving a dashboard
+        # without the spectrum cards. The sync signature
+        # carries resolved entity_ids, so late registration
+        # resyncs either way.
+        status_fn = getattr(coordinator, "spectrum_status", None)
+        if callable(status_fn):
+            device_dict["spectrum_status"] = status_fn(device_id)
         if validate_spectrum(
             entry.options.get(CONF_SPECTRUM)
         ) == "on":
@@ -2075,30 +2128,7 @@ def _devices_with_entities(
                     and getattr(reading, "source", None) != "lux"
                 )
             )
-            # Partial channels: only the channels Seneye
-            # reported get sensors, so only those are waited
-            # for; a missing channel never blocks the rest.
-            channel_keys = {
-                "red": "light_red",
-                "green": "light_green",
-                "blue": "light_blue",
-            }
-            expected_keys = [
-                key
-                for key in SPECTRUM_KEYS
-                if expect_spectrum
-                and getattr(
-                    reading,
-                    next(
-                        channel
-                        for channel, k in channel_keys.items()
-                        if k == key
-                    ),
-                    None,
-                )
-                is not None
-            ]
-            for key in expected_keys:
+            for key in SPECTRUM_KEYS:
                 entity_id = _entity_id(
                     hass,
                     "sensor",
@@ -2115,7 +2145,7 @@ def _devices_with_entities(
             )
             if entity_id is None and expect_spectrum:
                 return None
-            if entity_id is not None and expect_spectrum:
+            if entity_id is not None:
                 entities["spectrum_curve"] = entity_id
             # Lux spectrum: only expected (and only shown) when
             # a distinct LUX widget reading landed; stale Lux
@@ -2815,6 +2845,28 @@ def _device_signature(coordinator, hass=None, entry=None) -> tuple:
                     ),
                 )
                 for device_id, reading in spectrum.items()
+            )
+        ),
+        # Spectrum reason text: a fetch failing, a board
+        # becoming unmatched, or data landing must rebuild
+        # the dashboard note, not leave a stale reason.
+        tuple(
+            sorted(
+                (
+                    str(device_id),
+                    str(
+                        coordinator.spectrum_status(device_id)
+                        if callable(
+                            getattr(
+                                coordinator,
+                                "spectrum_status",
+                                None,
+                            )
+                        )
+                        else ""
+                    ),
+                )
+                for device_id in data
             )
         ),
         tuple(
