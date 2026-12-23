@@ -250,19 +250,27 @@ card** vs **Card set**; **Configure → Card look → Card set**
 has the same pick plus the **Compact strip card**.
 
 Use them on your own dashboard too: add a card, pick any
-**Seneye … card**, and open its editor. The **Entities**
-section has a picker for every entity the card reads
+**Seneye … card**, and open its editor. It starts with a
+**Seneye device** picker — pick your tank and its entities
+fill in (switching device replaces the entity picks and
+tank name with that device's). The **Entities** section
+below has a picker for every entity the card reads
 (temperature, pH, NH3, light, spectrum, status, slide,
-problems, safe ranges, maintenance, activate slide), and
-Seneye entities already in Home Assistant are filled in for
-you — check they are the right tank and change any that are
-wrong. No YAML needed; picks save into the card config.
-Clearing a picker stays cleared — auto-fill will not put it
-back, even after reopening the editor; pick an entity again
-to undo that. Turn on Demo data to preview with sample
-readings instead: while Demo is on, entities are not
-auto-filled or saved, so turn it off to fill in your real
-entities. The
+problems, safe ranges, maintenance, activate slide). With
+one Seneye device its entities are filled in for you; with
+several tanks nothing is filled in until you pick the
+device, so readings are never mixed up between tanks or
+taken from another integration. No YAML needed; picks save
+into the card config. Clearing a picker stays cleared —
+auto-fill will not put it back, even after reopening the
+editor; pick an entity again to undo that. Metrics your
+model does not have are not offered: a Reef has PAR, Lux
+and Kelvin and no Light reading; a Home or Pond has Light
+and no PAR (Lux/Kelvin only when that tank reports them).
+The card picker preview shows sample readings badged
+**DEMO** — that is not your tank, and demo never alerts,
+shows buttons, or graphs history. Pick your device in the
+editor and demo turns off; do not save a card as demo. The
 generated dashboard fills the entity map in for you. For the generated dashboard you do not
 need the card editor at all: **every card option is also in
 Settings → Devices & services → Seneye → Configure**, in
@@ -272,7 +280,8 @@ picker, dropdowns and toggles. Each card's visual editor
 covers the same options for hand-made cards:
 
 - **Entities** — picker for every entity the card reads,
-  auto-filled from your Seneye entities.
+  filled in from the Seneye device you pick (never from
+  another tank or another integration).
 - **Readings** — tick which tiles show and arrow them into order.
 - **Tile size** — small, medium (default) or large.
 - **Look** — Tiles (default, unchanged), **Rings** (a coloured

@@ -149,6 +149,66 @@ _SPECTRUM_NAMES = {
     "lux_light_blue": "Blue",
 }
 
+# Model metric sets (reporter-confirmed live): Reef reports
+# PAR/Lux/Kelvin and has no Light reading; Home/Pond report
+# Light and have no PAR. Lux/Kelvin on Home/Pond count only
+# when that tank actually reports them (entity present).
+# The light_red/green/blue spectrum entities on a Home/Pond
+# are its Lux spectrum, so they stay; the card labels them
+# Lux there, never PAR.
+_MODEL_BY_TYPE_CODE = {"1": "home", "2": "pond", "3": "reef"}
+
+
+def _model_key(device: dict) -> str | None:
+    """reef/home/pond for a device dict, or None if unknown."""
+    type_code = str(device.get("type_code") or "")
+    if type_code in _MODEL_BY_TYPE_CODE:
+        return _MODEL_BY_TYPE_CODE[type_code]
+    model = str(device.get("model") or "").lower()
+    for key in ("reef", "pond", "home"):
+        if key in model:
+            return key
+    return None
+
+
+def _supported_key(device: dict, key: str) -> bool:
+    """Whether this tank's model has metric ``key``.
+
+    Unknown model = no filter. Home/Pond lux/kelvin are
+    supported only with a reported entity for them, so a
+    ticked-but-unreported metric is never offered/shown.
+    """
+    model = _model_key(device)
+    if model is None:
+        return True
+    if model == "reef":
+        return key != "light"
+    if key == "par":
+        return False
+    if key in ("lux", "kelvin"):
+        return key in device.get("entities", {})
+    if key.startswith("lux_light_"):
+        entities = device.get("entities", {})
+        return "lux" in entities or key in entities
+    return True
+
+
+def _model_devices(devices: list[dict]) -> list[dict]:
+    """Device copies with unsupported-model entities removed.
+
+    A stale Light entity on a Reef (or PAR on a Home/Pond)
+    must not reach any dashboard form, card or built-in.
+    """
+    cleaned = []
+    for device in devices:
+        entities = {
+            key: entity_id
+            for key, entity_id in device.get("entities", {}).items()
+            if _supported_key(device, key)
+        }
+        cleaned.append({**device, "entities": entities})
+    return cleaned
+
 
 @dataclass(frozen=True)
 class DashboardSettings:
@@ -1070,7 +1130,11 @@ def _custom_card(
     entities = device["entities"]
     card_entities: dict[str, str] = {}
     for key in WATER_KEYS + LIGHT_KEYS:
-        if key in entities and settings.shows(key):
+        if (
+            key in entities
+            and settings.shows(key)
+            and _supported_key(device, key)
+        ):
             card_entities[key] = entities[key]
     if settings.shows("status"):
         for key in STATUS_KEYS + PROBLEM_KEYS:
@@ -1078,7 +1142,7 @@ def _custom_card(
                 card_entities[key] = entities[key]
     if settings.shows("spectrum"):
         for key in SPECTRUM_KEYS + LUX_SPECTRUM_KEYS:
-            if key in entities:
+            if key in entities and _supported_key(device, key):
                 card_entities[key] = entities[key]
     # Card action buttons: maintenance toggle + activate slide.
     for key in ("maintenance_switch", "activate_slide"):
@@ -1113,12 +1177,21 @@ def _custom_card(
     # exactly, filtered to readings whose card is shown.
     if readings is not None:
         card["readings"] = [
-            key for key in readings if settings.shows(key)
+            key
+            for key in readings
+            if settings.shows(key) and _supported_key(device, key)
         ]
     elif settings.readings != DEFAULT_DASHBOARD_READINGS:
         card["readings"] = [
-            key for key in settings.readings if settings.shows(key)
+            key
+            for key in settings.readings
+            if settings.shows(key) and _supported_key(device, key)
         ]
+    # The card/editor filter unsupported metrics by model
+    # even if the config is later hand-edited.
+    model = _model_key(device)
+    if model is not None:
+        card["model"] = model
     if settings.card_look != DEFAULT_DASHBOARD_CARD_LOOK:
         card["look"] = settings.card_look
     if settings.photo:
@@ -1164,7 +1237,11 @@ def _card_set_cards(
                 readings=water,
             )
         )
-    light = tuple(key for key in picked if key in LIGHT_KEYS)
+    light = tuple(
+        key
+        for key in picked
+        if key in LIGHT_KEYS and _supported_key(device, key)
+    )
     if any(
         key in entities and settings.shows(key)
         for key in light + SPECTRUM_KEYS
@@ -1190,7 +1267,9 @@ def _card_set_cards(
         (
             key
             for key in picked
-            if key in entities and settings.shows(key)
+            if key in entities
+            and settings.shows(key)
+            and _supported_key(device, key)
         ),
         None,
     )
@@ -1350,6 +1429,7 @@ def build_dashboard_config(
         settings = replace(settings, card_set="set")
     elif form == "card" and settings.card_set == "set":
         settings = replace(settings, card_set="full")
+    devices = _model_devices(devices)
     views = _BUILDERS[form](devices, settings)
     compare = _compare_view(devices, settings)
     if compare is not None:
@@ -1462,8 +1542,21 @@ def _devices_with_entities(
                 return True
             return settings.tank_compare and key in ("temperature", "ph")
 
+        device_dict = {
+            "name": device.description or "Seneye",
+            "model": device.model,
+            "type_code": device.type_code,
+            "entities": entities,
+        }
         for key in device.readings:
             if key not in READING_TITLES:
+                continue
+            # Reef has no Light, Home/Pond have no PAR: a
+            # stale/foreign reading key never reaches the
+            # dashboard, even if a payload carried it.
+            if not _supported_key(
+                {**device_dict, "entities": {key: "x"}}, key
+            ):
                 continue
             entity_id = _entity_id(
                 hass, "sensor", f"{entry.unique_id}_{device_id}_{key}"
@@ -1535,7 +1628,14 @@ def _devices_with_entities(
             expect_spectrum = (
                 (settings.shows("spectrum") or settings.big_spectrum)
                 and device_id in spectrum
-                and ("par" in device.readings or "lux" in device.readings)
+                and (
+                    "lux" in device.readings
+                    or (
+                        "par" in device.readings
+                        and _model_key(device_dict)
+                        not in ("home", "pond")
+                    )
+                )
             )
             for key in SPECTRUM_KEYS:
                 entity_id = _entity_id(
@@ -1611,7 +1711,7 @@ def _devices_with_entities(
                 entities[key] = entity_id
         devices.append(
             {
-                "name": device.description or "Seneye",
+                **device_dict,
                 "entities": entities,
                 "range_values": range_values,
             }

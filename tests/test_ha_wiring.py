@@ -1915,6 +1915,90 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(custom[0]["readings"], ["ph", "temperature"])
         self.assertEqual(custom[1]["reading"], "ph")
 
+    def test_dashboard_model_metric_sets(self):
+        # Reef: PAR/Lux/Kelvin, no Light. Home: Light, no
+        # PAR; lux/kelvin only when that tank reports them.
+        # Ticked unsupported metrics never reach the card,
+        # compact strip, or history graphs.
+        def device(name, slug, model, type_code, keys):
+            return {
+                "name": name,
+                "model": model,
+                "type_code": type_code,
+                "entities": {
+                    key: f"sensor.{slug}_{key}" for key in keys
+                },
+            }
+
+        all_keys = list(dashboard_mod.READING_TITLES) + list(
+            dashboard_mod.STATUS_KEYS
+        )
+        settings = dashboard_mod.DashboardSettings.from_options({
+            "dashboard_form": "card",
+            "dashboard_readings": [
+                "temperature", "light", "par", "lux", "kelvin",
+            ],
+        })
+        reef = device(
+            "Reef", "reef", "Seneye Reef", "3", all_keys)
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", [reef], settings)
+        card = config["views"][0]["cards"][0]
+        self.assertEqual(card["model"], "reef")
+        self.assertNotIn("light", card["entities"])
+        self.assertIn("par", card["entities"])
+        self.assertEqual(
+            card["readings"],
+            ["temperature", "par", "lux", "kelvin"])
+        titles = [
+            c.get("title")
+            for c in config["views"][0]["cards"][1:]
+        ]
+        self.assertNotIn("Light", titles)
+        self.assertIn("PAR", titles)
+
+        home = device(
+            "Home", "home", "Seneye Home", "1", all_keys)
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", [home], settings)
+        card = config["views"][0]["cards"][0]
+        self.assertEqual(card["model"], "home")
+        self.assertNotIn("par", card["entities"])
+        self.assertIn("light", card["entities"])
+        # Lux/Kelvin entities present = reported, kept.
+        self.assertEqual(
+            card["readings"],
+            ["temperature", "light", "lux", "kelvin"])
+        titles = [
+            c.get("title")
+            for c in config["views"][0]["cards"][1:]
+        ]
+        self.assertNotIn("PAR", titles)
+
+        # Home without lux/kelvin entities: ticked lux/kelvin
+        # are not offered to the compact strip either.
+        bare_home = device(
+            "Home", "home", "Seneye Home", "1",
+            ["temperature", "ph", "nh3", "light", "status"])
+        compact_settings = (
+            dashboard_mod.DashboardSettings.from_options({
+                "dashboard_form": "card",
+                "dashboard_card_set": "compact",
+                "dashboard_readings": [
+                    "temperature", "light", "par", "lux",
+                    "kelvin",
+                ],
+            })
+        )
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", [bare_home], compact_settings)
+        card = config["views"][0]["cards"][0]
+        self.assertEqual(card["type"], "custom:seneye-compact-card")
+        self.assertEqual(
+            card["readings"], ["temperature", "light"])
+        self.assertNotIn("par", card["entities"])
+        self.assertNotIn("lux", card["entities"])
+
     def test_hassfest_manifest_and_config_schema(self):
         # hassfest: components imported/used (http static paths,
         # frontend extra JS, lovelace dashboard) must be declared,

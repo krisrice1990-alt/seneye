@@ -30,7 +30,20 @@
  *   show_alert: true           (out-of-range strip, default on)
  *   show_spectrum: true        (spectrum bars, default on;
  *                               full + light cards)
- *   demo: true                 (sample data, no entities needed)
+ *   demo: true                 (picker-preview sample data,
+ *                               no entities needed; always
+ *                               badged DEMO, never alerted,
+ *                               buttoned or graphed. The
+ *                               editor offers no way to turn
+ *                               demo on over a real card —
+ *                               pick a device/entity instead)
+ *   model: reef|home|pond      (generated dashboard sets it;
+ *                               Reef has PAR/Lux/Kelvin and
+ *                               no Light, Home/Pond have
+ *                               Light and no PAR, lux/kelvin
+ *                               only when that tank reports
+ *                               them — unsupported metrics are
+ *                               never offered or shown)
  *   Customization (all optional, defaults clean):
  *   readings: [temperature, ph, o2]  pick + order of tiles
  *   tile_size: small|medium|large    (default medium)
@@ -161,57 +174,46 @@ const EDITOR_ENTITY_GROUPS = {
 };
 const ALL_ENTITY_FIELDS = Object.values(ENTITY_FIELDS).flat();
 
-// Auto-fill: find Seneye entities by entity_id / friendly-name
-// suffix. Existing config wins; when some entities are already
-// picked, candidates sharing their tank prefix score higher,
-// so a second tank does not steal the first tank's readings.
-function seneyeDiscoverEntities(hass, existing) {
-  const found = {};
-  const states = hass?.states || {};
-  const prefixes = Object.values(existing || {})
-    .filter((id) => typeof id === "string" && id.includes("."))
-    .map((id) => id.split(".").slice(1).join("."));
-  for (const [key, , domains, suffixes] of ALL_ENTITY_FIELDS) {
-    if (existing?.[key]) continue;
-    let best = null;
-    let bestScore = -1;
-    for (const entityId of Object.keys(states)) {
-      const [domain, ...rest] = entityId.split(".");
-      if (!domains.includes(domain)) continue;
-      const objectId = rest.join(".");
-      const friendly = String(
-        states[entityId]?.attributes?.friendly_name || ""
-      ).toLowerCase().replace(/[^a-z0-9]+/g, "_");
-      for (const suffix of suffixes) {
-        let score = -1;
-        if (objectId === suffix || objectId.endsWith(`_${suffix}`)) {
-          score = 10;
-        } else if (friendly === suffix ||
-          friendly.endsWith(`_${suffix}`)) {
-          score = 5;
-        }
-        if (score < 0) continue;
-        // Same tank prefix as an already-picked entity wins.
-        const stem = objectId.slice(
-          0, objectId.length - suffix.length);
-        if (prefixes.some((id) => stem && id.startsWith(stem))) {
-          score += 20;
-        }
-        if (score > bestScore) { best = entityId; bestScore = score; }
-      }
-    }
-    if (best) found[key] = best;
+// Model metric sets (reporter-confirmed live): Reef reports
+// PAR/Lux/Kelvin and has no Light reading; Home/Pond report
+// Light and have no PAR. Lux/Kelvin on Home/Pond count only
+// when that tank actually reports them (entity present), so
+// they are never offered on spec. Unknown model = no filter
+// (a hand-made card with no device picked yet).
+function seneyeModelKey(value) {
+  const text = String(value ?? "").trim().toLowerCase();
+  if (text === "3" || text.includes("reef")) return "reef";
+  if (text === "2" || text.includes("pond")) return "pond";
+  if (text === "1" || text.includes("home")) return "home";
+  return null;
+}
+
+function seneyeSupportedKey(model, key, reported) {
+  if (!model) return true;
+  const has = (k) => !!reported?.has?.(k);
+  if (model === "reef") return key !== "light";
+  // Home/Pond: no PAR, ever. The light_red/green/blue
+  // spectrum entities on a Home/Pond are its Lux spectrum
+  // (the primary spectrum widget is LUX when PAR is absent),
+  // so they stay — labelled Lux, never PAR (see _spectrum).
+  if (key === "par") return false;
+  if (key === "lux" || key === "kelvin") return has(key);
+  if (key.startsWith("lux_light_")) {
+    return has("lux") || has(key);
   }
-  return found;
+  return true;
 }
 
 // Seneye devices from the entity/device registries HA hands
 // the frontend (hass.entities: entity_id -> {platform,
-// device_id}; hass.devices: device_id -> {name, name_by_user}).
-// Picking a device fills every entity field from that device,
-// so a two-tank setup picks the tank once instead of hunting
-// through thirty entity pickers. No registry = no device
-// list; the entity pickers below still work on their own.
+// device_id}; hass.devices: device_id -> {name, name_by_user,
+// model}). Picking a device fills every entity field from
+// that device, so a two-tank setup picks the tank once
+// instead of hunting through thirty entity pickers. No
+// registry = no device list; the entity pickers below still
+// work on their own. Duplicate device names get the device
+// id appended in the picker label so tanks stay tellable
+// apart; the raw name is kept for the card title.
 function seneyeDevices(hass) {
   const entities = hass?.entities || {};
   const devices = hass?.devices || {};
@@ -224,30 +226,142 @@ function seneyeDevices(hass) {
     }
     byDevice.get(entry.device_id).push(entityId);
   }
-  return [...byDevice.entries()].map(([id, entityIds]) => ({
+  const list = [...byDevice.entries()].map(([id, entityIds]) => ({
     id,
     name: devices[id]?.name_by_user || devices[id]?.name ||
       "Seneye",
+    model: seneyeModelKey(devices[id]?.model),
     entityIds,
-  })).sort((a, b) => a.name.localeCompare(b.name));
+  }));
+  const nameCounts = new Map();
+  for (const device of list) {
+    nameCounts.set(device.name,
+      (nameCounts.get(device.name) || 0) + 1);
+  }
+  for (const device of list) {
+    device.label = nameCounts.get(device.name) > 1
+      ? `${device.name} (${device.id})` : device.name;
+  }
+  return list.sort((a, b) => a.label.localeCompare(b.label));
 }
 
-// Entity map for one device: match each field's name suffixes
-// against that device's own entities only.
+// The one Seneye device the already-picked entities belong
+// to, or null when they prove nothing (none picked, none
+// from the Seneye platform, or picks spanning two tanks —
+// a cross-tank config anchors nothing).
+function seneyeAnchorDeviceId(hass, existing) {
+  const entities = hass?.entities || {};
+  const ids = new Set();
+  for (const entityId of Object.values(existing || {})) {
+    const entry = typeof entityId === "string"
+      ? entities[entityId] : null;
+    if (entry?.platform === "seneye" && entry.device_id) {
+      ids.add(entry.device_id);
+    }
+  }
+  return ids.size === 1 ? [...ids][0] : null;
+}
+
+// Match entity fields against one device's own Seneye
+// entities only. A field with two equally good candidates
+// on that device fills nothing — a tie is never broken by
+// iteration order. Domain order in the field definition is
+// a preference (safe-range sensor line beats the number
+// setting), then entity_id suffix beats friendly-name
+// suffix. An entity whose id ends with a longer suffix
+// belonging to another field is that field's entity, not
+// this one's (lux_light_red is not light_red).
+function seneyeMatchFields(hass, entityIds, model) {
+  const states = hass?.states || {};
+  const registry = hass?.entities || {};
+  const matched = {};
+  const reported = new Set();
+  for (const [key, , domains, suffixes] of ALL_ENTITY_FIELDS) {
+    const candidates = new Map();
+    for (const entityId of entityIds) {
+      const [domain, ...rest] = entityId.split(".");
+      const domainIndex = domains.indexOf(domain);
+      if (domainIndex < 0) continue;
+      const objectId = rest.join(".");
+      const friendly = String(
+        registry[entityId]?.name ||
+        states[entityId]?.attributes?.friendly_name || ""
+      ).toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      let best = -1;
+      for (const suffix of suffixes) {
+        let score = -1;
+        if (objectId === suffix ||
+            objectId.endsWith(`_${suffix}`)) {
+          const claimedByLonger = ALL_ENTITY_FIELDS.some(
+            ([otherKey, , , otherSuffixes]) =>
+              otherKey !== key && otherSuffixes.some(
+                (other) => other.length > suffix.length &&
+                  !suffixes.includes(other) &&
+                  (objectId === other ||
+                    objectId.endsWith(`_${other}`))));
+          if (!claimedByLonger) score = 20;
+        } else if (friendly === suffix ||
+            friendly.endsWith(`_${suffix}`)) {
+          score = 10;
+        }
+        if (score > best) best = score;
+      }
+      if (best < 0) continue;
+      candidates.set(entityId,
+        (domains.length - domainIndex) * 100 + best);
+    }
+    if (!candidates.size) continue;
+    reported.add(key);
+    const top = Math.max(...candidates.values());
+    const winners = [...candidates.entries()]
+      .filter(([, score]) => score === top)
+      .map(([entityId]) => entityId);
+    if (winners.length === 1) matched[key] = winners[0];
+  }
+  // Model filter last, with the device's own reported keys
+  // known: a stale Light entity on a Reef (or PAR on a Home)
+  // is never filled, and Home/Pond lux/kelvin fill only
+  // because that device reports them.
+  return Object.fromEntries(Object.entries(matched)
+    .filter(([key]) => seneyeSupportedKey(model, key, reported)));
+}
+
+// Entity map for one device: that device's entities only.
 function seneyeEntitiesForDevice(hass, deviceId) {
   const device = seneyeDevices(hass)
     .find((d) => d.id === deviceId);
   if (!device) return {};
-  const found = {};
-  for (const [key, , domains, suffixes] of ALL_ENTITY_FIELDS) {
-    const match = device.entityIds.find((entityId) => {
-      const [domain, ...rest] = entityId.split(".");
-      if (!domains.includes(domain)) return false;
-      const objectId = rest.join(".");
-      return suffixes.some((suffix) =>
-        objectId === suffix || objectId.endsWith(`_${suffix}`));
-    });
-    if (match) found[key] = match;
+  return seneyeMatchFields(hass, device.entityIds, device.model);
+}
+
+// Auto-fill: Seneye-platform entities from ONE device only.
+// The device is the picked device_id, else the device the
+// already-picked entities belong to, else — with nothing
+// picked and exactly one Seneye device in HA — that device.
+// Anything else (several tanks, unanchored manual picks,
+// picks spanning tanks, no registry) fills nothing: the
+// editor asks for the device instead of guessing a tank.
+// Other platforms' entities never fill, whatever their
+// entity_id ends with.
+function seneyeDiscoverEntities(hass, existing, deviceId) {
+  const devices = seneyeDevices(hass);
+  if (!devices.length) return {};
+  let anchor = null;
+  if (deviceId && devices.some((d) => d.id === deviceId)) {
+    anchor = deviceId;
+  } else if (deviceId) {
+    return {};
+  } else {
+    anchor = seneyeAnchorDeviceId(hass, existing);
+    if (!anchor) {
+      const picked = Object.values(existing || {}).some(Boolean);
+      if (picked || devices.length !== 1) return {};
+      anchor = devices[0].id;
+    }
+  }
+  const found = seneyeEntitiesForDevice(hass, anchor);
+  for (const key of Object.keys(existing || {})) {
+    if (existing[key]) delete found[key];
   }
   return found;
 }
@@ -443,21 +557,26 @@ const I18N = {
 };
 const LANGUAGES = ["auto", ...Object.keys(I18N)];
 
+// Picker-preview sample data only. It models a Reef tank
+// (PAR/Lux/Kelvin, no Light), values sit inside the safe
+// ranges, and only the PAR spectrum is sampled — no fake
+// alert, no Lux spectrum duplicated from PAR. Every demo
+// render is badged DEMO and demo never alerts, buttons or
+// graphs (see _render/_buttons/_loadHistory).
 const DEMO = {
   name: "Reef Tank",
   values: {
-    temperature: [28.4, "°C"], ph: [7.45, "pH"], nh3: [0.024, "ppm"],
+    temperature: [25.6, "°C"], ph: [8.1, "pH"], nh3: [0.008, "ppm"],
     nh4: [52.1, "ppb"], o2: [7.7, "ppm"], par: [182, "µmol"],
-    lux: [12400, "lx"], kelvin: [16500, "K"], light: [72, "%"],
+    lux: [12400, "lx"], kelvin: [16500, "K"],
     temperature_safe_min: [24], temperature_safe_max: [27],
     ph_safe_min: [7.8], ph_safe_max: [8.5],
     nh3_safe_max: [0.02], o2_safe_min: [6.5],
     light_red: [60, "%"], light_green: [100, "%"], light_blue: [100, "%"],
-    lux_light_red: [60, "%"], lux_light_green: [100, "%"],
-    lux_light_blue: [100, "%"], slide_days_left: [23, "d"],
+    slide_days_left: [23, "d"],
   },
-  states: { status: "Connected", maintenance_switch: "off" },
-  trends: { temperature: 1, ph: -1, nh3: 0, light: 1 },
+  states: {},
+  trends: { temperature: 1, ph: -1, nh3: 0 },
   problems: {},
 };
 
@@ -467,7 +586,7 @@ function esc(value) {
   }[c]));
 }
 
-function spectrumBarsSvg(rgb, title) {
+function spectrumBarsSvg(rgb, title, note) {
   // Three bars at exactly Seneye's reported percentages.
   // No wavelength data exists, so no curve is drawn.
   const w = 320, h = 150, left = 30, right = 8, top = 22, bottom = 22;
@@ -497,7 +616,8 @@ function spectrumBarsSvg(rgb, title) {
     <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(title)} red green blue percentages">
       ${grid}${bars}
     </svg>
-    <p class="spectrum-note">As reported by Seneye (R/G/B % only)</p>
+    <p class="spectrum-note">${esc(note ||
+      "As reported by Seneye (R/G/B % only)")}</p>
     </figure>`;
 }
 
@@ -590,10 +710,14 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   _graphReading() {
-    if (this._graphPick) return this._graphPick;
+    if (this._graphPick && this._supported(this._graphPick)) {
+      return this._graphPick;
+    }
     const picked = this._config?.reading;
-    if (TITLES[picked] && this._state(picked)) return picked;
-    const first = ALL_READINGS.find(([key]) => this._state(key));
+    if (TITLES[picked] && this._supported(picked) &&
+        this._state(picked)) return picked;
+    const first = ALL_READINGS.find(([key]) =>
+      this._supported(key) && this._state(key));
     return first ? first[0] : "temperature";
   }
 
@@ -604,6 +728,47 @@ class SeneyeBaseCard extends HTMLElement {
     // before real data/history showed, 2026-12-22).
     return !!this._config?.demo &&
       !Object.values(this._config.entities || {}).some(Boolean);
+  }
+
+  // Tank model: generated dashboard writes it, else the
+  // picked device, else the device the entities belong to.
+  // Demo previews a Reef tank.
+  _model() {
+    if (this._demo()) return "reef";
+    const cacheKey = `${this._config?.model || ""}|` +
+      `${this._config?.device_id || ""}|` +
+      Object.values(this._config?.entities || {}).join(",");
+    if (this._modelCache?.key === cacheKey &&
+        this._modelCache.hass === this._hass) {
+      return this._modelCache.model;
+    }
+    let model = seneyeModelKey(this._config?.model);
+    if (!model) {
+      const deviceId = this._config?.device_id ||
+        seneyeAnchorDeviceId(this._hass, this._config?.entities);
+      model = deviceId ? seneyeDevices(this._hass)
+        .find((d) => d.id === deviceId)?.model || null : null;
+    }
+    this._modelCache = { key: cacheKey, hass: this._hass, model };
+    return model;
+  }
+
+  _supported(key) {
+    if (!this._reportedCache ||
+        this._reportedCache.entities !== this._config?.entities ||
+        this._reportedCache.demo !== this._demo()) {
+      const reported = new Set(Object.entries(
+        this._config?.entities || {})
+        .filter(([, value]) => value).map(([k]) => k));
+      if (this._demo()) {
+        for (const k of Object.keys(DEMO.values)) reported.add(k);
+      }
+      this._reportedCache = {
+        entities: this._config?.entities,
+        demo: this._demo(), reported };
+    }
+    return seneyeSupportedKey(
+      this._model(), key, this._reportedCache.reported);
   }
 
   _state(key) {
@@ -646,7 +811,7 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   _judge(key, value) {
-    if (value === null || !RANGES[key]) return "";
+    if (this._demo() || value === null || !RANGES[key]) return "";
     const [minKey, maxKey] = RANGES[key];
     const min = minKey ? this._rangeState(minKey) : null;
     const max = maxKey ? this._rangeState(maxKey) : null;
@@ -658,6 +823,7 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   _alerts() {
+    if (this._demo()) return [];
     const alerts = [];
     for (const key of Object.keys(RANGES)) {
       const state = this._state(key);
@@ -675,17 +841,19 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   _tile([key, title, icon]) {
+    if (!this._supported(key)) return "";
     const state = this._state(key);
     if (!state) return "";
     const judgement = this._judge(key, state.value);
     const shown = state.value === null ? esc(state.raw)
       : esc(state.raw);
-    return `<button class="tile ${judgement}" data-key="${key}"
+    const tag = this._demo() ? "div" : "button";
+    return `<${tag} class="tile ${judgement}" data-key="${key}"
         aria-label="${esc(this._title(key))} ${shown} ${esc(state.unit)}">
       <span class="tile-icon" aria-hidden="true">${icon}</span>
       <span class="tile-value">${shown}<small>${esc(state.unit)}</small></span>
       <span class="tile-title">${esc(this._title(key))}</span>
-    </button>`;
+    </${tag}>`;
   }
 
   _look() {
@@ -697,7 +865,7 @@ class SeneyeBaseCard extends HTMLElement {
   // safe range, orange near an edge, green safely inside.
   // No range entities = no judgement (accent colour).
   _judge3(key, value) {
-    if (value === null || !RANGES[key]) return "";
+    if (this._demo() || value === null || !RANGES[key]) return "";
     const [minKey, maxKey] = RANGES[key];
     const min = minKey ? this._rangeState(minKey) : null;
     const max = maxKey ? this._rangeState(maxKey) : null;
@@ -742,6 +910,7 @@ class SeneyeBaseCard extends HTMLElement {
   // value in the middle). Still a .tile button: tap opens
   // the same 24h graph as tiles.
   _dial([key, title, icon], look) {
+    if (!this._supported(key)) return "";
     const state = this._state(key);
     if (!state) return "";
     const judgement = this._judge3(key, state.value);
@@ -749,7 +918,8 @@ class SeneyeBaseCard extends HTMLElement {
     const r = 34, c = 2 * Math.PI * r;
     const arc = look === "gauges" ? 0.75 : 1;
     const shown = esc(state.raw);
-    return `<button class="tile dial ${look} ${judgement}" data-key="${key}"
+    const tag = this._demo() ? "div" : "button";
+    return `<${tag} class="tile dial ${look} ${judgement}" data-key="${key}"
         aria-label="${esc(this._title(key))} ${shown} ${esc(state.unit)}">
       <svg viewBox="0 0 84 84" aria-hidden="true">
         <circle class="dial-track" cx="42" cy="42" r="${r}"
@@ -763,14 +933,15 @@ class SeneyeBaseCard extends HTMLElement {
         <span class="tile-value">${shown}<small>${esc(state.unit)}</small>${esc(this._trendArrow(state))}</span>
         <span class="tile-title">${icon} ${esc(this._title(key))}</span>
       </span>
-    </button>`;
+    </${tag}>`;
   }
 
   // Slide life as a ring that empties over 30 days; orange
   // warning in the last 7 days, red at 0/expired.
   _slideRing(slideDays) {
     const fraction = Math.max(0, Math.min(1, slideDays / 30));
-    const cls = slideDays <= 0 ? "bad"
+    const cls = this._demo() ? "demo"
+      : slideDays <= 0 ? "bad"
       : slideDays <= 7 ? "warn" : "good";
     const r = 34, c = 2 * Math.PI * r;
     const ariaNow = Math.max(0, Math.min(30, slideDays));
@@ -786,12 +957,15 @@ class SeneyeBaseCard extends HTMLElement {
       </svg>
       <span class="dial-centre">
         <span class="tile-value">${slideDays}<small>d</small></span>
-        <span class="tile-title">${esc(this._t("slide_life"))}${slideDays <= 7 ? " ⚠️" : ""}</span>
+        <span class="tile-title">${esc(this._t("slide_life"))}${!this._demo() && slideDays <= 7 ? " ⚠️" : ""}</span>
       </span>
     </div>`;
   }
 
   _spectrum(prefix, kind, title) {
+    // Demo samples the PAR spectrum only: a Lux spectrum
+    // copied from the same numbers would be a fake duplicate.
+    if (this._demo() && prefix !== "light_") return "";
     const rgb = {};
     const configured = this._demo() ||
       ["red", "green", "blue"].some(
@@ -811,7 +985,27 @@ class SeneyeBaseCard extends HTMLElement {
       }
       rgb[channel] = state.value;
     }
-    return spectrumBarsSvg(rgb, title);
+    return spectrumBarsSvg(rgb, title, this._demo()
+      ? "Demo sample data — not reported by Seneye" : null);
+  }
+
+  // Which spectrum graphs this tank gets. Reef: PAR spectrum
+  // (light_*) plus the distinct Lux spectrum (lux_light_*).
+  // Home/Pond have no PAR: their primary spectrum entities
+  // are the Lux spectrum, shown under that name only.
+  _spectrumGraphs() {
+    const model = this._model();
+    if (model === "home" || model === "pond") {
+      const prefix = ["red", "green", "blue"].some((channel) =>
+        this._config.entities?.[`lux_light_${channel}`])
+        ? "lux_light_" : "light_";
+      return this._spectrum(prefix, "lux",
+        this._t("lux_spectrum"));
+    }
+    return this._spectrum("light_", "par",
+        this._t("par_spectrum")) +
+      this._spectrum("lux_light_", "lux",
+        this._t("lux_spectrum"));
   }
 
   _language() {
@@ -842,6 +1036,9 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   async _toggleHistory(key) {
+    // Demo has no history: sample readings never get a
+    // made-up 24h graph behind a tap.
+    if (this._demo()) return;
     if (this._historyKey === key && this.kind !== "graph") {
       this._historyKey = null;
       this._history = null;
@@ -852,19 +1049,13 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   async _loadHistory(key) {
+    if (this._demo()) return;
     this._historyKey = key;
     this._history = { loading: true };
     this._render();
     try {
       let points;
-      if (this._demo()) {
-        const base = this._state(key)?.value ?? 0;
-        const now = Date.now();
-        points = Array.from({ length: 49 }, (_, i) => [
-          now - (48 - i) * 1800000,
-          base + Math.sin(i / 6) * Math.abs(base || 1) * 0.04,
-        ]);
-      } else {
+      {
         const entityId = this._config.entities?.[key];
         const start = new Date(Date.now() - 86400000).toISOString();
         const result = await this._hass.callApi(
@@ -892,6 +1083,7 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   _historyPanel() {
+    if (this._demo()) return "";
     const key = this._historyKey;
     if (!key) return "";
     const [minKey, maxKey] = RANGES[key] || [null, null];
@@ -915,7 +1107,10 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   _buttons() {
-    if (this._config.show_buttons === false) return "";
+    // No buttons in demo: maintenance/activate/feed would
+    // act on real entities behind sample readings.
+    if (this._demo() ||
+        this._config.show_buttons === false) return "";
     const buttons = [];
     const maintenance = this._state("maintenance_switch");
     if (maintenance || this._config.entities?.maintenance_switch) {
@@ -925,7 +1120,7 @@ class SeneyeBaseCard extends HTMLElement {
         data-maintenance aria-pressed="${on}">
         🔧 ${esc(this._t("maintenance"))} ${esc(this._t(known ? (on ? "on" : "off") : "unknown"))}</button>`);
     }
-    if (this._config.entities?.activate_slide || this._demo()) {
+    if (this._config.entities?.activate_slide) {
       buttons.push(`<span class="activate">
         <input id="slide-code" type="text" placeholder="${esc(this._t("slide_code"))}"
           aria-label="${esc(this._t("slide_code"))}" autocomplete="off"
@@ -963,13 +1158,14 @@ class SeneyeBaseCard extends HTMLElement {
     const layout = config.layout === "compact" ? "compact" : "full";
     const tileSize = ["small", "large"].includes(config.tile_size)
       ? config.tile_size : "medium";
-    const name = config.name || (this._demo() ? DEMO.name : "Seneye");
-    const status = this._state("status");
+    const demo = this._demo();
+    const name = config.name || (demo ? DEMO.name : "Seneye");
+    const status = demo ? null : this._state("status");
     const connected = status && !/disconnect|offline|unavailable/i
       .test(status.raw);
     const alerts = config.show_alert === false ||
       ["light", "graph"].includes(kind) ? [] : this._alerts();
-    const problems = PROBLEMS.filter(([key]) => {
+    const problems = demo ? [] : PROBLEMS.filter(([key]) => {
       const state = this._state(key);
       return state && state.raw === "on";
     });
@@ -978,7 +1174,8 @@ class SeneyeBaseCard extends HTMLElement {
       ? Math.max(0, Math.round(slide.value)) : null;
     const slidePct = slideDays === null ? 0
       : Math.max(0, Math.min(100, (slideDays / 30) * 100));
-    const slideClass = slideDays === null ? ""
+    const slideClass = demo ? "demo"
+      : slideDays === null ? ""
       : slideDays < 7 ? "bad" : slideDays < 14 ? "warn" : "good";
     // Picked readings + order. Defaults per card: full = water
     // tiles then light row, readings = water, light = light
@@ -987,9 +1184,10 @@ class SeneyeBaseCard extends HTMLElement {
     const picked = Array.isArray(config.readings)
       ? config.readings
           .map((key) => ALL_READINGS.find(([k]) => k === key))
-          .filter(Boolean)
+          .filter((row) => row && this._supported(row[0]))
       : null;
-    const tileRows = picked || this._defaultRows();
+    const tileRows = (picked || this._defaultRows())
+      .filter(([key]) => this._supported(key));
     const showTiles = ["full", "readings", "light"].includes(kind);
     const look = this._look();
     const cell = (row) => look === "tiles"
@@ -1001,12 +1199,12 @@ class SeneyeBaseCard extends HTMLElement {
       : kind === "readings" && !picked
         ? tileRows.map(cell).join("") : "";
     const lightTiles = (kind === "full" || kind === "light") && !picked
-      ? LIGHT.map(cell).join("") : "";
+      ? LIGHT.filter(([key]) => this._supported(key))
+          .map(cell).join("") : "";
     const spectrumBars = config.show_spectrum !== false &&
         (kind === "light" ||
         (kind === "full" && layout !== "compact"))
-      ? this._spectrum("light_", "par", this._t("par_spectrum")) +
-        this._spectrum("lux_light_", "lux", this._t("lux_spectrum"))
+      ? this._spectrumGraphs()
       : "";
     const last = this._state("last_reading");
     const photo = ["full", "status", "compact"].includes(kind) &&
@@ -1022,20 +1220,22 @@ class SeneyeBaseCard extends HTMLElement {
       // A ticked metric with no entity/state must still
       // show, as unavailable — never silently vanish
       // (tester ticked all metrics, light ones missing).
-      if (!state) return `<button class="strip-item unavailable"
+      const tag = demo ? "div" : "button";
+      if (!state) return `<${tag} class="strip-item unavailable"
           data-key="${key}" aria-label="${esc(this._title(key))} ${esc(this._t("unavailable"))}">
         <span class="strip-title">${esc(this._title(key))}</span>
         <span class="strip-value">${esc(this._t("unavailable"))}</span>
-      </button>`;
-      return `<button class="strip-item ${this._judge(key, state.value)}"
+      </${tag}>`;
+      return `<${tag} class="strip-item ${this._judge(key, state.value)}"
           data-key="${key}" aria-label="${esc(this._title(key))}">
         <span class="strip-title">${esc(this._title(key))}</span>
         <span class="strip-value">${esc(state.raw)}<small>${esc(state.unit)}</small></span>
-      </button>`;
+      </${tag}>`;
     }).join("") : "";
-    const graphKey = kind === "graph" ? this._graphReading() : null;
-    const graphChips = kind === "graph" ? ALL_READINGS
-      .filter(([key]) => this._state(key))
+    const graphKey = kind === "graph" && !demo
+      ? this._graphReading() : null;
+    const graphChips = kind === "graph" && !demo ? ALL_READINGS
+      .filter(([key]) => this._supported(key) && this._state(key))
       .map(([key]) => `<button class="chip ${key === graphKey ? "active" : ""}"
           data-graph-reading="${key}">${esc(this._title(key))}</button>`)
       .join("") : "";
@@ -1074,6 +1274,13 @@ class SeneyeBaseCard extends HTMLElement {
       .pill.bad { background: rgba(219,68,55,.22); color: #e57373; }
       .card.light .pill.bad { color: #c62828; }
       .pill.warn { background: rgba(244,180,0,.2); color: #ffd54f; }
+      .demo-badge { margin-top: 14px; padding: 12px 16px;
+        border-radius: 14px; font-weight: 800; line-height: 1.5;
+        background: rgba(244,180,0,.2);
+        border: 2px dashed rgba(244,180,0,.8); }
+      .empty-note { margin-top: 14px; padding: 12px 16px;
+        border-radius: 14px; font-weight: 650; line-height: 1.5;
+        border: 1px solid rgba(127,127,127,.45); }
       .alert { margin-top: 14px; padding: 14px 16px; border-radius: 14px;
         background: rgba(219,68,55,.16); border: 1px solid rgba(229,115,115,.55);
         font-weight: 650; line-height: 1.55; }
@@ -1128,6 +1335,8 @@ class SeneyeBaseCard extends HTMLElement {
       .bar > div { height: 100%; border-radius: inherit; transition: width .4s; }
       .bar .good { background: #43a047; } .bar .warn { background: #f4b400; }
       .bar .bad { background: #db4437; }
+      .bar .demo, .slide-ring.demo .dial-value {
+        background: var(--accent); stroke: var(--accent); }
       .problems { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
       .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px;
         align-items: center; }
@@ -1214,14 +1423,21 @@ class SeneyeBaseCard extends HTMLElement {
           ${showStatusPill ? `<span class="pill ${connected ? "good" : "bad"}">
             ${connected ? "●" : "○"} ${esc(/connect/i.test(status.raw) && connected ? this._t("connected") : status.raw)}</span>` : ""}
         </header>`}
+      ${demo ? `<div class="demo-badge" role="note">DEMO — sample
+        data, not your tank. Edit this card and pick your
+        Seneye device to show your real readings.</div>` : ""}
+      ${!demo && !Object.entries(config.entities || {})
+          .some(([key, value]) => value && this._supported(key))
+        ? `<div class="empty-note">No Seneye entities picked yet —
+        edit this card and pick your Seneye device.</div>` : ""}
       ${alerts.length ? `<div class="alert" role="alert">⚠️ ${esc(this._t("out_of_range"))}<br>
         ${alerts.map(esc).join("<br>")}</div>` : ""}
       ${pickedTiles ? `<div class="grid ${tileSize}">${pickedTiles}</div>` : ""}
       ${waterTiles ? `<div class="grid ${tileSize}">${waterTiles}</div>` : ""}
-      ${lightTiles ? `${kind === "full" ? `<div class="section">${esc(this._t("light"))}</div>` : ""}
+      ${lightTiles ? `${kind === "full" && this._supported("light") ? `<div class="section">${esc(this._t("light"))}</div>` : ""}
         <div class="grid ${tileSize}">${lightTiles}</div>` : ""}
       ${strip ? `<div class="strip">${strip}</div>` : ""}
-      ${kind === "graph" ? `<div class="chips">${graphChips}</div>
+      ${kind === "graph" && !demo ? `<div class="chips">${graphChips}</div>
         ${graphState ? `<div class="graph-now">${esc(graphState.raw)}<small>${esc(graphState.unit)}</small></div>` : ""}` : ""}
       ${this._historyPanel()}
       ${spectrumBars ? `<div class="spectrum-graphs">${spectrumBars}</div>` : ""}
@@ -1238,7 +1454,7 @@ class SeneyeBaseCard extends HTMLElement {
         ([key]) => `<span class="pill bad">⚠️ ${esc(this._t(key))}</span>`
       ).join("")}</div>` : ""}
       ${["full", "status"].includes(kind) ? this._buttons() : ""}
-      ${last && ["full", "status"].includes(kind) ? `<footer>${esc(this._t("last_reading"))}: ${esc(last.raw)}</footer>` : ""}
+      ${!demo && last && ["full", "status"].includes(kind) ? `<footer>${esc(this._t("last_reading"))}: ${esc(last.raw)}</footer>` : ""}
     </div>`;
 
     // Tap a tile (or strip item): its 24h graph opens in-card.
@@ -1330,6 +1546,7 @@ class SeneyeCardEditor extends HTMLElement {
   setConfig(config) {
     this._config = { ...config };
     this._discovered = null;
+    this._modelCache = null;
     if (!this._maybeAutofill()) this._render();
   }
 
@@ -1338,18 +1555,62 @@ class SeneyeCardEditor extends HTMLElement {
       ? this._config.cleared_entities : []);
   }
 
+  _demoActive() {
+    return !!this._config?.demo &&
+      !Object.values(this._config.entities || {}).some(Boolean);
+  }
+
+  // Tank model from the picked device, the entities' device,
+  // or the generated dashboard's model key. Unknown until a
+  // device is known — demo alone does not make it a Reef.
+  _modelInfo() {
+    if (this._modelCache) return this._modelCache;
+    const deviceId = this._config?.device_id ||
+      seneyeAnchorDeviceId(this._hass, this._config?.entities);
+    let model = null;
+    const reported = new Set(Object.entries(
+      this._config?.entities || {})
+      .filter(([, value]) => value).map(([key]) => key));
+    if (deviceId) {
+      model = seneyeDevices(this._hass)
+        .find((d) => d.id === deviceId)?.model || null;
+      for (const key of Object.keys(
+        seneyeEntitiesForDevice(this._hass, deviceId))) {
+        reported.add(key);
+      }
+    }
+    if (!model) model = seneyeModelKey(this._config?.model);
+    this._modelCache = { model, reported };
+    return this._modelCache;
+  }
+
+  _model() {
+    return this._modelInfo().model;
+  }
+
+  _reportedKeys() {
+    return this._modelInfo().reported;
+  }
+
+  _supported(key) {
+    return seneyeSupportedKey(
+      this._model(), key, this._reportedKeys());
+  }
+
   // First open with no (or partial) entities: fill the map
-  // from Seneye entities already in HA and save it into the
-  // config, so the card shows readings without YAML. Pickers
+  // from one Seneye device's entities and save it into the
+  // config, so the card shows readings without YAML. With
+  // several tanks and nothing picked, nothing fills — the
+  // device picker above decides, tanks never mix. Pickers
   // the user cleared on purpose are remembered in
   // config.cleared_entities, so they stay empty in the UI
   // and across editor reopens — auto-fill never refills them.
   _maybeAutofill() {
     if (this._autofillDone || !this._config || !this._hass ||
-      this._config.demo) return false;
+      this._demoActive()) return false;
     this._autofillDone = true;
     const discovered = seneyeDiscoverEntities(
-      this._hass, this._config.entities);
+      this._hass, this._config.entities, this._config.device_id);
     const relevant = new Set(this._entityFields().map(([k]) => k));
     const cleared = this._clearedEntities();
     const fill = Object.fromEntries(Object.entries(discovered)
@@ -1364,6 +1625,7 @@ class SeneyeCardEditor extends HTMLElement {
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
+    this._modelCache = null;
     if (this._config && this._maybeAutofill()) {
       // _changed rendered with the filled entity map.
     } else if (this._config &&
@@ -1378,7 +1640,20 @@ class SeneyeCardEditor extends HTMLElement {
 
   _entityFields() {
     const groups = EDITOR_ENTITY_GROUPS[this.kind] || ["water"];
-    return groups.flatMap((group) => ENTITY_FIELDS[group]);
+    const model = this._model();
+    return groups.flatMap((group) => ENTITY_FIELDS[group])
+      .filter(([key]) => this._supported(key))
+      .map((field) => {
+        // Home/Pond spectrum entities are the Lux spectrum;
+        // never label them PAR on a tank with no PAR.
+        if ((model === "home" || model === "pond") &&
+            field[0].startsWith("light_")) {
+          return [field[0],
+            field[1].replace("PAR spectrum", "Lux spectrum"),
+            field[2], field[3]];
+        }
+        return field;
+      });
   }
 
   _entityValue(key) {
@@ -1388,9 +1663,13 @@ class SeneyeCardEditor extends HTMLElement {
     // Cleared on purpose: show empty, not the discovered
     // entity the user just removed.
     if (this._clearedEntities().has(key)) return "";
+    // Demo pickers start empty: the device/entity pick is
+    // what turns demo off, so nothing looks pre-picked.
+    if (this._demoActive()) return "";
     if (!this._discovered) {
       this._discovered = seneyeDiscoverEntities(
-        this._hass, this._config?.entities);
+        this._hass, this._config?.entities,
+        this._config?.device_id);
     }
     return this._discovered[key] || "";
   }
@@ -1419,24 +1698,57 @@ class SeneyeCardEditor extends HTMLElement {
       this._changed({ device_id: undefined });
       return;
     }
-    const relevant = new Set(
-      this._entityFields().map(([key]) => key));
-    const fill = Object.fromEntries(
-      Object.entries(seneyeEntitiesForDevice(this._hass, deviceId))
-        .filter(([key]) => relevant.has(key)));
-    const cleared = this._clearedEntities();
-    for (const key of Object.keys(fill)) cleared.delete(key);
+    // Switching tank replaces the whole entity map and the
+    // tank name — nothing from the old tank (entities,
+    // cleared picks, name) leaks into the new one.
+    const device = seneyeDevices(this._hass)
+      .find((d) => d.id === deviceId);
     this._discovered = null;
+    this._autofillDone = true;
     this._changed({
       device_id: deviceId,
-      entities: { ...(this._config.entities || {}), ...fill },
-      cleared_entities: [...cleared],
+      model: device?.model || undefined,
+      name: device?.name || this._config.name,
+      entities: seneyeEntitiesForDevice(this._hass, deviceId),
+      cleared_entities: [],
       demo: false,
     });
   }
 
   _changed(patch) {
     this._config = { ...this._config, ...patch };
+    this._modelCache = null;
+    // Real entities win over a stale demo flag, and metrics
+    // this model does not have (Light on Reef, PAR on
+    // Home/Pond) are dropped from entities/readings instead
+    // of lingering invisibly in the saved config.
+    if (Object.values(this._config.entities || {}).some(Boolean)) {
+      delete this._config.demo;
+    }
+    if (this._model()) {
+      const reported = this._reportedKeys();
+      if (this._config.entities) {
+        this._config.entities = Object.fromEntries(
+          Object.entries(this._config.entities).filter(([key]) =>
+            seneyeSupportedKey(this._model(), key, reported)));
+      }
+      if (Array.isArray(this._config.readings)) {
+        this._config.readings = this._config.readings.filter(
+          (key) => seneyeSupportedKey(
+            this._model(), key, reported));
+        if (!this._config.readings.length) {
+          delete this._config.readings;
+        }
+      }
+      if (this._config.reading &&
+          !seneyeSupportedKey(
+            this._model(), this._config.reading, reported)) {
+        delete this._config.reading;
+      }
+    }
+    if (!seneyeModelKey(this._config.model)) {
+      delete this._config.model;
+    }
     // Clean defaults: drop keys back at their default so the
     // saved config stays small.
     const defaults = {
@@ -1468,6 +1780,7 @@ class SeneyeCardEditor extends HTMLElement {
     } else if (this._config.cleared_entities !== undefined) {
       delete this._config.cleared_entities;
     }
+    this._modelCache = null;
     this.dispatchEvent(new CustomEvent("config-changed", {
       bubbles: true, composed: true, detail: { config: this._config },
     }));
@@ -1482,11 +1795,15 @@ class SeneyeCardEditor extends HTMLElement {
       light: LIGHT.map(([key]) => key),
       compact: ["temperature", "ph", "nh3", "o2"],
     }[this.kind] || ALL_READINGS.map(([key]) => key);
-    const picked = Array.isArray(this._config.readings)
+    // Unsupported model metrics are neither ticked nor
+    // offered: no Light tick for a Reef, no PAR tick for a
+    // Home/Pond, lux/kelvin only when that tank reports them.
+    const supported = (key) => this._supported(key);
+    const picked = (Array.isArray(this._config.readings)
       ? this._config.readings.filter((key) => TITLES[key])
-      : defaults;
+      : defaults).filter(supported);
     const rest = ALL_READINGS.map(([key]) => key)
-      .filter((key) => !picked.includes(key));
+      .filter((key) => supported(key) && !picked.includes(key));
     return { picked, rest };
   }
 
@@ -1511,6 +1828,12 @@ class SeneyeCardEditor extends HTMLElement {
         `<option value="${v}" ${v === value ? "selected" : ""}>${text}</option>`
       ).join("")}</select>`;
     const devices = seneyeDevices(this._hass);
+    const demoActive = this._demoActive();
+    // Several tanks and nothing anchoring this card to one:
+    // auto-fill stayed empty on purpose, say so plainly.
+    const needsDevicePick = devices.length > 1 &&
+      !c.device_id &&
+      !seneyeAnchorDeviceId(this._hass, c.entities);
     const pickerReady = typeof customElements !== "undefined" &&
       !!customElements.get("ha-entity-picker");
     // If HA has not loaded ha-entity-picker yet, a plain
@@ -1568,24 +1891,39 @@ class SeneyeCardEditor extends HTMLElement {
         ha-entity-picker { display: block; margin: 10px 0; }
       </style>
       <label for="seneye_device">Seneye device</label>
-      ${devices.length ? `<select id="seneye_device">
+      ${devices.length ? `<select id="seneye_device"
+        ${demoActive || needsDevicePick
+          ? 'required aria-required="true"' : ""}>
         <option value="">Pick your Seneye device…</option>
         ${devices.map((device) =>
-          `<option value="${esc(device.id)}" ${device.id === c.device_id ? "selected" : ""}>${esc(device.name)}</option>`
+          `<option value="${esc(device.id)}" ${device.id === c.device_id ? "selected" : ""}>${esc(device.label)}</option>`
         ).join("")}
       </select>
       <p>Picking your device fills in its entities below and
-      turns demo data off.</p>`
+      turns demo data off. Switching device replaces the
+      entity picks and tank name with that device's.</p>
+      ${c.device_id && devices.length &&
+        !devices.some((d) => d.id === c.device_id)
+        ? `<p><strong>Picked Seneye device not found</strong>
+        — pick your device above; the entity picks below may
+        belong to a tank that is no longer in Home
+        Assistant.</p>` : ""}
+      ${needsDevicePick && !demoActive ? `<p><strong>More than
+      one Seneye tank found</strong> — pick your device above.
+      Nothing was filled in automatically, so tanks do not
+      get mixed up.</p>` : ""}`
       : `<p>No Seneye device found yet — pick its entities
       below, or check the Seneye integration is set up.</p>`}
       <label>Entities</label>
-      <p>Pick each Seneye entity. Found Seneye entities are
-      filled in for you — check they are the right tank, then
-      change any that are wrong.</p>
-      ${c.demo ? `<p><strong>Demo data is on</strong> — this is
-      a sample-data preview. Pick your Seneye device or an
-      entity above and demo turns off and your real readings
-      show.</p>` : ""}
+      <p>Pick each Seneye entity. With one Seneye device its
+      entities are filled in for you; with several tanks,
+      pick the device above first — entities are never
+      filled in from another tank or another integration.</p>
+      ${demoActive ? `<p><strong>Demo data is on</strong> — this
+      card is a sample-data preview, badged DEMO, and shows
+      nothing from your tank. Pick your Seneye device above
+      (or an entity below) and demo turns off and your real
+      readings show. Do not save it as demo.</p>` : ""}
       ${this._entityFields().map(entityField).join("")}
       <label for="name">Tank name</label>
       <input id="name" type="text" value="${esc(c.name || "")}">
@@ -1619,8 +1957,10 @@ class SeneyeCardEditor extends HTMLElement {
         ["gauges", "Gauges (value in the middle)"],
       ], ["rings", "gauges"].includes(c.look) ? c.look : "tiles") : ""}
       ${kind === "graph" ? select("reading", "Reading to graph",
-        ALL_READINGS.map(([key]) => [key, TITLES[key]]),
-        TITLES[c.reading] ? c.reading : "temperature") : ""}
+        ALL_READINGS.filter(([key]) => this._supported(key))
+          .map(([key]) => [key, TITLES[key]]),
+        TITLES[c.reading] && this._supported(c.reading)
+          ? c.reading : "temperature") : ""}
       <label for="accent">Accent colour</label>
       <div class="row">
         <input id="accent" type="color"
@@ -1641,12 +1981,14 @@ class SeneyeCardEditor extends HTMLElement {
         Out-of-range alert strip</label>` : ""}
       ${showSpectrum ? `<label><input id="show_spectrum" type="checkbox"
         ${c.show_spectrum !== false ? "checked" : ""}>
-        Spectrum graphs (PAR / Lux bars)</label>` : ""}
+        Spectrum graphs (${this._model() === "home" ||
+          this._model() === "pond" ? "Lux" : "PAR / Lux"} bars)</label>` : ""}
       ${showFeed ? `<label><input id="show_buttons" type="checkbox"
         ${c.show_buttons !== false ? "checked" : ""}>
         Maintenance / activate slide / feed buttons</label>` : ""}
-      <label><input id="demo" type="checkbox"
-        ${c.demo ? "checked" : ""}> Demo data</label>
+      ${demoActive ? `<label><input id="demo" type="checkbox"
+        checked> Demo data (sample preview — untick, or pick
+        your device above, to use your real tank)</label>` : ""}
       <p>Entities picked above are saved into the card config.
       The generated Seneye dashboard fills them in for you.
       Tap a tile on the card for its 24-hour graph.</p>`;
@@ -1680,9 +2022,12 @@ class SeneyeCardEditor extends HTMLElement {
     on("show_spectrum", "change", (e) =>
       this._changed({ show_spectrum: e.target.checked }));
     on("demo", "change", (e) => {
-      this._changed({ demo: e.target.checked });
-      // Leaving demo: fill real entities straight away.
-      if (!e.target.checked) this._maybeAutofill();
+      if (e.target.checked) return;
+      this._changed({ demo: false });
+      // Leaving demo: fill real entities straight away when
+      // one tank (or the picked device) makes that safe.
+      this._autofillDone = false;
+      this._maybeAutofill();
     });
     on("seneye_device", "change", (e) =>
       this._deviceChanged(e.target.value));
@@ -1766,7 +2111,8 @@ const SENEYE_CARDS = [
   ["seneye-readings-card", "readings", "Seneye readings card",
     "Reading tiles only, coloured against your safe ranges. Tap a tile for its 24h graph."],
   ["seneye-light-card", "light", "Seneye light card",
-    "PAR, Lux and Kelvin tiles with PAR and Lux spectrum bars."],
+    "Light tiles for your model (PAR/Lux/Kelvin on Reef, " +
+    "Light on Home/Pond) with spectrum bars."],
   ["seneye-status-card", "status", "Seneye status card",
     "Status, slide life, problem pills and maintenance / activate slide buttons."],
   ["seneye-compact-card", "compact", "Seneye compact card",

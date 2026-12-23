@@ -122,16 +122,33 @@ for (const key of ["disconnected","out_of_water","wrong_slide",
 }
 states["switch.reef_maintenance"] = { state: "off", attributes: {} };
 states["text.reef_activate_slide"] = { state: "", attributes: {} };
-// A second tank must not steal picks when reef is already set.
-states["sensor.other_temperature"] = { state: "2", attributes: {} };
+// One Reef tank (with a stale Light entity on it: Reef has
+// no Light, so it must never fill or be offered).
 const entities = {};
 for (const id of Object.keys(states)) {
-  entities[id] = { platform: "seneye",
-    device_id: id.includes("other") ? "dev-other" : "dev-reef" };
+  entities[id] = { platform: "seneye", device_id: "dev-reef" };
 }
 const hass = { states, language: "en", entities,
-  devices: { "dev-reef": { name: "Seneye Reef" },
-    "dev-other": { name: "Seneye Home" } } };
+  devices: { "dev-reef": { name: "Seneye Reef",
+    model: "Seneye Reef" } } };
+// Two tanks: a second tank must not steal picks, and with
+// nothing picked auto-fill must fill nothing at all.
+const hassMulti = {
+  language: "en",
+  states: { ...states,
+    "sensor.other_temperature": { state: "2", attributes: {} },
+    "sensor.other_ph": { state: "7", attributes: {} },
+    "sensor.other_light": { state: "50", attributes: {} } },
+  entities: { ...entities,
+    "sensor.other_temperature":
+      { platform: "seneye", device_id: "dev-other" },
+    "sensor.other_ph":
+      { platform: "seneye", device_id: "dev-other" },
+    "sensor.other_light":
+      { platform: "seneye", device_id: "dev-other" } },
+  devices: { ...hass.devices,
+    "dev-other": { name: "Seneye Home", model: "Seneye Home" } },
+};
 
 const out = {};
 for (const tag of ["seneye-card","seneye-readings-card",
@@ -186,7 +203,7 @@ for (const tag of ["seneye-card","seneye-readings-card",
 }
 // Existing pick wins and steers auto-fill to the same tank.
 const editor = document.createElement("seneye-card-editor");
-editor.hass = hass;
+editor.hass = hassMulti;
 editor.setConfig({ type: "custom:seneye-card",
   entities: { temperature: "sensor.reef_temperature" } });
 out.existing = editor.events[editor.events.length - 1]
@@ -261,7 +278,7 @@ out.lookEditor = lookEditor.shadowRoot.innerHTML
 // Device picker: at top, fills entities from that device,
 // turns demo off.
 const devEditor = document.createElement("seneye-card-editor");
-devEditor.hass = hass;
+devEditor.hass = hassMulti;
 devEditor.setConfig({ type: "custom:seneye-card", demo: true,
   name: "Reef Tank", language: "en" });
 const devHtml = devEditor.shadowRoot.innerHTML;
@@ -323,7 +340,7 @@ out.demoReal = (() => {
     "sensor.reef_temperature":
       { state: "25.5", attributes: { unit_of_measurement: "°C" } } } };
   const html = c.shadowRoot.innerHTML;
-  return html.includes("25.5") && !html.includes("28.4");
+  return html.includes("25.5") && !html.includes("DEMO");
 })();
 out.spectrum = {
   real: spectrumCard({ entities: rgbEntities }, "50")
@@ -383,13 +400,14 @@ out.compactAll = (() => {
   const c = document.createElement("seneye-compact-card");
   c.setConfig({ type: "custom:seneye-compact-card",
     readings: keys, entities });
-  c.hass = hass;
+  // No registry/model known: every ticked metric shows.
+  c.hass = { language: "en", states };
   const html = c.shadowRoot.innerHTML;
   const missing = document.createElement("seneye-compact-card");
   missing.setConfig({ type: "custom:seneye-compact-card",
     readings: ["temperature", "par"],
     entities: { temperature: "sensor.reef_temperature" } });
-  missing.hass = hass;
+  missing.hass = { language: "en", states };
   const missingHtml = missing.shadowRoot.innerHTML;
   return {
     items: (html.match(/class="strip-item/g) || []).length,
@@ -400,6 +418,268 @@ out.compactAll = (() => {
       missingHtml.includes('data-key="par"'),
   };
 })();
+
+// ---- Group 3: demo / cross-tank / model sets ----
+// (fallback-select scenario above removed the picker element)
+registry.set("ha-entity-picker", class {});
+// Every demo card kind: DEMO badge, no alert, no buttons
+// (feed included), no history graph, no "As reported".
+out.demoCards = {};
+for (const tag of ["seneye-card","seneye-readings-card",
+  "seneye-light-card","seneye-status-card",
+  "seneye-compact-card","seneye-graph-card"]) {
+  const c = document.createElement(tag);
+  c.setConfig({ type: `custom:${tag}`, demo: true,
+    name: "Reef Tank", language: "en",
+    feed_entity: "button.feeder", feed_label: "Feed" });
+  c.hass = hass;
+  // A tap / graph load in demo must not invent history.
+  c._toggleHistory("temperature");
+  c._loadHistory("temperature");
+  const html = c.shadowRoot.innerHTML;
+  out.demoCards[tag] = {
+    badge: html.includes("DEMO — sample"),
+    alert: html.includes('class="alert"'),
+    buttons: html.includes("data-feed") ||
+      html.includes("data-maintenance") ||
+      html.includes("data-activate") ||
+      html.includes('id="slide-code"'),
+    asReported: html.includes("As reported by Seneye"),
+    history: html.includes("last 24 hours") ||
+      html.includes('class="history"') ||
+      html.includes("data-graph-reading"),
+    lightTile: html.includes('data-key="light"'),
+    parTile: html.includes('data-key="par"'),
+    luxSpectrum: html.includes("Lux spectrum"),
+    demoSpectrumNote: html.includes(
+      "Demo sample data — not reported by Seneye"),
+    statusPill: html.includes('class="pill good"'),
+    lightSection: html.includes(
+      '<div class="section">Light</div>'),
+  };
+}
+// Demo editor forces a device pick; a real editor offers no
+// demo tick to turn on over real entities.
+out.demoEditor = {
+  html: demoEditor.shadowRoot.innerHTML,
+  demoTick: demoEditor.shadowRoot.innerHTML.includes('id="demo"'),
+  deviceRequired: demoEditor.shadowRoot.innerHTML
+    .includes('id="seneye_device"'),
+};
+const realEditor = document.createElement("seneye-card-editor");
+realEditor.hass = hass;
+realEditor.setConfig({ type: "custom:seneye-card",
+  entities: { temperature: "sensor.reef_temperature" } });
+out.realEditorDemoTick =
+  realEditor.shadowRoot.innerHTML.includes('id="demo"');
+
+// Auto-fill: several tanks + nothing picked fills nothing
+// and says pick a device; other-platform suffix twins never
+// fill; a same-device tie fills nothing for that field.
+function editorWith(h, config) {
+  const e = document.createElement("seneye-card-editor");
+  e.hass = h;
+  e.setConfig(config || { type: "custom:seneye-card" });
+  const changed = e.events.filter(
+    (ev) => ev.type === "config-changed");
+  return { editor: e,
+    config: changed.length
+      ? changed[changed.length - 1].detail.config : e._config,
+    html: e.shadowRoot.innerHTML,
+    pickerKeys: e.shadowRoot
+      .querySelectorAll("ha-entity-picker[data-entity-key]")
+      .map((pk) => pk.dataset.entityKey),
+    pickerValues: Object.fromEntries(e.shadowRoot
+      .querySelectorAll("ha-entity-picker[data-entity-key]")
+      .map((pk) => [pk.dataset.entityKey, pk.value])) };
+}
+out.multiBlank = editorWith(hassMulti);
+out.multiBlank = {
+  entities: out.multiBlank.config.entities || {},
+  pickMessage: out.multiBlank.html.includes(
+    "More than\n      one Seneye tank found") ||
+    out.multiBlank.html.includes("one Seneye tank found"),
+  tempPicker: out.multiBlank.pickerValues.temperature,
+};
+const evilHass = {
+  language: "en",
+  states: {
+    "sensor.evil_temperature": { state: "99", attributes: {} },
+    "sensor.evil_light": { state: "1", attributes: {} },
+    "sensor.evil_status": { state: "Connected", attributes: {} },
+    "switch.evil_maintenance": { state: "off", attributes: {} },
+  },
+  entities: Object.fromEntries(
+    ["sensor.evil_temperature", "sensor.evil_light",
+     "sensor.evil_status", "switch.evil_maintenance"]
+      .map((id) => [id, { platform: "other",
+        device_id: "dev-evil" }])),
+  devices: { "dev-evil": { name: "Not Seneye" } },
+};
+const evil = editorWith(evilHass);
+out.otherPlatform = {
+  entities: evil.config.entities || {},
+  tempPicker: evil.pickerValues.temperature,
+  deviceOptions: evil.html.includes("Not Seneye"),
+};
+// Other-platform twin beside the real Seneye device: the
+// Seneye entity fills, the twin never does.
+const twinHass = {
+  language: "en",
+  states: { ...states,
+    "sensor.evil_temperature": { state: "99", attributes: {} } },
+  entities: { ...entities,
+    "sensor.evil_temperature":
+      { platform: "other", device_id: "dev-evil" } },
+  devices: { ...hass.devices,
+    "dev-evil": { name: "Not Seneye" } },
+};
+out.platformTwin = editorWith(twinHass).config.entities || {};
+// Same device, two temperature entities: tie -> no fill for
+// temperature, other fields still fill from that device.
+// Range sensor line beats the number setting (no tie).
+const tieHass = {
+  language: "en",
+  states: { ...states,
+    "sensor.tank_temperature": { state: "3", attributes: {} },
+    "number.reef_temperature_safe_min_setting":
+      { state: "24", attributes: {} } },
+  entities: { ...entities,
+    "sensor.tank_temperature":
+      { platform: "seneye", device_id: "dev-reef" },
+    "number.reef_temperature_safe_min_setting":
+      { platform: "seneye", device_id: "dev-reef" } },
+  devices: hass.devices,
+};
+out.sameDeviceTie = editorWith(tieHass).config.entities || {};
+// Manual other-platform pick anchors nothing: no fill.
+out.unanchored = editorWith(hassMulti, {
+  type: "custom:seneye-card",
+  entities: { temperature: "sensor.evil_temperature" },
+}).config.entities || {};
+
+// Device switch replaces whole map + name, resets cleared,
+// prunes unsupported readings; duplicate names get id labels.
+const switchEditor = document.createElement("seneye-card-editor");
+switchEditor.hass = hassMulti;
+// Saved cross-tank config: no auto-fill pass before switch.
+switchEditor._autofillDone = true;
+switchEditor.setConfig({ type: "custom:seneye-card",
+  name: "Old Reef Name", device_id: "dev-reef",
+  readings: ["temperature", "par", "light"],
+  cleared_entities: ["ph"],
+  entities: { temperature: "sensor.reef_temperature",
+    ph: "sensor.reef_ph", par: "sensor.reef_par",
+    status: "sensor.reef_status" } });
+const switchSelect =
+  switchEditor.shadowRoot.querySelector("#seneye_device");
+switchSelect.value = "dev-other";
+switchSelect.fire("change", { target: switchSelect });
+out.deviceSwitch =
+  switchEditor.events[switchEditor.events.length - 1]
+    .detail.config;
+const dupHass = {
+  language: "en",
+  states: {
+    "sensor.a_temperature": { state: "1", attributes: {} },
+    "sensor.b_temperature": { state: "2", attributes: {} } },
+  entities: {
+    "sensor.a_temperature":
+      { platform: "seneye", device_id: "dev-aaa111" },
+    "sensor.b_temperature":
+      { platform: "seneye", device_id: "dev-bbb222" } },
+  devices: {
+    "dev-aaa111": { name: "Tank", model: "Seneye Home" },
+    "dev-bbb222": { name: "Tank", model: "Seneye Pond" } },
+};
+out.duplicateNames = editorWith(dupHass).html;
+out.staleDevice = editorWith(hassMulti, {
+  type: "custom:seneye-card", device_id: "dev-gone",
+  entities: { temperature: "sensor.reef_temperature" },
+}).html.includes("Picked Seneye device not found");
+
+// Model offers: Reef no Light, Home no PAR; Home lux/kelvin
+// only when reported. Auto-fill respects the same sets.
+out.reefEditor = (() => {
+  const r = editorWith(hass, { type: "custom:seneye-card",
+    device_id: "dev-reef" });
+  return { pickerKeys: r.pickerKeys,
+    entities: r.config.entities || {},
+    lightReading: r.html.includes('data-reading="light"'),
+    parReading: r.html.includes('data-reading="par"') };
+})();
+function homeHass(extraKeys) {
+  const st = {}; const en = {};
+  for (const key of ["temperature","ph","nh3","light","status",
+    "light_red","light_green","light_blue", ...extraKeys]) {
+    st[`sensor.home_${key}`] = { state: "1", attributes: {} };
+    en[`sensor.home_${key}`] =
+      { platform: "seneye", device_id: "dev-home" };
+  }
+  // Stale PAR entity on the Home device: never fill/offer.
+  st["sensor.home_par"] = { state: "9", attributes: {} };
+  en["sensor.home_par"] =
+    { platform: "seneye", device_id: "dev-home" };
+  return { language: "en", states: st, entities: en,
+    devices: { "dev-home": { name: "Home Tank",
+      model: "Seneye Home" } } };
+}
+out.homeEditor = (() => {
+  const r = editorWith(homeHass([]),
+    { type: "custom:seneye-card", device_id: "dev-home" });
+  return { pickerKeys: r.pickerKeys,
+    entities: r.config.entities || {},
+    parReading: r.html.includes('data-reading="par"'),
+    lightReading: r.html.includes('data-reading="light"'),
+    luxReading: r.html.includes('data-reading="lux"'),
+    kelvinReading: r.html.includes('data-reading="kelvin"'),
+    parSpectrumLabel: r.html.includes("PAR spectrum"),
+    luxSpectrumLabel: r.html.includes("Lux spectrum") };
+})();
+out.homeLuxEditor = (() => {
+  const r = editorWith(homeHass(["lux"]),
+    { type: "custom:seneye-card", device_id: "dev-home" });
+  return { pickerKeys: r.pickerKeys,
+    entities: r.config.entities || {},
+    luxReading: r.html.includes('data-reading="lux"'),
+    kelvinReading: r.html.includes('data-reading="kelvin"') };
+})();
+// Compact strip by model: Reef drops ticked Light, Home
+// drops ticked PAR and unreported Lux.
+function compactKeys(config) {
+  const c = document.createElement("seneye-compact-card");
+  c.setConfig({ type: "custom:seneye-compact-card", ...config });
+  c.hass = { language: "en", states };
+  return [...c.shadowRoot.innerHTML
+    .matchAll(/data-key="([^"]+)"/g)].map((m) => m[1]);
+}
+out.compactReef = compactKeys({ model: "reef",
+  readings: ["temperature", "light", "par"],
+  entities: { temperature: "sensor.reef_temperature",
+    light: "sensor.reef_light", par: "sensor.reef_par" } });
+out.compactHome = compactKeys({ model: "home",
+  readings: ["temperature", "light", "par", "lux"],
+  entities: { temperature: "sensor.reef_temperature",
+    light: "sensor.reef_light", par: "sensor.reef_par" } });
+out.compactHomeLux = compactKeys({ model: "home",
+  readings: ["light", "lux", "kelvin"],
+  entities: { light: "sensor.reef_light",
+    lux: "sensor.reef_lux" } });
+// Home light card: Lux spectrum label, never PAR spectrum.
+out.homeSpectrum = (() => {
+  const c = document.createElement("seneye-light-card");
+  c.setConfig({ type: "custom:seneye-light-card", model: "home",
+    entities: { light: "sensor.reef_light",
+      light_red: "sensor.reef_light_red",
+      light_green: "sensor.reef_light_green",
+      light_blue: "sensor.reef_light_blue" } });
+  c.hass = { language: "en", states };
+  const html = c.shadowRoot.innerHTML;
+  return { lux: html.includes("Lux spectrum"),
+    par: html.includes("PAR spectrum"),
+    parTile: html.includes('data-key="par"') };
+})();
+
 console.log(JSON.stringify(out));
 """
 
@@ -474,9 +754,10 @@ class CardEditorTests(unittest.TestCase):
             "seneye-status-card": {"status", "slide_days_left",
                                    "slide_expired",
                                    "maintenance_switch"},
+            # Reef: PAR/Lux/Kelvin offered, Light never.
             "seneye-compact-card": {"temperature", "ph", "status",
                                     "nh4", "o2", "par", "lux",
-                                    "kelvin", "light"},
+                                    "kelvin"},
             "seneye-graph-card": {"temperature", "par",
                                   "o2_safe_min"},
         }
@@ -554,8 +835,8 @@ class CardEditorTests(unittest.TestCase):
             self.assertGreater(self.out[key]["dials"], 0, key)
             self.assertTrue(self.out[key]["slideRing"], key)
             self.assertFalse(self.out[key]["slideBar"], key)
-            # Demo temp 28.4 over safe max 27 = red dial.
-            self.assertTrue(self.out[key]["badDial"], key)
+            # Demo never judges: no red dial from sample data.
+            self.assertFalse(self.out[key]["badDial"], key)
             self.assertTrue(self.out[key]["trendUp"], key)
             self.assertTrue(self.out[key]["trendDown"], key)
         self.assertEqual(self.out["slide_23"], "good")
@@ -608,6 +889,128 @@ class CardEditorTests(unittest.TestCase):
         self.assertEqual(len(compact["keys"]), 9)
         self.assertEqual(compact["missingItems"], 2)
         self.assertTrue(compact["missingUnavailable"])
+
+    def test_demo_badged_no_alert_buttons_history(self):
+        for tag, result in self.out["demoCards"].items():
+            with self.subTest(tag=tag):
+                self.assertTrue(result["badge"])
+                self.assertFalse(result["alert"])
+                self.assertFalse(result["buttons"])
+                self.assertFalse(result["asReported"])
+                self.assertFalse(result["history"])
+                self.assertFalse(result["statusPill"])
+                # Demo models a Reef: PAR tile, no Light tile.
+                self.assertFalse(result["lightTile"])
+                self.assertFalse(result["lightSection"])
+        light = self.out["demoCards"]["seneye-light-card"]
+        self.assertTrue(light["parTile"])
+        # No Lux spectrum duplicated from the PAR sample.
+        self.assertFalse(light["luxSpectrum"])
+        self.assertTrue(light["demoSpectrumNote"])
+        # Editor forces the device pick in demo; a real card
+        # has no demo tick to turn on over its entities.
+        self.assertTrue(self.out["demoEditor"]["demoTick"])
+        self.assertIn("Do not save it as demo",
+                      self.out["demoEditor"]["html"])
+        self.assertFalse(self.out["realEditorDemoTick"])
+
+    def test_autofill_same_device_platform_and_ties(self):
+        # Several tanks, nothing picked: fill nothing.
+        self.assertEqual(self.out["multiBlank"]["entities"], {})
+        self.assertEqual(self.out["multiBlank"]["tempPicker"], "")
+        self.assertTrue(self.out["multiBlank"]["pickMessage"])
+        # Other platforms never fill, whatever the suffix.
+        self.assertEqual(self.out["otherPlatform"]["entities"], {})
+        self.assertEqual(
+            self.out["otherPlatform"]["tempPicker"], "")
+        self.assertFalse(self.out["otherPlatform"]["deviceOptions"])
+        # Seneye entity wins over an other-platform twin.
+        self.assertEqual(
+            self.out["platformTwin"]["temperature"],
+            "sensor.reef_temperature")
+        # Same-device tie: temperature fills nothing, the
+        # rest still fills from that one device; the range
+        # sensor line beats the number setting.
+        tie = self.out["sameDeviceTie"]
+        self.assertNotIn("temperature", tie)
+        self.assertEqual(tie["ph"], "sensor.reef_ph")
+        self.assertEqual(
+            tie["temperature_safe_min"],
+            "sensor.reef_temperature_safe_min")
+        # Unanchored manual pick: nothing fills around it.
+        self.assertEqual(
+            self.out["unanchored"],
+            {"temperature": "sensor.evil_temperature"})
+
+    def test_device_switch_replaces_and_duplicate_names(self):
+        switch = self.out["deviceSwitch"]
+        # Whole map from the new device: no old-tank keys.
+        self.assertEqual(
+            switch["entities"],
+            {"temperature": "sensor.other_temperature",
+             "ph": "sensor.other_ph",
+             "light": "sensor.other_light"})
+        self.assertEqual(switch["name"], "Seneye Home")
+        self.assertEqual(switch["device_id"], "dev-other")
+        self.assertEqual(switch["model"], "home")
+        self.assertNotIn("cleared_entities", switch)
+        self.assertNotIn("demo", switch)
+        # PAR reading pruned for Home; Light kept.
+        self.assertEqual(
+            switch["readings"], ["temperature", "light"])
+        html = self.out["duplicateNames"]
+        self.assertIn("Tank (dev-aaa111)", html)
+        self.assertIn("Tank (dev-bbb222)", html)
+        self.assertTrue(self.out["staleDevice"])
+
+    def test_model_metric_offers(self):
+        reef = self.out["reefEditor"]
+        self.assertNotIn("light", reef["pickerKeys"])
+        self.assertIn("par", reef["pickerKeys"])
+        self.assertFalse(reef["lightReading"])
+        self.assertTrue(reef["parReading"])
+        # Stale Light entity on the Reef never fills.
+        self.assertNotIn("light", reef["entities"])
+        self.assertEqual(
+            reef["entities"]["par"], "sensor.reef_par")
+
+        home = self.out["homeEditor"]
+        self.assertNotIn("par", home["pickerKeys"])
+        self.assertIn("light", home["pickerKeys"])
+        self.assertFalse(home["parReading"])
+        self.assertTrue(home["lightReading"])
+        # Lux/Kelvin unreported on this Home: not offered.
+        self.assertNotIn("lux", home["pickerKeys"])
+        self.assertNotIn("kelvin", home["pickerKeys"])
+        self.assertFalse(home["luxReading"])
+        self.assertFalse(home["kelvinReading"])
+        # Stale PAR entity on the Home never fills; spectrum
+        # pickers are labelled Lux, never PAR.
+        self.assertNotIn("par", home["entities"])
+        self.assertEqual(
+            home["entities"]["light"], "sensor.home_light")
+        self.assertFalse(home["parSpectrumLabel"])
+        self.assertTrue(home["luxSpectrumLabel"])
+
+        home_lux = self.out["homeLuxEditor"]
+        self.assertIn("lux", home_lux["pickerKeys"])
+        self.assertTrue(home_lux["luxReading"])
+        self.assertEqual(
+            home_lux["entities"]["lux"], "sensor.home_lux")
+        self.assertNotIn("kelvin", home_lux["pickerKeys"])
+        self.assertFalse(home_lux["kelvinReading"])
+
+        # Compact strip drops ticked unsupported metrics.
+        self.assertEqual(
+            self.out["compactReef"], ["temperature", "par"])
+        self.assertEqual(
+            self.out["compactHome"], ["temperature", "light"])
+        self.assertEqual(
+            self.out["compactHomeLux"], ["light", "lux"])
+        # Home spectrum graph is Lux, never PAR.
+        self.assertTrue(self.out["homeSpectrum"]["lux"])
+        self.assertFalse(self.out["homeSpectrum"]["par"])
+        self.assertFalse(self.out["homeSpectrum"]["parTile"])
 
     def test_spectrum_graphs(self):
         spec = self.out["spectrum"]
