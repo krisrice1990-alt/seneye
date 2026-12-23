@@ -378,16 +378,22 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             device = (self.data or {}).get(device_id)
             if device is None:
                 raise SeneyeWriteError("Seneye device not found")
-            if device.maintenance_active is None:
-                raise SeneyeWriteError(
-                    "Seneye has not reported maintenance state for "
-                    "this device yet"
-                )
+            unknown = device.maintenance_active is None
             if device.maintenance_active == desired:
                 return MaintenanceState(
                     active=desired, ends=device.maintenance_ends
                 )
             result = await self.client.async_toggle_maintenance(device_id)
+            if unknown and result.active != desired:
+                # State was unknown and the toggle flipped it
+                # the wrong way (it was already as desired).
+                # The answer told us the truth, so toggle once
+                # more to land on the desired state. Only ever
+                # from unknown — a known-state mismatch means
+                # it changed outside HA and is reported below.
+                result = await self.client.async_toggle_maintenance(
+                    device_id
+                )
             device.maintenance_active = result.active
             device.maintenance_ends = result.ends
             self._notify_listeners()

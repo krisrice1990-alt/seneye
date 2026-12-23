@@ -91,7 +91,7 @@ One device per tank, with the readings your model reports:
 | Status | Connected / Disconnected, with slide and status attributes |
 | Slide expires / Slide days left / Slide serial / Last reading | Diagnostic |
 | Maintenance active / Maintenance ends | Diagnostic, when Seneye reports a maintenance window |
-| Maintenance | Switch — turn maintenance mode on/off (alerts suppressed for 3 hours or until turned off), when Seneye reports maintenance state |
+| Maintenance | Switch — turn maintenance mode on/off (alerts suppressed for 3 hours or until turned off), state shows unknown until Seneye reports it or the switch is used |
 | Activate slide | Text — type the code from a new slide packet to activate it on that tank |
 | Disconnected / Out of water / Wrong slide / Slide expired / Stale readings | Problem sensors — on means attention needed |
 

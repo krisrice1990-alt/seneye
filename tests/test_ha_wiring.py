@@ -1220,11 +1220,58 @@ class WriteWiringTests(unittest.TestCase):
         self.assertTrue(device.maintenance_active)
         self.assertEqual(calls, [("toggle", "555")])
 
-    def test_maintenance_unknown_state_refuses_toggle(self):
-        coordinator, _entry, _device, calls = self.make(None)
-        with self.assertRaises(api.SeneyeWriteError):
-            asyncio.run(coordinator.async_set_maintenance("555", True))
-        self.assertEqual(calls, [])
+    def test_maintenance_unknown_state_learns_from_toggle(self):
+        # Tester 2026-12-22: no maintenance switch entity to
+        # add (payload carried no state). Switch is always
+        # exposed now; from unknown, the toggle answer is the
+        # truth and one correction lands on the desired state.
+        coordinator, _entry, device, calls = self.make(None)
+        result = asyncio.run(
+            coordinator.async_set_maintenance("555", True)
+        )
+        self.assertTrue(result.active)
+        self.assertTrue(device.maintenance_active)
+        self.assertEqual(calls, [("toggle", "555")])
+
+    def test_maintenance_unknown_wrong_way_corrects(self):
+        coordinator, _entry, device, calls = self.make(None)
+        answers = iter([False, True])
+
+        async def toggle(device_id):
+            calls.append(("toggle", device_id))
+            return api.MaintenanceState(
+                active=next(answers), ends=None
+            )
+
+        coordinator.client.async_toggle_maintenance = toggle
+        result = asyncio.run(
+            coordinator.async_set_maintenance("555", True)
+        )
+        self.assertTrue(result.active)
+        self.assertTrue(device.maintenance_active)
+        self.assertEqual(len(calls), 2)
+
+    def test_maintenance_state_shapes(self):
+        base = {"id": "555", "description": "Reef", "type": 3,
+                "status": {}, "exps": {}}
+        shapes = [
+            ({**base, "maintenance": {"is_active": True}}, True),
+            ({**base, "Maintenance": {"a": 1, "e": 1893456000}}, True),
+            ({**base, "maintenance": False}, False),
+            ({**base, "status": {"maintenance": {"active": "1"}}}, True),
+            ({**base, "maintenance_active": 0}, False),
+            (base, None),  # v1 shape: unknown, never guessed
+        ]
+        for payload, expected in shapes:
+            device = api.parse_devices([payload])[0]
+            self.assertEqual(device.maintenance_active, expected)
+
+    def test_switch_exposed_without_known_state(self):
+        coordinator, entry, _device, _calls = self.make(None)
+        switch = switch_mod.SeneyeMaintenanceSwitch(
+            coordinator, entry, "555"
+        )
+        self.assertIsNone(switch.is_on)
 
     def test_slide_activation_updates_device(self):
         coordinator, _entry, device, calls = self.make(False)

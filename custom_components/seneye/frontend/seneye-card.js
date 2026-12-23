@@ -264,7 +264,7 @@ const I18N = {
     par_spectrum: "PAR spectrum", lux_spectrum: "Lux spectrum",
     no_spectrum_data: "No spectrum data yet",
     slide_life: "Slide life", days_left: "days left",
-    day_left: "day left", maintenance: "Maintenance", on: "on",
+    day_left: "day left", maintenance: "Maintenance", on: "on", unknown: "unknown",
     off: "off", activate_slide: "Activate slide",
     slide_code: "Slide code", feed: "Feed",
     last_reading: "Last reading", last_24h: "last 24 hours",
@@ -898,9 +898,10 @@ class SeneyeBaseCard extends HTMLElement {
     const maintenance = this._state("maintenance_switch");
     if (maintenance || this._config.entities?.maintenance_switch) {
       const on = maintenance?.raw === "on";
+      const known = on || maintenance?.raw === "off";
       buttons.push(`<button class="action big ${on ? "active" : ""}"
         data-maintenance aria-pressed="${on}">
-        🔧 ${esc(this._t("maintenance"))} ${esc(this._t(on ? "on" : "off"))}</button>`);
+        🔧 ${esc(this._t("maintenance"))} ${esc(this._t(known ? (on ? "on" : "off") : "unknown"))}</button>`);
     }
     if (this._config.entities?.activate_slide || this._config.demo) {
       buttons.push(`<span class="activate">

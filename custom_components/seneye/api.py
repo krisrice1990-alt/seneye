@@ -619,11 +619,45 @@ def _parse_device(raw: Any) -> SeneyeDevice:
         reading = _parse_reading(key, exps[raw_key])
         if reading is not None and reading.curr is not None:
             readings[key] = reading
+    # Maintenance state shapes: {"maintenance": {"is_active":..,
+    # "ends":..}} (assumed v2), the toggle answer's {"a":..,"e":..},
+    # a bare bool/number/string, the same nested in status/state,
+    # or flat maintenance_active-style fields. A payload with
+    # none of these (e.g. the v1 list) leaves it unknown (None)
+    # — never guessed.
     maintenance = _get(raw, "maintenance")
     if maintenance is None:
-        maintenance = {}
-    if not isinstance(maintenance, dict):
-        maintenance = {}
+        maintenance = _get(status, "maintenance")
+    maintenance_active = None
+    maintenance_ends = None
+    if isinstance(maintenance, dict):
+        maintenance_active = _to_bool_or_none(
+            _get(
+                maintenance,
+                "is_active", "active", "isactive", "a", "on",
+            )
+        )
+        maintenance_ends = _to_datetime(
+            _get(maintenance, "ends", "end", "expires", "until", "e")
+        )
+    elif maintenance is not None:
+        maintenance_active = _to_bool_or_none(maintenance)
+    if maintenance_active is None:
+        maintenance_active = _to_bool_or_none(
+            _get(
+                raw,
+                "maintenance_active", "maintenanceactive",
+                "is_maintenance", "in_maintenance",
+            )
+        )
+    if maintenance_active is None:
+        maintenance_active = _to_bool_or_none(
+            _get(status, "maintenance_active", "is_maintenance")
+        )
+    if maintenance_ends is None:
+        maintenance_ends = _to_datetime(
+            _get(raw, "maintenance_ends", "maintenance_until")
+        )
     slide_days_raw = _get(status, "slide_days_left", "slidedaysleft")
     if slide_days_raw is None:
         slide_days_raw = _get(raw, "slide_days_left", "slidedaysleft")
@@ -672,12 +706,8 @@ def _parse_device(raw: Any) -> SeneyeDevice:
         ),
         readings=readings,
         source=_clean_text(_get(raw, "source")),
-        maintenance_active=_to_bool_or_none(
-            _get(maintenance, "is_active", "active", "isactive")
-        ),
-        maintenance_ends=_to_datetime(
-            _get(maintenance, "ends", "end", "expires", "until")
-        ),
+        maintenance_active=maintenance_active,
+        maintenance_ends=maintenance_ends,
         slide_days_left_reported=_bounded_int(slide_days_raw, 0, 3650),
         extra_status=extra_status,
     )

@@ -30,11 +30,12 @@ async def async_setup_entry(
     coordinator: SeneyeCoordinator = entry.runtime_data
 
     def build(device: SeneyeDevice) -> list[SwitchEntity]:
-        # Only when the payload carries maintenance state: without
-        # a known current state a toggle could flip it the wrong
-        # way, so no switch is offered at all.
-        if device.maintenance_active is None:
-            return []
+        # Always exposed: some payloads (v1 list) carry no
+        # maintenance state, and hiding the switch left users
+        # with nothing to add to a card (tester, 2026-12-22).
+        # State shows unknown until Seneye reports it or the
+        # switch is used; the coordinator handles unknown
+        # state safely (toggle answers with the new state).
         return [
             SeneyeMaintenanceSwitch(coordinator, entry, device.device_id)
         ]
@@ -58,12 +59,9 @@ class SeneyeMaintenanceSwitch(SeneyeEntity, SwitchEntity):
 
     @property
     def available(self) -> bool:
-        device = self.device
-        return (
-            super().available
-            and device is not None
-            and device.maintenance_active is not None
-        )
+        # Available even when state is unknown (is_on None):
+        # turning it on/off is how the state gets learned.
+        return super().available and self.device is not None
 
     @property
     def is_on(self) -> bool | None:
