@@ -42,10 +42,12 @@ from .const import (
     CONF_PASSWORD,
     CONF_RANGE_TWEAKS,
     DOMAIN,
+    entry_identity,
     range_tweaks_for_preset,
     validate_graph_ranges,
 )
 from .web import (
+    SeneyeWebAuthError,
     SeneyeWebClient,
     SeneyeWebError,
     SpectrumReading,
@@ -158,6 +160,15 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         self._spectrum_failures = 0
         self._spectrum_next_attempt: datetime | None = None
         self._spectrum_task: asyncio.Task | None = None
+        self._closed = False
+        self._reauth_started = False
+        # Removed-tank cleanup: device_id -> consecutive
+        # successful polls it was absent from. Two in a row
+        # before registry removal, so one partial list can
+        # never delete a tank's customizations.
+        self._missing_device_polls: dict[str, int] = {}
+        # Options snapshot for reload-only-when-needed.
+        self.options_snapshot: dict[str, Any] = dict(entry.options)
 
     @property
     def consecutive_failures(self) -> int:
@@ -253,7 +264,7 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             self._consecutive_failures += 1
             backoff = min(
                 self._base_interval_minutes
-                * (2 ** min(self._consecutive_failures, 4)),
+                * (2 ** min(max(self._consecutive_failures - 1, 0), 4)),
                 max(self._base_interval_minutes, _MAX_BACKOFF_MINUTES),
             )
             self.update_interval = timedelta(minutes=backoff)
@@ -288,8 +299,114 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             self._base_interval_minutes,
         )
         result = {device.device_id: device for device in devices}
+        self._reauth_started = False
+        self._cleanup_removed_devices(result)
         self._maybe_schedule_spectrum(result)
         return result
+
+    def _start_reauth(self, reason: str) -> None:
+        """Ask HA for a reauth flow once until a poll succeeds."""
+        if self._reauth_started:
+            return
+        self._reauth_started = True
+        _LOGGER.warning(
+            "Seneye %s rejected the account login; "
+            "re-authentication needed", reason,
+        )
+        start = getattr(self.entry, "async_start_reauth", None)
+        if callable(start):
+            try:
+                start(self.hass)
+            except Exception:
+                _LOGGER.debug(
+                    "Could not start Seneye reauth", exc_info=True
+                )
+
+    def _cleanup_removed_devices(
+        self, current: dict[str, SeneyeDevice]
+    ) -> None:
+        """Remove registry devices for tanks gone from account.
+
+        Only after two consecutive successful polls without
+        the tank (a partial/glitch list never deletes), and
+        only this entry's devices. An empty account never
+        reaches here: zero devices is a failed poll, so the
+        last tank's entities go unavailable instead of being
+        deleted on a possible glitch (flagged decision).
+        """
+        try:
+            from homeassistant.helpers import device_registry as dr
+            from homeassistant.helpers import entity_registry as er
+
+            registry = dr.async_get(self.hass)
+            identity = entry_identity(self.entry)
+            prefix = f"{identity}_"
+            removed = []
+            for device_entry in list(registry.devices.values()):
+                identifiers = getattr(
+                    device_entry, "identifiers", set()
+                ) or set()
+                seneye_ids = [
+                    ident[1][len(prefix):]
+                    for ident in identifiers
+                    if len(ident) == 2
+                    and ident[0] == DOMAIN
+                    and isinstance(ident[1], str)
+                    and ident[1].startswith(prefix)
+                ]
+                if not seneye_ids:
+                    continue
+                config_entries = getattr(
+                    device_entry, "config_entries", set()
+                ) or set()
+                if config_entries and (
+                    self.entry.entry_id not in config_entries
+                ):
+                    continue
+                for seneye_id in seneye_ids:
+                    if seneye_id in current:
+                        self._missing_device_polls.pop(
+                            seneye_id, None
+                        )
+                        continue
+                    count = (
+                        self._missing_device_polls.get(seneye_id, 0)
+                        + 1
+                    )
+                    self._missing_device_polls[seneye_id] = count
+                    if count >= 2:
+                        removed.append(
+                            (device_entry, seneye_id)
+                        )
+            if not removed:
+                return
+            entity_registry = er.async_get(self.hass)
+            for device_entry, seneye_id in removed:
+                _LOGGER.info(
+                    "Seneye tank %s is no longer on the account; "
+                    "removing its device/entities", seneye_id,
+                )
+                for entity_entry in list(
+                    entity_registry.entities.values()
+                ):
+                    if (
+                        getattr(entity_entry, "platform", None)
+                        == DOMAIN
+                        and str(
+                            getattr(entity_entry, "unique_id", "")
+                        ).startswith(f"{prefix}{seneye_id}_")
+                    ):
+                        entity_registry.async_remove(
+                            entity_entry.entity_id
+                        )
+                registry.async_remove_device(device_entry.id)
+                self._missing_device_polls.pop(seneye_id, None)
+                self.spectrum.pop(seneye_id, None)
+        except Exception:
+            _LOGGER.debug(
+                "Seneye removed-tank cleanup skipped",
+                exc_info=True,
+            )
 
     # -- Light spectrum (website, fully isolated from core) ------
 
@@ -395,6 +512,11 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                     eligible
                 )
         except Exception as err:  # SeneyeWebError, timeout, anything
+            if isinstance(err, SeneyeWebAuthError):
+                # Website login rejected even after one
+                # re-login: same credentials as the API, so
+                # ask the user instead of backing off forever.
+                self._start_reauth("website")
             self._spectrum_failures += 1
             backoff = min(
                 _SPECTRUM_INTERVAL
@@ -435,11 +557,28 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         self._notify_listeners()
 
     async def async_close(self) -> None:
-        """Cancel spectrum work and close the website session."""
-        if self._spectrum_task is not None and not (
-            self._spectrum_task.done()
-        ):
-            self._spectrum_task.cancel()
+        """Single close path: cancel+await spectrum, close web.
+
+        Idempotent: unload, setup-failure cleanup and entry
+        removal may all reach here; only the first does work.
+        The spectrum task is awaited after cancelling so no
+        website request outlives the entry.
+        """
+        if self._closed:
+            return
+        self._closed = True
+        task, self._spectrum_task = self._spectrum_task, None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                _LOGGER.debug(
+                    "Seneye spectrum task ended with an error "
+                    "during close", exc_info=True,
+                )
         if self.web_client is not None:
             web_client, self.web_client = self.web_client, None
             await web_client.async_close()
@@ -453,20 +592,57 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         if callable(notify):
             notify()
 
+    async def _async_refresh_after_write(self) -> bool:
+        """Poll once after a write; True if fresh data landed.
+
+        A failed refresh never turns a server-accepted write
+        into a fake success or a fake failure: callers keep
+        the server's answer and say it is unverified.
+        """
+        refresh = getattr(self, "async_request_refresh", None)
+        if not callable(refresh):
+            return False
+        try:
+            await refresh()
+        except Exception:
+            _LOGGER.debug(
+                "Seneye refresh after write failed", exc_info=True
+            )
+            return False
+        return bool(getattr(self, "last_update_success", True))
+
+    def _apply_maintenance(
+        self, device_id: str, result: MaintenanceState
+    ) -> SeneyeDevice | None:
+        """Apply a toggle answer to the *current* device object.
+
+        A poll during the POST may have replaced the device
+        object; writing to the stale one would lose the
+        update and show the old state.
+        """
+        device = (self.data or {}).get(device_id)
+        if device is not None:
+            device.maintenance_active = result.active
+            device.maintenance_ends = result.ends
+            self._notify_listeners()
+        return device
+
     async def async_set_maintenance(
         self, device_id: str, desired: bool
     ) -> MaintenanceState:
-        """Turn maintenance on/off, posting only on a real change.
+        """Turn maintenance on/off, verified, never fake.
 
-        Seneye has no set-to-value call: the app posts to a toggle
-        endpoint and the server flips the state (alerts off until
-        turned off or Seneye's maintenance window ends; the
-        app/dashboard wording suggests about 3 hours, which is
-        unproven here — the reported end time is what counts).
-        If the known state already
-        matches, nothing is sent.
+        Seneye has no set-to-value call: the app posts to a
+        toggle endpoint and the server flips the state. The
+        current state is refreshed first (a stale known state
+        must not fake a no-op success), the toggle answer is
+        applied to current data, then a follow-up poll
+        verifies it when the payload reports maintenance.
         """
         async with self._write_lock:
+            if (self.data or {}).get(device_id) is None:
+                raise SeneyeWriteError("Seneye device not found")
+            await self._async_refresh_after_write()
             device = (self.data or {}).get(device_id)
             if device is None:
                 raise SeneyeWriteError("Seneye device not found")
@@ -475,46 +651,182 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                 return MaintenanceState(
                     active=desired, ends=device.maintenance_ends
                 )
-            result = await self.client.async_toggle_maintenance(device_id)
-            if unknown and result.active != desired:
-                # State was unknown and the toggle flipped it
-                # the wrong way (it was already as desired).
-                # The answer told us the truth, so toggle once
-                # more to land on the desired state. Only ever
-                # from unknown — a known-state mismatch means
-                # it changed outside HA and is reported below.
+            try:
                 result = await self.client.async_toggle_maintenance(
                     device_id
                 )
-            device.maintenance_active = result.active
-            device.maintenance_ends = result.ends
-            self._notify_listeners()
+            except SeneyeWriteError as err:
+                if err.status in (401, 403):
+                    self._start_reauth("maintenance write")
+                raise
+            if unknown and result.active != desired:
+                # State was unknown and the toggle flipped it
+                # the wrong way. The answer told us the truth,
+                # so toggle once more. If that second toggle
+                # fails, the first answer is still the truth:
+                # apply it and report it, never leave stale
+                # unknown state behind a bare error.
+                self._apply_maintenance(device_id, result)
+                try:
+                    result = (
+                        await self.client.async_toggle_maintenance(
+                            device_id
+                        )
+                    )
+                except SeneyeError as err:
+                    if (
+                        isinstance(err, SeneyeWriteError)
+                        and err.status in (401, 403)
+                    ):
+                        self._start_reauth("maintenance write")
+                    raise SeneyeWriteError(
+                        "Seneye maintenance is now "
+                        + ("on" if result.active else "off")
+                        + "; the correcting toggle failed: "
+                        + str(err)
+                    ) from None
+            self._apply_maintenance(device_id, result)
             if result.active != desired:
-                # State moved under us (app/dashboard). Report the
-                # truth instead of posting again and flipping back.
                 raise SeneyeWriteError(
                     "Seneye maintenance is now "
                     + ("on" if result.active else "off")
                     + "; it changed outside Home Assistant"
                 )
+            # Verify by poll when the payload reports it. A
+            # poll that reports a different known state is
+            # the truth and is reported, not hidden.
+            if await self._async_refresh_after_write():
+                current = (self.data or {}).get(device_id)
+                if (
+                    current is not None
+                    and current.maintenance_active is not None
+                    and current.maintenance_active != desired
+                ):
+                    self._notify_listeners()
+                    raise SeneyeWriteError(
+                        "Seneye maintenance is now "
+                        + (
+                            "on"
+                            if current.maintenance_active
+                            else "off"
+                        )
+                        + "; the follow-up poll did not confirm "
+                        "the change"
+                    )
+                if current is not None and (
+                    current.maintenance_active is None
+                ):
+                    # Payload carries no maintenance state:
+                    # keep the server toggle answer applied
+                    # to current data, labelled unverified
+                    # in the log, not faked as poll-proven.
+                    self._apply_maintenance(device_id, result)
+                    _LOGGER.debug(
+                        "Seneye maintenance toggle accepted; "
+                        "poll payload does not report "
+                        "maintenance, so it is unverified"
+                    )
             return result
 
     async def async_activate_slide(
         self, device_id: str, code: str
     ) -> SlideActivation:
-        """Activate a slide, then mirror the app's local update."""
+        """Activate a slide, confirmed by a follow-up poll.
+
+        Accepted-but-unconfirmed is said plainly (result.
+        confirmed is None + log), never presented as proven.
+        A 406 (already registered) or a timeout/connection
+        error after the POST may mean an earlier attempt
+        actually landed: refresh and check the real slide
+        before failing the user.
+        """
         async with self._write_lock:
-            device = (self.data or {}).get(device_id)
-            if device is None:
+            if (self.data or {}).get(device_id) is None:
                 raise SeneyeWriteError("Seneye device not found")
-            result = await self.client.async_activate_slide(
-                device_id, code
-            )
-            if result.slide_serial:
-                device.slide_serial = result.slide_serial
-            if result.slide_expires is not None:
-                device.slide_expires = result.slide_expires
-                device.slide_days_left_reported = None
-            device.wrong_slide = False
-            self._notify_listeners()
+            try:
+                result = await self.client.async_activate_slide(
+                    device_id, code
+                )
+            except SeneyeError as err:
+                if (
+                    isinstance(err, SeneyeWriteError)
+                    and err.status in (401, 403)
+                ):
+                    self._start_reauth("slide activation")
+                    raise
+                recoverable = (
+                    isinstance(err, SeneyeWriteError)
+                    and err.status == 406
+                ) or not isinstance(err, SeneyeWriteError)
+                if recoverable and await (
+                    self._async_refresh_after_write()
+                ):
+                    current = (self.data or {}).get(device_id)
+                    if current is not None and (
+                        current.slide_serial == code.strip()
+                        or (
+                            current.wrong_slide is False
+                            and current.slide_expired() is False
+                            and isinstance(err, SeneyeWriteError)
+                        )
+                    ):
+                        _LOGGER.info(
+                            "Seneye slide already active on "
+                            "the follow-up poll; treating the "
+                            "activation as done"
+                        )
+                        return SlideActivation(
+                            slide_serial=current.slide_serial,
+                            slide_expires=current.slide_expires,
+                            confirmed=True,
+                        )
+                raise
+            # Apply to current data (a poll may have replaced
+            # the device object during the POST).
+            device = (self.data or {}).get(device_id)
+            if device is not None:
+                if result.slide_serial:
+                    device.slide_serial = result.slide_serial
+                if result.slide_expires is not None:
+                    device.slide_expires = result.slide_expires
+                    device.slide_days_left_reported = None
+                # Do not fake wrong_slide=False: only a poll
+                # (or the server answer) proves the slide.
+                self._notify_listeners()
+            if await self._async_refresh_after_write():
+                current = (self.data or {}).get(device_id)
+                if current is not None and (
+                    current.slide_serial == code.strip()
+                    or (
+                        result.slide_serial
+                        and current.slide_serial
+                        == result.slide_serial
+                    )
+                    or (
+                        current.wrong_slide is False
+                        and current.slide_expired() is False
+                        and result.slide_serial is None
+                    )
+                ):
+                    result.confirmed = True
+                    result.slide_serial = (
+                        current.slide_serial or result.slide_serial
+                    )
+                    result.slide_expires = (
+                        current.slide_expires
+                        or result.slide_expires
+                    )
+                    return result
+                _LOGGER.warning(
+                    "Seneye accepted the slide activation but "
+                    "the follow-up poll does not show the new "
+                    "slide yet; not confirmed"
+                )
+            else:
+                _LOGGER.warning(
+                    "Seneye accepted the slide activation; "
+                    "confirmation poll failed, so it is "
+                    "unverified"
+                )
+            result.confirmed = None
             return result

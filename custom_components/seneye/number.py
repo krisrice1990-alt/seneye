@@ -85,24 +85,29 @@ async def async_setup_entry(
     )
 
     def build(device: SeneyeDevice) -> list[NumberEntity]:
-        # Same gate as the line sensors: only readings this
-        # device actually reports get range numbers.
-        return [
-            SeneyeRangeNumber(
-                coordinator,
-                entry,
-                device.device_id,
-                line_key,
-                preset=graph_ranges,
-                confirmed=ranges_confirmed,
-                reading_key=reading_key,
-                concentration_unit=concentration_unit,
-                temperature_unit=temperature_unit,
-            )
-            for reading_key, line_keys in RANGE_LINES.items()
-            if reading_key in device.readings
-            for line_key in line_keys
-        ]
+        # Standard water limit settings up front (so device
+        # triggers and the device page are complete from the
+        # start), hidden while their reading is unreported.
+        entities = []
+        for reading_key, line_keys in RANGE_LINES.items():
+            for line_key in line_keys:
+                entity = SeneyeRangeNumber(
+                    coordinator,
+                    entry,
+                    device.device_id,
+                    line_key,
+                    preset=graph_ranges,
+                    confirmed=ranges_confirmed,
+                    reading_key=reading_key,
+                    concentration_unit=concentration_unit,
+                    temperature_unit=temperature_unit,
+                )
+                if reading_key not in device.readings:
+                    entity._attr_entity_registry_visible_default = (
+                        False
+                    )
+                entities.append(entity)
+        return entities
 
     async_add_discovered_entities(entry, coordinator, async_add_entities, build)
 

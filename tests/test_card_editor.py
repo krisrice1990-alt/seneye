@@ -4,10 +4,12 @@ Tester report: "Still no area in UI config of card to add
 entity so readings in card. Unusable." Every card editor must
 show ha-entity-picker fields for the entities it reads,
 auto-fill them from Seneye entities in hass.states, and save
-picks into config.entities. Skipped when node is absent.
+picks into config.entities. Skipped when node is absent locally; CI sets
+SENEYE_REQUIRE_NODE=1 so card tests can never silently skip there.
 """
 
 import json
+import os
 import shutil
 import subprocess
 import unittest
@@ -1604,6 +1606,19 @@ console.log(JSON.stringify({
   demoLoading: scenario({ haMarker: false, readyState: "loading" }),
 }));
 """
+
+
+def _require_node():
+    if os.environ.get("SENEYE_REQUIRE_NODE") and not shutil.which(
+        "node"
+    ):
+        raise RuntimeError(
+            "SENEYE_REQUIRE_NODE is set but node is missing; "
+            "card tests must not silently skip in CI"
+        )
+
+
+_require_node()
 
 
 @unittest.skipUnless(shutil.which("node"), "node not available")

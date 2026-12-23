@@ -9,9 +9,11 @@
       "cannot_connect": "Could not reach the Seneye cloud. Check your internet connection and try again.",
       "invalid_auth": "Seneye rejected that email or password. Use the same login as seneye.me.",
       "invalid_response": "The Seneye cloud answered with something unexpected. Try again in a few minutes.",
-      "no_devices": "That account has no Seneye devices. Add your monitor in the Seneye app or on seneye.me first, and make sure it is uploading.",
+      "no_devices": "That account has no Seneye devices yet. The entry will keep retrying until a monitor is added in the Seneye app or on seneye.me.",
       "restore_mismatch": "The saved settings do not match that account, so they were not restored. Enter your Seneye login to set up manually.",
-      "unknown": "Something went wrong. Try again."
+      "unknown": "Something went wrong. Try again.",
+      "invalid_email": "Enter a valid email address.",
+      "empty_password": "Enter your Seneye password."
     },
     "step": {
       "reauth_confirm": {
@@ -26,7 +28,7 @@
           "email": "Email",
           "password": "Password"
         },
-        "description": "Enter your Seneye account login (the same as seneye.me). Your monitor must already be uploading through a Seneye Web Server or the Seneye app. While the entry is set up, your login and settings (including tweaked user limits) are also saved as a restore backup in Home Assistant storage; removing the entry does not delete that backup — see the README for how to clear it for all accounts.",
+        "description": "Enter your Seneye account login (the same as seneye.me). Your monitor should be uploading through a Seneye Web Server or the Seneye app; an account with no monitor yet is accepted and keeps retrying until one appears. While the entry is set up, your login and settings (including tweaked user limits) are also saved as a restore backup in Home Assistant storage; removing the entry does not delete that backup — see the README for how to clear it for all accounts.",
         "title": "Add Seneye account"
       },
       "reconfigure": {
@@ -34,7 +36,7 @@
           "email": "Email",
           "password": "Password"
         },
-        "description": "Change the Seneye account email or password. Leave password blank to keep the current password. Your devices and entities stay the same. Changing the email deletes the saved settings backup for the old account; a fresh backup is saved under the new email.",
+        "description": "Change the Seneye account email or password. Leave password blank to keep the current password. Your devices and entities stay the same. Changing the email deletes the saved settings backup for the old account; a fresh backup is saved under the new email. Warning: changing to a different account replaces the tanks — devices/entities for tanks not on the new account are removed after two successful polls without them.",
         "title": "Reconfigure Seneye account"
       },
       "restore_menu": {
@@ -121,7 +123,7 @@
           "dashboard_language": "Language for the card labels. English is the default; Auto follows your Home Assistant language. Integration settings stay English.",
           "dashboard_tile_size": "Size of the reading tiles on the card: small, medium (default) or large.",
           "dashboard_layout": "Full (default) shows spectrum bars and slide life in the card. Compact shows tiles and buttons only — no spectrum bars or slide bar in the card, and no spectrum picture/history below it unless Big spectrum is on.",
-          "dashboard_photo": "Optional photo shown behind the tank name on the Seneye card (on the first card of a card set, never repeated), and as a picture card at the top of each tank on the HA built-in forms. Paste an image link (http or https); leave empty for no photo.",
+          "dashboard_photo": "Optional photo shown behind the tank name on the Seneye card (on the first card of a card set, never repeated), and as a picture card at the top of each tank on the HA built-in forms. Paste an image link (http or https) or a Home Assistant /local/ path; leave empty for no photo.",
           "dashboard_buttons": "Maintenance toggle, Activate slide and feed shortcut buttons on the full/status cards (on by default). In a card set with Status unticked, the status card stays as the buttons host only — no status, slide or problem section. Built-in forms have no card buttons.",
           "dashboard_feed_entity": "Optional feeder entity shown as a Feed button on the card. Only button, switch, input_boolean, script or timer entities — anything else is ignored, never toggled. Leave empty for no feed button.",
           "dashboard_card_look": "How readings draw on the card: Tiles (default), Rings (coloured ring per reading, green/red against your confirmed user limits with no orange warn zone, slide ring empties on an assumed 30-day scale and warns in the last 7 days), or Gauges (value in the middle). Ring fill is position between your limits, Light percent of 100%, or no fill where no honest scale exists (NH4, lux, PAR, Kelvin). Rings/gauges design inspired by Elwinmage ha-reef-card.",
@@ -142,10 +144,10 @@
         },
         "data_description": {
           "poll_interval_minutes": "How often to ask the Seneye cloud for readings. Readings only change every 30 minutes on the device, and the API is rate-limited, so 5 minutes is a good default. The main device list usually covers every tank in one request; if it is missing fields, extra Seneye routes are fetched and merged.",
-          "concentration_unit": "Unit for ammonia (NH3) and oxygen (O2). ppm and mg/L are the same number in water; seneye.me shows ppm.",
+          "concentration_unit": "Unit for ammonia (NH3) and oxygen (O2). ppm and mg/L are approximately the same number in water (about 1:1); seneye.me shows ppm.",
           "temperature_unit": "Unit for the temperature reading. Seneye reports Celsius; Fahrenheit converts the value.",
           "nh4_unit": "Unit for ammonium (NH4). Seneye sends ppb; pick ppm to divide by 1000 so NH4 reads 1:1 with NH3.",
-          "nh4_decimals": "Decimal places for the NH4 reading in ppb, for example 2 shows 52.12 ppb. In ppm mode three more places are added, so 2 shows 0.05212 ppm. The reading itself is rounded, so cards show the same number.",
+          "nh4_decimals": "Decimal places shown for the NH4 reading in ppb, for example 2 shows 52.12 ppb. In ppm mode three more places are added, so 2 shows 0.05212 ppm. Display only: the reading state and history keep Seneye's exact reported number.",
           "spectrum": "Red/green/blue spectrum bars from the seneye.me website (the official API sends no colour data), titled PAR or Lux by the widget that supplied them. The bars are Seneye's reported percentages only — no wavelength data is sent, so no measured spectrum is drawn. On by default for tanks reporting PAR or lux (Home/Pond: lux only). This uses the website login and may break if Seneye changes the site; your other readings are never affected. Pick Off to never log in to the website.",
           "dashboard_readings": "Tick the reading tiles the Seneye card shows, in the order you tick them (shipped-card forms only; built-in graphs follow Dashboard cards shown). Unticking hides the tile only; the sensor, its history graph below the card and its out-of-limits warning stay. Spectrum bars follow the Light spectrum card tick in Dashboard."
         }
@@ -159,7 +161,7 @@
         },
         "data_description": {
           "dashboard_graph_hours": "How many hours the dashboard graphs show: 12, 24 (default), 48 or 72. Applies to reading graphs in every layout, and to the spectrum RGB history when Big spectrum is on. The Grouped 7-day trend graphs do not change.",
-          "dashboard_range_lines": "Which graphs draw the user-limit lines: all graphs (default), water graphs only, or none — built-in graphs and the Seneye card's in-card graph alike. This controls the lines only: hiding them does not turn off the out-of-limits warning, gauges or tile colours (those have their own picks), and your limit settings and tweaked numbers stay. Unconfirmed limits draw grey and judge nothing. Only water readings have lines today, so All and Water draw the same lines for now."
+          "dashboard_range_lines": "Which graphs draw the user-limit lines: all graphs (default) or none — built-in graphs and the Seneye card's in-card graph alike. This controls the lines only: hiding them does not turn off the out-of-limits warning, gauges or tile colours (those have their own picks), and your limit settings and tweaked numbers stay. Unconfirmed limits draw grey and judge nothing. Only water readings have lines."
         }
       },
       "safety": {
@@ -172,6 +174,9 @@
           "graph_ranges": "User-limit lines across the dashboard graphs for temperature, pH, ammonia (NH3) and oxygen (O2). There is no default preset: pick Reef or Freshwater and save to confirm those limits, or Off for no lines. Each line can be tweaked on the tank's device page; picking a different preset resets the tweaks to that preset."
         }
       }
+    },
+    "error": {
+      "invalid_option": "That pick is not one of the offered choices. Pick a listed value and save again."
     }
   },
   "device_automation": {

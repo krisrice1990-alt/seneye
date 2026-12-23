@@ -89,9 +89,9 @@ One device per tank, with the readings your model reports:
 | Lux light red / green / blue + Lux spectrum | Separate Lux-widget spectrum % and bars, only when seneye.me exposes both PAR and Lux widgets for the tank |
 | Status | Connected / Disconnected / unknown when Seneye does not report it, with slide and status attributes |
 | Slide expires / Slide serial / Last reading | Diagnostic; unknown when Seneye does not report them |
-| Slide days left | Diagnostic, only when Seneye reports expiry or days left |
-| Maintenance active | Diagnostic binary sensor, only when Seneye reports a maintenance state |
-| Maintenance ends | Diagnostic, only when Seneye reports a maintenance state |
+| Slide days left | Diagnostic; whole days rounded up, with exact days and source in attributes; unknown when Seneye reports neither expiry nor days left |
+| Maintenance active | Diagnostic binary sensor; unknown (never guessed off) when Seneye reports no maintenance state |
+| Maintenance ends | Diagnostic; unknown when Seneye reports no maintenance state |
 | Maintenance | Switch — turn maintenance mode on/off; state shows unknown until Seneye reports it or the switch is used (duration below) |
 | Activate slide | Text — type the code from a new slide packet to activate it on that tank |
 | Disconnected / Out of water / Wrong slide / Slide expired / Stale readings | Problem binary sensors — on means attention needed, unknown means Seneye did not report it |
@@ -119,8 +119,11 @@ Good to know:
   way. NH4: ppb (default — that is what Seneye sends) or ppm
   (ppb ÷ 1000, so NH4 reads 1:1 with NH3). NH4 rounding is also
   in the options: decimal places in ppb (default 2, so 52.12 ppb;
-  ppm mode adds three places, 0.05212 ppm). The reading itself is
-  rounded, so cards and attributes show the same number.
+  ppm mode adds three places, 0.05212 ppm). That rounding is
+  display only: the sensor state and history keep Seneye's
+  exact reported number. NH3/O2 ppm and mg/L are
+  approximately 1:1 in water, not exactly equal — only the
+  label changes, the number is Seneye's.
   Temperature: °C (default) or °F. pH, light %, lux, PAR and
   Kelvin only come in one unit. If option names show as raw keys
   (like `nh4_unit`) after an update, restart Home Assistant once
@@ -149,6 +152,41 @@ Good to know:
   entity and set it. Allow a few minutes for the device to
   synchronise, same as the Seneye app. The code is sent to Seneye
   once and is not stored.
+- **Standard entities exist from the start.** Each model's
+  normal set (Reef: PAR/Lux/Kelvin, no Light; Home/Pond:
+  Light, no PAR, Lux-only spectrum) is created up front.
+  Anything Seneye has not reported yet is hidden in the
+  registry and unavailable/unknown — never a fake value —
+  and starts reporting when it appears. A hidden entity may
+  stay hidden in the registry after data appears; unhide it
+  on the device page if you want it visible.
+- **No PUR sensor is invented.** Seneye's PC app and Web
+  Server calculate PUR % live, but no cloud payload or
+  seneye.me widget this integration reads has been seen
+  carrying it, so there is nothing honest to show. If a
+  payload ever reports PUR, it appears as "PUR (estimated
+  by Seneye)" in %. The spectrum bars are only Seneye's
+  reported red/green/blue percentages — no reference or
+  pigment-absorption overlays are drawn or presented as
+  measured.
+- **Kelvin 0 means darkness**, not a real 0 K: it shows
+  unknown, with the reason in attributes.
+- **Zero tanks / last tank removed:** a login-proven account
+  with no tanks yet is accepted and keeps retrying until a
+  tank appears (a wrong password still fails as a login
+  error, never as "no tanks"). If the last tank is removed,
+  entities go unavailable rather than being deleted on a
+  possible glitch. A tank missing from two successful polls
+  in a row has its entities/device cleaned up.
+- **Writes are verified, not assumed.** Maintenance and
+  slide activation refresh and check Seneye's real state
+  afterwards; if Seneye accepts but the follow-up poll
+  cannot confirm it, that is said plainly instead of fake
+  success. The Activate slide code field is a password
+  field, and the code is not stored.
+- **Bad option picks error** instead of silently saving a
+  default. Dashboard-only option changes rebuild the
+  dashboard without reloading the whole entry.
 - **Maintenance:** the **Maintenance** switch works like the app
   and seneye.me — on suppresses Seneye email/SMS alerts until
   you turn it off or Seneye's maintenance window ends. The

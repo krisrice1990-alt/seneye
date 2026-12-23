@@ -5,6 +5,21 @@ DOMAIN = "seneye"
 # Keep in step with manifest.json "version".
 VERSION = "0.5.8"
 
+def entry_identity(entry: object) -> str:
+    """Stable identity prefix for device/entity unique ids.
+
+    Normally entry.unique_id. An entry with unique_id None
+    (older/hand-made entries) must not collide with every
+    other such entry under a literal "None_" prefix, so it
+    falls back to its own entry_id until setup assigns a
+    real unique_id.
+    """
+    unique_id = getattr(entry, "unique_id", None)
+    if isinstance(unique_id, str) and unique_id:
+        return unique_id
+    return f"entry-{getattr(entry, 'entry_id', 'unknown')}"
+
+
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"  # noqa: S105 - config key name, not a secret
 
@@ -44,9 +59,10 @@ def validate_poll_interval(value: object) -> int:
         min(MAX_POLL_INTERVAL_MINUTES, minutes),
     )
 
-# NH3/O2 concentration unit. seneye.me shows ppm; mg/L is the
-# same number in water (1 mg/L = 1 ppm), so this only changes the
-# label, never the value. User picks in options.
+# NH3/O2 concentration unit. seneye.me shows ppm; mg/L is
+# approximately the same number in water (1 mg/L ≈ 1 ppm, an
+# approximation that depends on density), so this only changes
+# the label, never the value, and the sensor says so.
 CONF_CONCENTRATION_UNIT = "concentration_unit"
 CONCENTRATION_UNITS = ("ppm", "mg/L")
 DEFAULT_CONCENTRATION_UNIT = "ppm"
@@ -68,9 +84,10 @@ def validate_nh4_unit(value: object) -> str:
     """Return a safe NH4 unit from stored options."""
     return value if value in NH4_UNITS else DEFAULT_NH4_UNIT
 
-# NH4 rounding: decimal places shown in ppb. The value itself is
-# rounded (state and avg/max attributes), not just the display
-# hint, so cards reading the state see the same number. In ppm
+# NH4 rounding: decimal places in the display hint only. The
+# state itself stays exactly as Seneye reported it (raw), so
+# history/automations never lose precision to a display pick.
+# In ppm
 # mode three more places are added (ppm = ppb / 1000), so the
 # default 2 gives 14.49 ppb / 0.01449 ppm, as before.
 CONF_NH4_DECIMALS = "nh4_decimals"
@@ -127,6 +144,8 @@ DASHBOARD_FORM_LABELS = {
 
 def validate_dashboard_form(value: object) -> str:
     """Return a safe dashboard form from stored options."""
+    if isinstance(value, str):
+        value = value.strip().lower()
     return value if value in DASHBOARD_FORMS else DEFAULT_DASHBOARD_FORM
 
 # Graph ranges: user-limit lines drawn across the dashboard
@@ -239,6 +258,8 @@ def validate_graph_ranges(value: object) -> str:
     Never falls back to Reef as a chosen preset: missing or
     corrupt data means nobody confirmed anything.
     """
+    if isinstance(value, str):
+        value = value.strip().lower()
     return value if value in GRAPH_RANGE_CHOICES else DEFAULT_GRAPH_RANGES
 
 
@@ -532,6 +553,8 @@ DASHBOARD_CARD_ORDER_LABELS = {
 
 def validate_dashboard_card_order(value: object) -> str:
     """Return a safe card-order pick from stored options."""
+    if isinstance(value, str):
+        value = value.strip().lower()
     return (
         value
         if value in DASHBOARD_CARD_ORDERS
@@ -570,20 +593,25 @@ def validate_dashboard_header(value: object) -> str:
 # Dashboard overlay only: the limit line sensors and the
 # tweakable number settings are never deleted by this pick
 # (Graph ranges Off above is what removes those). Only water
-# readings have range lines today, so "all" and "water" draw
-# the same lines until a light line exists.
+# readings have range lines, so there is no separate "water"
+# pick: it drew exactly the same lines as "all" (a no-op
+# choice). A stored "water" from older versions reads as
+# "all", which is what it always drew.
 CONF_DASHBOARD_RANGE_LINES = "dashboard_range_lines"
-DASHBOARD_RANGE_LINE_CHOICES = ("all", "water", "none")
+DASHBOARD_RANGE_LINE_CHOICES = ("all", "none")
 DEFAULT_DASHBOARD_RANGE_LINES = "all"
 DASHBOARD_RANGE_LINE_LABELS = {
     "all": "All graphs",
-    "water": "Water graphs only",
     "none": "None (hide lines, keep settings)",
 }
 
 
 def validate_dashboard_range_lines(value: object) -> str:
     """Return a safe limit-line overlay pick from stored options."""
+    if isinstance(value, str):
+        value = value.strip().lower()
+    if value == "water":  # removed no-op pick; drew as "all"
+        return "all"
     return (
         value
         if value in DASHBOARD_RANGE_LINE_CHOICES
@@ -721,6 +749,8 @@ DASHBOARD_THEME_LABELS = {
 
 def validate_dashboard_theme(value: object) -> str:
     """Return a safe card theme pick from stored options."""
+    if isinstance(value, str):
+        value = value.strip().lower()
     return value if value in DASHBOARD_THEMES else DEFAULT_DASHBOARD_THEME
 
 
@@ -740,6 +770,8 @@ DASHBOARD_PRESET_LABELS = {
 
 def validate_dashboard_preset(value: object) -> str:
     """Return a safe card preset pick from stored options."""
+    if isinstance(value, str):
+        value = value.strip().lower()
     return value if value in DASHBOARD_PRESETS else DEFAULT_DASHBOARD_PRESET
 
 
@@ -765,8 +797,27 @@ DASHBOARD_LANGUAGE_LABELS = {
 }
 
 
+_LANGUAGE_NAMES = {
+    "english": "en", "spanish": "es", "español": "es",
+    "french": "fr", "français": "fr", "german": "de",
+    "deutsch": "de", "italian": "it", "italiano": "it",
+    "portuguese": "pt", "português": "pt", "dutch": "nl",
+    "nederlands": "nl", "polish": "pl", "polski": "pl",
+    "japanese": "ja", "chinese": "zh",
+}
+
+
 def validate_dashboard_language(value: object) -> str:
-    """Return a safe card language pick from stored options."""
+    """Return a safe card language pick from stored options.
+
+    Capitalised ("EN"), regional ("en-GB") and named
+    ("English") picks from hand-edited storage/YAML are
+    honoured instead of silently falling back to English.
+    """
+    if isinstance(value, str):
+        text = value.strip().lower()
+        text = _LANGUAGE_NAMES.get(text, text.split("-")[0])
+        value = text
     return (
         value
         if value in DASHBOARD_LANGUAGES
@@ -786,6 +837,8 @@ DASHBOARD_TILE_SIZE_LABELS = {
 
 def validate_dashboard_tile_size(value: object) -> str:
     """Return a safe tile-size pick from stored options."""
+    if isinstance(value, str):
+        value = value.strip().lower()
     return (
         value
         if value in DASHBOARD_TILE_SIZES
@@ -809,6 +862,8 @@ DASHBOARD_CARD_LOOK_LABELS = {
 
 def validate_dashboard_card_look(value: object) -> str:
     """Return a safe card-look pick from stored options."""
+    if isinstance(value, str):
+        value = value.strip().lower()
     return (
         value
         if value in DASHBOARD_CARD_LOOKS
@@ -827,6 +882,8 @@ DASHBOARD_LAYOUT_LABELS = {
 
 def validate_dashboard_layout(value: object) -> str:
     """Return a safe card layout pick from stored options."""
+    if isinstance(value, str):
+        value = value.strip().lower()
     return value if value in DASHBOARD_LAYOUTS else DEFAULT_DASHBOARD_LAYOUT
 
 
@@ -852,6 +909,8 @@ DASHBOARD_CARD_SET_LABELS = {
 
 def validate_dashboard_card_set(value: object) -> str:
     """Return a safe card-set pick from stored options."""
+    if isinstance(value, str):
+        value = value.strip().lower()
     return (
         value
         if value in DASHBOARD_CARD_SETS
@@ -895,8 +954,9 @@ def effective_dashboard_form(options: dict | None) -> str:
     )
 
 
-# Tank photo header URL. Empty = no photo. Only http(s) URLs
-# are kept, matching what the card will actually load.
+# Tank photo header URL. Empty = no photo. http(s) URLs and
+# Home Assistant /local/ paths (www folder) are kept,
+# matching what the card will actually load.
 CONF_DASHBOARD_PHOTO = "dashboard_photo"
 DEFAULT_DASHBOARD_PHOTO = ""
 
@@ -906,7 +966,9 @@ def validate_dashboard_photo(value: object) -> str:
     if not isinstance(value, str):
         return DEFAULT_DASHBOARD_PHOTO
     text = value.strip()
-    if text.lower().startswith(("http://", "https://")) and " " not in text:
+    if " " in text or '"' in text or "'" in text:
+        return DEFAULT_DASHBOARD_PHOTO
+    if text.lower().startswith(("http://", "https://", "/local/")):
         return text
     return DEFAULT_DASHBOARD_PHOTO
 

@@ -8,8 +8,12 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+import logging
+
 from .api import SeneyeDevice
-from .const import DOMAIN
+from .const import DOMAIN, entry_identity
+
+_LOGGER = logging.getLogger(__name__)
 from .coordinator import SeneyeCoordinator
 
 
@@ -27,10 +31,11 @@ class SeneyeEntity(CoordinatorEntity[SeneyeCoordinator]):
     ) -> None:
         super().__init__(coordinator)
         self._device_id = device_id
-        self._attr_unique_id = f"{entry.unique_id}_{device_id}_{key}"
-        device = coordinator.data.get(device_id)
+        identity = entry_identity(entry)
+        self._attr_unique_id = f"{identity}_{device_id}_{key}"
+        device = (coordinator.data or {}).get(device_id)
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{entry.unique_id}_{device_id}")},
+            identifiers={(DOMAIN, f"{identity}_{device_id}")},
             name=device.description if device else "Seneye",
             manufacturer="Seneye",
             model=device.model if device else "Seneye",
@@ -65,12 +70,39 @@ def async_add_discovered_entities(
     def _add_new() -> None:
         new_entities = []
         for device in (coordinator.data or {}).values():
-            for entity in build_entities(device):
-                if entity.unique_id not in known:
-                    known.add(entity.unique_id)
+            try:
+                built = build_entities(device)
+            except Exception:  # one tank must not block the rest
+                _LOGGER.warning(
+                    "Seneye entity build failed for one tank; "
+                    "other tanks unaffected",
+                    exc_info=True,
+                )
+                continue
+            for entity in built:
+                # Dedupe within the batch too: known is only
+                # updated after a successful add.
+                if entity.unique_id not in known and all(
+                    entity.unique_id != other.unique_id
+                    for other in new_entities
+                ):
                     new_entities.append(entity)
-        if new_entities:
+        if not new_entities:
+            return
+        try:
             async_add_entities(new_entities)
+        except Exception:
+            # Not marked known: the next coordinator update
+            # retries instead of the entities being lost
+            # until a reload.
+            _LOGGER.warning(
+                "Seneye entity add failed; will retry on the "
+                "next poll",
+                exc_info=True,
+            )
+            return
+        # Mark known only after a successful add.
+        known.update(entity.unique_id for entity in new_entities)
 
     _add_new()
     entry.async_on_unload(coordinator.async_add_listener(_add_new))

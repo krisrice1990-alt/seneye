@@ -36,49 +36,36 @@ async def async_setup_entry(
         return
 
     def build(device: SeneyeDevice) -> list[ImageEntity]:
-        # Only once spectrum data was actually found for the tank;
-        # appears on a later poll when the website fetch lands.
-        # Home/Pond spectrum is Lux only; Reef may show PAR
-        # and/or Lux, each titled by its source widget.
+        # Spectrum bar pictures created up front from the
+        # model when the option is on: Reef/unknown get the
+        # primary plus distinct Lux picture; Home/Pond Lux
+        # only (never PAR). Hidden/unavailable until a fresh
+        # point for that widget exists.
         home_pond = device.type_code in ("1", "2")
-        if home_pond:
-            if "lux" not in device.readings:
-                return []
-        elif (
-            "par" not in device.readings
-            and "lux" not in device.readings
-        ):
-            return []
         spectrum = (getattr(coordinator, "spectrum", None) or {}).get(
             device.device_id
         )
-        if spectrum is None or not spectrum.has_channel():
-            return []
-        if home_pond and spectrum.source != "lux":
-            return []
-        images = [
-            SeneyeSpectrumImage(
-                hass, coordinator, entry, device.device_id
-            )
-        ]
-        # Distinct Lux bars only when a separate LUX widget
-        # reading exists on a model that may show both; never
-        # a duplicate of the primary.
-        lux_reading = getattr(spectrum, "lux_reading", None)
+        primary = SeneyeSpectrumImage(
+            hass, coordinator, entry, device.device_id
+        )
         if (
-            lux_reading is not None
-            and lux_reading.has_channel()
-            and not home_pond
+            spectrum is None
+            or not spectrum.has_channel()
+            or (home_pond and spectrum.source != "lux")
         ):
-            images.append(
-                SeneyeSpectrumImage(
-                    hass,
-                    coordinator,
-                    entry,
-                    device.device_id,
-                    lux=True,
-                )
+            primary._attr_entity_registry_visible_default = False
+        images = [primary]
+        if not home_pond:
+            lux = SeneyeSpectrumImage(
+                hass, coordinator, entry, device.device_id, lux=True
             )
+            lux_reading = (
+                getattr(spectrum, "lux_reading", None)
+                if spectrum is not None else None
+            )
+            if lux_reading is None or not lux_reading.has_channel():
+                lux._attr_entity_registry_visible_default = False
+            images.append(lux)
         return images
 
     async_add_discovered_entities(entry, coordinator, async_add_entities, build)
@@ -169,6 +156,8 @@ class SeneyeSpectrumImage(SeneyeEntity, ImageEntity):
             or device.out_of_water is True
             or device.is_stale() is True
         ):
+            return False
+        if device.type_code in ("1", "2") and spectrum.source != "lux":
             return False
         return spectrum.has_channel() and spectrum_is_fresh(spectrum)
 

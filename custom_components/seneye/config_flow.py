@@ -186,11 +186,19 @@ def _prune_reservations(now: float | None = None) -> None:
             _ACCOUNT_RESERVATIONS.pop(email, None)
 
 
-def _reserve_account(email: str) -> str | None:
-    """Reserve an account for validation; return owner token or None."""
+def _reserve_account(
+    email: str, *, takeover: bool = False
+) -> str | None:
+    """Reserve an account for validation; return owner token or None.
+
+    ``takeover`` is for reauth/reconfigure of an entry that
+    already exists for this email: a leftover create-flow
+    reservation (bridging entry visibility) must not block
+    the existing entry's own flow forever.
+    """
     _prune_reservations()
     normalized = normalize_email(email)
-    if normalized in _ACCOUNT_RESERVATIONS:
+    if normalized in _ACCOUNT_RESERVATIONS and not takeover:
         return None
     token = uuid.uuid4().hex
     _ACCOUNT_RESERVATIONS[normalized] = (
@@ -229,7 +237,17 @@ async def _async_validate(
     except SeneyeAuthError:
         return 0, "invalid_auth"
     except SeneyeNoDevicesError:
-        return 0, "no_devices"
+        # Zero-tank account, login proven (an auth rejection
+        # anywhere beats empty in api.py). Safest honest
+        # path (flagged decision): accept the entry; setup
+        # retries until a tank appears, and a last tank
+        # removed never deletes the entry/entities on a
+        # possible glitch. Never fake a device.
+        _LOGGER.warning(
+            "Seneye account has no devices yet; the entry "
+            "will keep retrying until a monitor is added"
+        )
+        return 0, None
     except SeneyeInvalidResponseError:
         return 0, "invalid_response"
     except SeneyeConnectionError:
@@ -240,6 +258,24 @@ async def _async_validate(
         client.connection_method,
     )
     return len(devices), None
+
+
+def _credential_errors(
+    email: str, password: str, *, password_required: bool = True
+) -> dict[str, str]:
+    """Field errors for empty/malformed credentials.
+
+    An empty email/password is a form mistake, never
+    "invalid auth" from a pointless cloud request.
+    """
+    errors: dict[str, str] = {}
+    if not email or "@" not in email or " " in email or (
+        email.startswith("@") or email.endswith("@")
+    ):
+        errors[CONF_EMAIL] = "invalid_email"
+    if password_required and not password:
+        errors[CONF_PASSWORD] = "empty_password"
+    return errors
 
 
 def _account_schema(
@@ -473,12 +509,16 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors={"base": error},
             )
         _refresh_account(email, reservation)
-        # Reuse the saved entry identity so devices, entities and
-        # their customizations line up with the deleted entry.
-        await self.async_set_unique_id(
-            snapshot.get("unique_id") or uuid.uuid4().hex
-        )
-        self._abort_if_unique_id_configured()
+        try:
+            # Reuse the saved entry identity so devices,
+            # entities and customizations line up.
+            await self.async_set_unique_id(
+                snapshot.get("unique_id") or uuid.uuid4().hex
+            )
+            self._abort_if_unique_id_configured()
+        except Exception:
+            _release_account(email, reservation)
+            raise
         return self.async_create_entry(
             title=snapshot.get("title") or account_label(email),
             data=data,
@@ -498,6 +538,13 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             email = str(user_input.get(CONF_EMAIL, "")).strip()
             password = str(user_input.get(CONF_PASSWORD, ""))
+            errors = _credential_errors(email, password)
+            if errors:
+                return self.async_show_form(
+                    step_id="user",
+                    data_schema=_account_schema(email=email or None),
+                    errors=errors,
+                )
             if self._duplicate_entry(email) is not None:
                 return self.async_abort(reason="already_configured")
             reservation = _reserve_account(email)
@@ -523,10 +570,15 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
                     data = copy.deepcopy(pending["data"])
                     data[CONF_EMAIL] = email
                     data[CONF_PASSWORD] = password
-                    await self.async_set_unique_id(
-                        pending.get("unique_id") or uuid.uuid4().hex
-                    )
-                    self._abort_if_unique_id_configured()
+                    try:
+                        await self.async_set_unique_id(
+                            pending.get("unique_id")
+                            or uuid.uuid4().hex
+                        )
+                        self._abort_if_unique_id_configured()
+                    except Exception:
+                        _release_account(email, reservation)
+                        raise
                     return self.async_create_entry(
                         title=pending.get("title") or account_label(email),
                         data=data,
@@ -534,8 +586,12 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
                     )
                 # Random identity: email can later change in
                 # reconfigure without orphaning devices/entities.
-                await self.async_set_unique_id(uuid.uuid4().hex)
-                self._abort_if_unique_id_configured()
+                try:
+                    await self.async_set_unique_id(uuid.uuid4().hex)
+                    self._abort_if_unique_id_configured()
+                except Exception:
+                    _release_account(email, reservation)
+                    raise
                 return self.async_create_entry(
                     title=account_label(email),
                     data={CONF_EMAIL: email, CONF_PASSWORD: password},
@@ -561,6 +617,16 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
             password = str(user_input.get(CONF_PASSWORD, ""))
             if not password:
                 password = str(entry.data.get(CONF_PASSWORD, ""))
+            errors = _credential_errors(email, password)
+            if errors:
+                return self.async_show_form(
+                    step_id="reconfigure",
+                    data_schema=_account_schema(
+                        email=email or current_email,
+                        password_required=False,
+                    ),
+                    errors=errors,
+                )
             if (
                 self._duplicate_entry(
                     email, exclude_entry_id=entry.entry_id
@@ -571,11 +637,14 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
             same_account = normalize_email(email) == normalize_email(
                 current_email
             )
-            reservation: str | None = None
-            if not same_account:
-                reservation = _reserve_account(email)
-                if reservation is None:
-                    return self.async_abort(reason="already_configured")
+            # Reserve even for the same account, so another
+            # entry cannot reconfigure onto this email at the
+            # same moment; takeover only for our own email.
+            reservation = _reserve_account(
+                email, takeover=same_account
+            )
+            if reservation is None:
+                return self.async_abort(reason="already_configured")
             try:
                 _count, error = await _async_validate(
                     self.hass, email, password
@@ -601,18 +670,28 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
                             "Could not delete the old Seneye "
                             "settings backup after the email change"
                         )
-                # Deliberately do not touch entry.unique_id: device
-                # and entity unique IDs derive from it.
-                await self._async_update_entry_once(
-                    entry,
-                    data={
-                        **entry.data,
-                        CONF_EMAIL: email,
-                        CONF_PASSWORD: password,
-                    },
-                    title=account_label(email),
+                # Deliberately do not touch entry.unique_id:
+                # device/entity unique IDs derive from it.
+                # A different account's tanks replace the old
+                # ones; tanks absent from two successful polls
+                # are cleaned from the registries (coordinator),
+                # warned about in the form description.
+                try:
+                    await self._async_update_entry_once(
+                        entry,
+                        data={
+                            **entry.data,
+                            CONF_EMAIL: email,
+                            CONF_PASSWORD: password,
+                        },
+                        title=account_label(email),
+                    )
+                except Exception:
+                    _release_account(email, reservation)
+                    raise
+                return self.async_abort(
+                    reason="reconfigure_successful"
                 )
-                return self.async_abort(reason="reconfigure_successful")
             _release_account(email, reservation)
             errors["base"] = error
 
@@ -638,14 +717,39 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             email = str(entry.data.get(CONF_EMAIL, ""))
             password = str(user_input.get(CONF_PASSWORD, ""))
-            _count, error = await _async_validate(self.hass, email, password)
-            if error is None:
-                await self._async_update_entry_once(
-                    entry,
-                    data={**entry.data, CONF_PASSWORD: password},
+            if not password:
+                errors[CONF_PASSWORD] = "empty_password"
+            else:
+                # Reserve our own account (takeover) so a
+                # concurrent flow cannot race the update.
+                reservation = _reserve_account(
+                    email, takeover=True
                 )
-                return self.async_abort(reason="reauth_successful")
-            errors["base"] = error
+                try:
+                    _count, error = await _async_validate(
+                        self.hass, email, password
+                    )
+                except Exception:
+                    _release_account(email, reservation)
+                    raise
+                if error is None:
+                    _refresh_account(email, reservation)
+                    try:
+                        await self._async_update_entry_once(
+                            entry,
+                            data={
+                                **entry.data,
+                                CONF_PASSWORD: password,
+                            },
+                        )
+                    except Exception:
+                        _release_account(email, reservation)
+                        raise
+                    return self.async_abort(
+                        reason="reauth_successful"
+                    )
+                _release_account(email, reservation)
+                errors["base"] = error
 
         return self.async_show_form(
             step_id="reauth_confirm",
@@ -686,6 +790,43 @@ def _select(options, labels=None, *, multiple=False, mode=None):
     )
 
 
+def _invalid_option_picks(
+    user_input: dict[str, Any],
+    spec: dict[str, Any],
+) -> dict[str, str]:
+    """Field errors for picks outside the offered choices.
+
+    Stored corrupt data still recovers to defaults on
+    display, but a submitted invalid pick must surface as
+    an error, never silently save a different default.
+    Spec value: allowed iterable, "bool", "list:<allowed>"
+    via tuple ("list", allowed), or a validator callable
+    returning True when acceptable.
+    """
+    errors: dict[str, str] = {}
+    for key, rule in spec.items():
+        if key not in user_input:
+            continue
+        value = user_input.get(key)
+        ok = True
+        if rule == "bool":
+            ok = isinstance(value, bool)
+        elif isinstance(rule, tuple) and rule and rule[0] == "list":
+            ok = isinstance(value, (list, tuple)) and all(
+                item in rule[1] for item in value
+            )
+        elif callable(rule):
+            ok = bool(rule(value))
+        else:
+            ok = value in rule or (
+                isinstance(value, str)
+                and value.strip().lower() in rule
+            )
+        if not ok:
+            errors[key] = "invalid_option"
+    return errors
+
+
 class SeneyeOptionsFlow(OptionsFlow):
     """Sectioned options, set up like Home Assistant itself.
 
@@ -701,6 +842,12 @@ class SeneyeOptionsFlow(OptionsFlow):
 
     def __init__(self, config_entry: ConfigEntry) -> None:
         self._seneye_entry = config_entry
+
+    def _take_pending_option_errors(self):
+        """Show invalid-pick errors once, then forget them."""
+        errors = getattr(self, "_pending_option_errors", {})
+        self._pending_option_errors = {}
+        return errors
 
     @property
     def _options(self) -> dict[str, Any]:
@@ -739,6 +886,16 @@ class SeneyeOptionsFlow(OptionsFlow):
             CONF_DASHBOARD_BIG_SPECTRUM,
         )
         if user_input is not None:
+            errors = _invalid_option_picks(user_input, {
+                CONF_DASHBOARD_FORM: DASHBOARD_FORMS,
+                CONF_DASHBOARD_CARDS: ("list", DASHBOARD_CARD_KEYS),
+                CONF_DASHBOARD_CARD_ORDER: DASHBOARD_CARD_ORDERS,
+                CONF_DASHBOARD_HEADER: "bool",
+                **{key: "bool" for key in toggles},
+            })
+            if errors:
+                self._pending_option_errors = errors
+                return await self.async_step_dashboard(None)
             form = validate_dashboard_form(
                 user_input.get(CONF_DASHBOARD_FORM)
             )
@@ -786,6 +943,7 @@ class SeneyeOptionsFlow(OptionsFlow):
         options = self._options
         return self.async_show_form(
             step_id="dashboard",
+            errors=self._take_pending_option_errors(),
             data_schema=vol.Schema({
                 vol.Required(
                     CONF_DASHBOARD_FORM,
@@ -832,6 +990,38 @@ class SeneyeOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Seneye card appearance: colour, theme, preset, words."""
         if user_input is not None:
+            errors = _invalid_option_picks(user_input, {
+                CONF_DASHBOARD_CARD_SET: DASHBOARD_CARD_SETS,
+                CONF_DASHBOARD_ACCENT_MODE: DASHBOARD_ACCENT_MODES,
+                CONF_DASHBOARD_THEME: DASHBOARD_THEMES,
+                CONF_DASHBOARD_PRESET: DASHBOARD_PRESETS,
+                CONF_DASHBOARD_LANGUAGE: lambda v: (
+                    validate_dashboard_language(v)
+                    == str(v).strip().lower().split("-")[0]
+                    or str(v).strip().lower()
+                    in ("english", "spanish", "french", "german",
+                        "italian", "portuguese", "dutch",
+                        "polish", "japanese", "chinese")
+                ),
+                CONF_DASHBOARD_TILE_SIZE: DASHBOARD_TILE_SIZES,
+                CONF_DASHBOARD_CARD_LOOK: DASHBOARD_CARD_LOOKS,
+                CONF_DASHBOARD_LAYOUT: DASHBOARD_LAYOUTS,
+                CONF_DASHBOARD_PHOTO: lambda v: (
+                    not v or validate_dashboard_photo(v) == v.strip()
+                ),
+                CONF_DASHBOARD_BUTTONS: "bool",
+                CONF_DASHBOARD_FEED_ENTITY: lambda v: (
+                    not v
+                    or validate_dashboard_feed_entity(v)
+                    == str(v).strip().lower()
+                ),
+                CONF_DASHBOARD_ACCENT: lambda v: (
+                    validate_dashboard_accent(v) != ""
+                ),
+            })
+            if errors:
+                self._pending_option_errors = errors
+                return await self.async_step_card_look(None)
             card_set = validate_dashboard_card_set(
                 user_input.get(CONF_DASHBOARD_CARD_SET)
             )
@@ -908,6 +1098,7 @@ class SeneyeOptionsFlow(OptionsFlow):
         )
         return self.async_show_form(
             step_id="card_look",
+            errors=self._take_pending_option_errors(),
             data_schema=vol.Schema({
                 vol.Required(
                     CONF_DASHBOARD_CARD_SET,
@@ -1007,6 +1198,27 @@ class SeneyeOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Units, rounding, spectrum fetch and card tiles."""
         if user_input is not None:
+            errors = _invalid_option_picks(user_input, {
+                "poll_interval_minutes": lambda v: (
+                    isinstance(v, (int, float))
+                    and not isinstance(v, bool)
+                    and MIN_POLL_INTERVAL_MINUTES <= v
+                    <= MAX_POLL_INTERVAL_MINUTES
+                ),
+                CONF_CONCENTRATION_UNIT: CONCENTRATION_UNITS,
+                CONF_TEMPERATURE_UNIT: TEMPERATURE_UNITS,
+                CONF_NH4_UNIT: NH4_UNITS,
+                CONF_NH4_DECIMALS: lambda v: (
+                    str(v) in [str(c) for c in NH4_DECIMAL_CHOICES]
+                ),
+                CONF_SPECTRUM: "bool",
+                CONF_DASHBOARD_READINGS: (
+                    "list", DASHBOARD_READING_KEYS
+                ),
+            })
+            if errors:
+                self._pending_option_errors = errors
+                return await self.async_step_readings(None)
             return self._save({
                 "poll_interval_minutes": validate_poll_interval(
                     user_input.get("poll_interval_minutes")
@@ -1035,6 +1247,7 @@ class SeneyeOptionsFlow(OptionsFlow):
         options = self._options
         return self.async_show_form(
             step_id="readings",
+            errors=self._take_pending_option_errors(),
             data_schema=vol.Schema({
                 vol.Required(
                     "poll_interval_minutes",
@@ -1102,6 +1315,19 @@ class SeneyeOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """History graph window and safe-line overlay."""
         if user_input is not None:
+            errors = _invalid_option_picks(user_input, {
+                CONF_DASHBOARD_GRAPH_HOURS: lambda v: (
+                    str(v) in [
+                        str(c)
+                        for c in DASHBOARD_GRAPH_HOUR_CHOICES
+                    ]
+                ),
+                CONF_DASHBOARD_RANGE_LINES:
+                    DASHBOARD_RANGE_LINE_CHOICES,
+            })
+            if errors:
+                self._pending_option_errors = errors
+                return await self.async_step_graphs(None)
             return self._save({
                 CONF_DASHBOARD_GRAPH_HOURS: (
                     validate_dashboard_graph_hours(
@@ -1117,6 +1343,7 @@ class SeneyeOptionsFlow(OptionsFlow):
         options = self._options
         return self.async_show_form(
             step_id="graphs",
+            errors=self._take_pending_option_errors(),
             data_schema=vol.Schema({
                 vol.Required(
                     CONF_DASHBOARD_GRAPH_HOURS,
@@ -1154,6 +1381,12 @@ class SeneyeOptionsFlow(OptionsFlow):
         different preset resets the tweaks.
         """
         if user_input is not None:
+            errors = _invalid_option_picks(user_input, {
+                CONF_GRAPH_RANGES: GRAPH_RANGE_CHOICES,
+            })
+            if errors:
+                self._pending_option_errors = errors
+                return await self.async_step_safety(None)
             picked = validate_graph_ranges(
                 user_input.get(CONF_GRAPH_RANGES)
             )
@@ -1182,6 +1415,7 @@ class SeneyeOptionsFlow(OptionsFlow):
         )
         return self.async_show_form(
             step_id="safety",
+            errors=self._take_pending_option_errors(),
             data_schema=vol.Schema({
                 vol.Required(
                     CONF_GRAPH_RANGES,

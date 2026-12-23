@@ -18,10 +18,10 @@ from typing import Any
 
 try:  # Normal package imports inside Home Assistant.
     from .api import scrub_secrets
-    from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
+    from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN, VERSION
 except ImportError:  # pragma: no cover - standalone unit tests load by path
     from api import scrub_secrets  # type: ignore[no-redef]
-    from const import CONF_EMAIL, CONF_PASSWORD, DOMAIN  # type: ignore[no-redef]
+    from const import CONF_EMAIL, CONF_PASSWORD, DOMAIN, VERSION  # type: ignore[no-redef]
 
 try:  # Home Assistant is present in production, absent in unit tests.
     from homeassistant.config_entries import ConfigEntry
@@ -167,13 +167,15 @@ async def async_get_config_entry_diagnostics(
     coordinator = getattr(entry, "runtime_data", None)
     snapshot = coordinator.debug_snapshot() if coordinator is not None else {}
 
-    version = "unknown"
+    # Fall back to the shipped const.VERSION, never a bare
+    # "unknown" when the integration knows its own version.
+    version = VERSION
     if async_get_integration is not None:
         try:
             integration = await async_get_integration(hass, DOMAIN)
-            version = str(integration.version or "unknown")
+            version = str(integration.version or VERSION)
         except Exception:  # diagnostics must never fail over a version
-            version = "unknown"
+            version = VERSION
 
     # Backup presence only: count + this account, never contents.
     backup_count: int | None = None

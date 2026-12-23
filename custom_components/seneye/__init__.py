@@ -10,6 +10,7 @@ Seneye routes are fetched and merged field-by-field (api.py).
 from __future__ import annotations
 
 import logging
+import uuid
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.exceptions import ConfigEntryError
@@ -82,6 +83,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # No-op after the first call; covers entry setups that run
     # without async_setup having registered the card.
     await async_register_card(hass)
+    if not getattr(entry, "unique_id", None):
+        # Older/hand-made entry with no identity: assign one
+        # now so its devices/entities can never collide with
+        # another identity-less entry under "None_".
+        try:
+            hass.config_entries.async_update_entry(
+                entry, unique_id=uuid.uuid4().hex
+            )
+        except Exception:
+            _LOGGER.warning(
+                "Could not assign a Seneye entry identity; "
+                "using the entry id instead"
+            )
     email = entry.data.get(CONF_EMAIL)
     password = entry.data.get(CONF_PASSWORD)
     if not isinstance(email, str) or not email.strip() or not isinstance(
@@ -126,24 +140,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         web_client=web_client,
     )
 
-    # Close the website session even if setup fails below.
-    entry.async_on_unload(coordinator.async_close)
-    # Raises ConfigEntryNotReady if the cloud is unreachable at
-    # startup (HA retries), ConfigEntryAuthFailed if the login is
-    # rejected (HA asks the user to re-enter it).
-    await coordinator.async_config_entry_first_refresh()
+    # Partial-setup cleanup: any failure below closes the
+    # coordinator (single close path) and clears runtime
+    # data, so no website session or spectrum task leaks and
+    # a later reauth/reconfigure does not mistake a removed
+    # update listener for a live one.
+    try:
+        # Raises ConfigEntryNotReady if the cloud is
+        # unreachable at startup (HA retries),
+        # ConfigEntryAuthFailed if the login is rejected.
+        await coordinator.async_config_entry_first_refresh()
+        entry.runtime_data = coordinator
 
-    entry.runtime_data = coordinator
+        def _clear_runtime_data() -> None:
+            entry.runtime_data = None
 
-    def _clear_runtime_data() -> None:
-        # Also runs when setup fails after this point, so a later
-        # reauth/reconfigure does not mistake a removed update
-        # listener for a live one.
+        entry.async_on_unload(_clear_runtime_data)
+        entry.async_on_unload(
+            entry.add_update_listener(_async_update_listener)
+        )
+        await hass.config_entries.async_forward_entry_setups(
+            entry, PLATFORMS
+        )
+    except Exception:
         entry.runtime_data = None
-
-    entry.async_on_unload(_clear_runtime_data)
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+        await coordinator.async_close()
+        raise
     # Build/update the picked dashboard form in the sidebar. Fully
     # guarded inside: a dashboard failure never breaks the sensors.
     async_schedule_dashboard_sync(hass, entry, coordinator)
@@ -156,21 +178,65 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
+# Options that change entities/polling and need a reload.
+# Dashboard-only picks (form, cards, look, graphs, banner...)
+# only rebuild the generated dashboard: reloading the whole
+# entry for them dropped every entity for nothing.
+_RELOAD_OPTION_KEYS = frozenset({
+    "poll_interval_minutes",
+    "concentration_unit",
+    "temperature_unit",
+    "nh4_unit",
+    "nh4_decimals",
+    "spectrum",
+    "graph_ranges",
+    "graph_ranges_confirmed",
+})
+
+
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload the entry when options (poll interval) change."""
+    """Reload only when an option that needs it changed."""
+    coordinator = getattr(entry, "runtime_data", None)
+    previous = getattr(coordinator, "options_snapshot", None)
+    current = dict(entry.options)
+    if coordinator is not None and isinstance(previous, dict):
+        changed = {
+            key
+            for key in set(previous) | set(current)
+            if previous.get(key) != current.get(key)
+        }
+        coordinator.options_snapshot = current
+        if not (changed & _RELOAD_OPTION_KEYS):
+            # Dashboard-only change: rebuild the dashboard,
+            # entities and polling carry on untouched.
+            async_schedule_dashboard_sync(hass, entry, coordinator)
+            return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a config entry."""
+    """Unload a config entry.
+
+    A failed platform unload leaves entities live, so the
+    coordinator must NOT be closed under them: report the
+    failure and keep everything running. Only a successful
+    unload closes the coordinator (single close path).
+    """
     _LOGGER.debug("Unloading Seneye")
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unload_ok = await hass.config_entries.async_unload_platforms(
+        entry, PLATFORMS
+    )
+    if not unload_ok:
+        _LOGGER.warning(
+            "Seneye platform unload failed; keeping the "
+            "coordinator running for the live entities"
+        )
+        return False
     coordinator = getattr(entry, "runtime_data", None)
     if coordinator is not None:
         await coordinator.async_close()
-    if unload_ok:
-        entry.runtime_data = None
-    return unload_ok
+    entry.runtime_data = None
+    return True
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

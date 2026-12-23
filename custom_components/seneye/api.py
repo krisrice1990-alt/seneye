@@ -179,7 +179,42 @@ READING_RANGES: dict[str, tuple[float, float]] = {
     "par": (0.0, 10_000.0),
     # 0 is reported in darkness; lit values are thousands of kelvin.
     "kelvin": (0.0, 30_000.0),
+    # PUR % is calculated by Seneye's PC app / web server;
+    # no cloud payload or seneye.me widget seen by this
+    # integration carries it. If a payload ever reports it,
+    # it is kept (generic path) and labelled estimated.
+    "pur": (0.0, 100.0),
 }
+
+
+# Entity keys the integration itself owns. A generic reading
+# Seneye reports under one of these names (or a *_setting
+# limit-setting name) is namespaced reading_<key> so it can
+# never collide with, or hijack, the real entity's unique id.
+RESERVED_READING_KEYS = frozenset({
+    "status", "slide_expires", "slide_serial", "slide_days_left",
+    "last_reading", "maintenance_active", "maintenance_ends",
+    "maintenance_switch", "activate_slide", "disconnected",
+    "out_of_water", "wrong_slide", "slide_expired",
+    "stale_readings", "light_red", "light_green", "light_blue",
+    "lux_light_red", "lux_light_green", "lux_light_blue",
+    "spectrum_curve", "lux_spectrum_curve",
+    "temperature_safe_min", "temperature_safe_max",
+    "ph_safe_min", "ph_safe_max", "nh3_safe_max", "o2_safe_min",
+})
+
+# One warning per distinct parse problem per run: a corrupt
+# field must be logged, not silently None, but a 5-minute poll
+# must not spam the same line forever.
+_LOGGED_PARSE_PROBLEMS: set[str] = set()
+
+
+def _log_parse_problem(problem: str) -> None:
+    if problem in _LOGGED_PARSE_PROBLEMS:
+        return
+    if len(_LOGGED_PARSE_PROBLEMS) < 200:
+        _LOGGED_PARSE_PROBLEMS.add(problem)
+    _LOGGER.warning("Seneye payload: %s", problem)
 
 
 class SeneyeError(Exception):
@@ -216,6 +251,9 @@ class SlideActivation:
 
     slide_serial: str | None = None
     slide_expires: datetime | None = None
+    # True only when a follow-up poll showed the new slide;
+    # None = accepted by Seneye, not yet confirmed by poll.
+    confirmed: bool | None = None
 
 
 @dataclass
@@ -356,7 +394,11 @@ def _get(raw: Any, *names: str) -> Any:
     """Case-insensitive dict lookup; first matching name wins."""
     if not isinstance(raw, dict):
         return None
-    lowered = {str(key).lower(): value for key, value in raw.items()}
+    lowered: dict[str, Any] = {}
+    for key, value in raw.items():
+        # First spelling wins: a later case-variant key must
+        # not silently overwrite the first reported value.
+        lowered.setdefault(str(key).lower(), value)
     for name in names:
         if name.lower() in lowered:
             return lowered[name.lower()]
@@ -366,8 +408,18 @@ def _get(raw: Any, *names: str) -> Any:
 def _to_float(value: Any) -> float | None:
     if isinstance(value, bool) or value is None:
         return None
-    if isinstance(value, str) and not value.strip():
-        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        # Decimal comma ("8,12") and a trailing unit
+        # ("25.0 °C", "12%") are real Seneye/locale shapes;
+        # parse the number instead of dropping the reading.
+        text = re.sub(r"\s*(?:°[CF]|%|ppm|ppb|mg/l|lx|k)$", "", text,
+                      flags=re.IGNORECASE)
+        if re.fullmatch(r"[+-]?\d+,\d+", text):
+            text = text.replace(",", ".")
+        value = text
     try:
         number = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -477,7 +529,12 @@ def _clean_text(value: Any, *, max_length: int = 128) -> str | None:
     text = str(value).strip()
     if not text or any(ord(char) < 32 for char in text):
         return None
-    return text[:max_length]
+    if len(text) > max_length:
+        _log_parse_problem(
+            f"text field truncated to {max_length} characters"
+        )
+        return text[:max_length]
+    return text
 
 
 @dataclass
@@ -509,6 +566,9 @@ class SeneyeDevice:
     wrong_slide: bool | None = None
     slide_serial: str | None = None
     slide_expires: datetime | None = None
+    # True only when a follow-up poll showed the new slide;
+    # None = accepted by Seneye, not yet confirmed by poll.
+    confirmed: bool | None = None
     last_experiment: datetime | None = None
     readings: dict[str, Reading] = field(default_factory=dict)
     # Cloud v2 / app model extras, present only when the payload
@@ -599,6 +659,11 @@ class SeneyeDevice:
 def _reading_value(key: str, value: Any) -> float | None:
     number = _to_float(value)
     if number is None:
+        if value is not None and str(value).strip():
+            _log_parse_problem(
+                f"reading {key} value was not a number; "
+                "shown unknown, not invented"
+            )
         return None
     bounds = READING_RANGES.get(key)
     if bounds is None:
@@ -606,13 +671,21 @@ def _reading_value(key: str, value: Any) -> float | None:
         # finite number Seneye reported instead of dropping it.
         return number
     minimum, maximum = bounds
-    return number if minimum <= number <= maximum else None
+    if not minimum <= number <= maximum:
+        _log_parse_problem(
+            f"reading {key} value {number} outside plausible "
+            f"range {minimum}..{maximum}; shown unknown"
+        )
+        return None
+    return number
 
 
 def _clean_advises(raw: Any) -> tuple[Any, ...]:
     """Bound advises to a few short scalar attributes."""
     if not isinstance(raw, list):
         return ()
+    if len(raw) > 10:
+        _log_parse_problem("advises list truncated to 10 entries")
     cleaned: list[Any] = []
     for item in raw[:10]:
         if isinstance(item, str):
@@ -703,17 +776,41 @@ def _parse_device(raw: Any) -> SeneyeDevice:
     # Every other reading the device reports, whatever it is called.
     for raw_key in sorted(exps, key=lambda name: str(name).lower()):
         key = str(raw_key).strip().lower()
+        if key in READING_KEYS:
+            continue  # known reading, handled above
         if (
-            key in readings
-            or not key
+            not key
             or len(key) > 64
             or not all(char.isalnum() or char in "_-" for char in key)
-            or len(readings) >= 50
         ):
+            _log_parse_problem(
+                "reading key with unusable characters skipped"
+            )
             continue
-        reading = _parse_reading(key, exps[raw_key])
+        if len(readings) >= 50:
+            _log_parse_problem(
+                "more than 50 readings reported; extra "
+                "readings truncated"
+            )
+            break
+        # Reserved entity keys are namespaced, never allowed
+        # to collide with the real status/slide/limit entity.
+        stored_key = key
+        if key in RESERVED_READING_KEYS or key.endswith("_setting"):
+            stored_key = f"reading_{key}"
+            _log_parse_problem(
+                f"generic reading {key} namespaced to "
+                f"{stored_key} (reserved entity key)"
+            )
+        if stored_key in readings:
+            _log_parse_problem(
+                f"duplicate reading key {key} skipped; "
+                "first reported value kept"
+            )
+            continue
+        reading = _parse_reading(stored_key, exps[raw_key])
         if reading is not None and reading.curr is not None:
-            readings[key] = reading
+            readings[stored_key] = reading
     # Maintenance state shapes: {"maintenance": {"is_active":..,
     # "ends":..}} (assumed v2), the toggle answer's {"a":..,"e":..},
     # a bare bool/number/string, the same nested in status/state,
@@ -864,6 +961,10 @@ def _parse_device(raw: Any) -> SeneyeDevice:
             or not all(char.isalnum() or char in "_-" for char in key)
             or len(extra_status) >= 20
         ):
+            if len(extra_status) >= 20:
+                _log_parse_problem(
+                    "extra status fields truncated to 20"
+                )
             continue
         if isinstance(value, bool) or value is None:
             extra_status[key] = value
@@ -916,8 +1017,9 @@ def parse_devices(payload: Any) -> list[SeneyeDevice]:
 
     Accepts the documented list, a single device dict, or a dict
     wrapping the list under a ``devices``/``data``/``sud`` key.
-    Raises SeneyeInvalidResponseError for malformed or duplicate
-    devices rather than silently dropping/overwriting a tank. An
+    One malformed or duplicate device entry is skipped and
+    logged, never failing the good tanks beside it; only a
+    payload with no usable device at all raises. An
     empty list parses as empty; the client decides that persistent
     emptiness is a failed fetch.
     """
@@ -942,17 +1044,33 @@ def parse_devices(payload: Any) -> list[SeneyeDevice]:
         )
 
     if len(candidates) > MAX_DEVICES:
-        raise SeneyeInvalidResponseError(
-            "Seneye response contained too many devices"
+        _log_parse_problem(
+            f"device list truncated to {MAX_DEVICES} devices"
         )
-    devices = [_parse_device(raw) for raw in candidates]
+        candidates = candidates[:MAX_DEVICES]
+    devices: list[SeneyeDevice] = []
     seen: set[str] = set()
-    for device in devices:
-        if device.device_id in seen:
-            raise SeneyeInvalidResponseError(
-                "Seneye response contained a duplicate device id"
+    for raw in candidates:
+        try:
+            device = _parse_device(raw)
+        except SeneyeInvalidResponseError as err:
+            # One malformed tank must not fail every good tank
+            # on the account; skip it and say so.
+            _log_parse_problem(
+                f"malformed device entry skipped ({err})"
             )
+            continue
+        if device.device_id in seen:
+            _log_parse_problem(
+                "duplicate device id skipped; first entry kept"
+            )
+            continue
         seen.add(device.device_id)
+        devices.append(device)
+    if candidates and not devices:
+        raise SeneyeInvalidResponseError(
+            "Seneye response contained no usable device"
+        )
     return devices
 
 
@@ -1151,6 +1269,7 @@ class SeneyeClient:
         self._fill_unavailable_until: dict[str, float] = {}
         self._fill_no_help_until: dict[Any, float] = {}
         self._supplement_blocked_until = 0.0
+        self._fill_offset = 0
         # TEMPORARY diagnostics (2026-12-21, Kris's order): shape
         # of the last payload Seneye sent, field names only, no
         # values. Remove once owner testing proves readings.
@@ -1363,14 +1482,17 @@ class SeneyeClient:
             primary_payload = payload
             break
         if devices is None or primary is None:
-            if saw_empty:
-                raise SeneyeNoDevicesError(
-                    "Seneye account reported no devices"
-                )
+            # An auth rejection anywhere beats an empty list
+            # elsewhere: wrong password must never read as a
+            # zero-tank account.
             if saw_auth_rejection:
                 raise SeneyeAuthError(
                     "Seneye rejected the account login "
                     f"(HTTP {last_status})"
+                )
+            if saw_empty:
+                raise SeneyeNoDevicesError(
+                    "Seneye account reported no devices"
                 )
             if last_invalid is not None:
                 raise last_invalid
@@ -1538,7 +1660,15 @@ class SeneyeClient:
         """
         if self._cooldown_active(self._supplement_blocked_until):
             return
-        for device in list(devices):
+        # Cap per-device fills per poll (rate limit): at most
+        # 5, rotating so later tanks are not starved forever.
+        ordered = list(devices)
+        if len(ordered) > 5:
+            offset = self._fill_offset % len(ordered)
+            ordered = ordered[offset:] + ordered[:offset]
+            self._fill_offset = offset + 5
+            ordered = ordered[:5]
+        for device in ordered:
             missing = _missing_fields(device)
             if not missing:
                 continue

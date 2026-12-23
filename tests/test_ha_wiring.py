@@ -775,16 +775,17 @@ class WiringTests(unittest.TestCase):
             flow.async_step_readings({"nh4_unit": "ppm"})
         )
         self.assertEqual(created["data"]["nh4_unit"], "ppm")
+        # Invalid pick surfaces an error, never a silent default.
         created = asyncio.run(
             flow.async_step_readings({"nh4_unit": "bad"})
         )
-        self.assertEqual(created["data"]["nh4_unit"], "ppb")
+        self.assertEqual(created["type"], "form")
+        self.assertIn("nh4_unit", created["errors"])
 
     def test_nh4_rounding_option_rounds_value_and_attributes(self):
-        # Rounding pick = decimal places in ppb; the value itself is
-        # rounded (state + avg/max), not just the display hint, so
-        # cards reading the state see the picked number. ppm mode
-        # adds three places. Default 2 keeps 14.49 ppb / 0.01449 ppm.
+        # Group 8B: rounding pick = display hint only; the
+        # state and avg/max stay raw exactly as reported.
+        # ppm mode adds three display places.
         self.assertEqual(const.validate_nh4_decimals(0), 0)
         self.assertEqual(const.validate_nh4_decimals("3"), 3)
         self.assertEqual(const.validate_nh4_decimals(9), 2)
@@ -835,30 +836,30 @@ class WiringTests(unittest.TestCase):
                 entity
                 for entity in added
                 if isinstance(entity, sensor_mod.SeneyeReadingSensor)
+                and entity.entity_description.key == "nh4"
             )
 
-        # Default: 2 places in ppb, value and attributes rounded.
+        # Default: 2 display places, raw value/attributes.
         nh4 = build({})
         self.assertEqual(nh4._attr_suggested_display_precision, 2)
-        self.assertEqual(nh4.native_value, 52.12)
-        self.assertEqual(nh4.extra_state_attributes["avg"], 51.99)
-        self.assertEqual(nh4.extra_state_attributes["max_value"], 60.56)
+        self.assertEqual(nh4.native_value, 52.123456)
+        self.assertEqual(nh4.extra_state_attributes["avg"], 51.987654)
+        self.assertEqual(
+            nh4.extra_state_attributes["max_value"], 60.555555)
 
-        # Picked 0 places: whole ppb everywhere.
+        # Picked 0 places: display only, state still raw.
         nh4 = build({"nh4_decimals": 0})
         self.assertEqual(nh4._attr_suggested_display_precision, 0)
-        self.assertEqual(nh4.native_value, 52.0)
-        self.assertEqual(nh4.extra_state_attributes["avg"], 52.0)
+        self.assertEqual(nh4.native_value, 52.123456)
 
-        # Picked 1 place in ppm mode: 1 + 3 = 4 places.
+        # Picked 1 place in ppm mode: 1 + 3 = 4 display places.
         nh4 = build({"nh4_unit": "ppm", "nh4_decimals": 1})
         self.assertEqual(nh4._attr_suggested_display_precision, 4)
-        self.assertEqual(nh4.native_value, 0.0521)
-        self.assertEqual(nh4.extra_state_attributes["avg"], 0.052)
+        self.assertEqual(nh4.native_value, 0.052123456)
 
         # Bad stored pick falls back to the default, never crashes.
         nh4 = build({"nh4_decimals": "bad"})
-        self.assertEqual(nh4.native_value, 52.12)
+        self.assertEqual(nh4.native_value, 52.123456)
 
         # Options flow saves the pick as an int through the validator.
         entry = FakeEntry(options={})
@@ -866,7 +867,8 @@ class WiringTests(unittest.TestCase):
         created = asyncio.run(flow.async_step_readings({"nh4_decimals": "3"}))
         self.assertEqual(created["data"]["nh4_decimals"], 3)
         created = asyncio.run(flow.async_step_readings({"nh4_decimals": "bad"}))
-        self.assertEqual(created["data"]["nh4_decimals"], 2)
+        self.assertEqual(created["type"], "form")
+        self.assertIn("nh4_decimals", created["errors"])
 
     def test_options_labels_and_descriptions_present(self):
         # Sectioned HA-native options: menu + five sections,
@@ -1044,7 +1046,8 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(data["dashboard_photo"], "")
         self.assertEqual(data["dashboard_buttons"], "on")
         self.assertEqual(data["dashboard_feed_entity"], "")
-        # Corrupt picks fall back, never crash.
+        # Invalid picks surface field errors, never silent
+        # defaults (stored corrupt data still recovers).
         created = asyncio.run(flow.async_step_card_look({
             "dashboard_card_set": "everything",
             "dashboard_accent": "red-ish",
@@ -1052,13 +1055,12 @@ class WiringTests(unittest.TestCase):
             "dashboard_photo": "javascript:alert(1)",
             "dashboard_feed_entity": "not an entity",
         }))
-        data = created["data"]
-        self.assertEqual(data["dashboard_card_set"], "full")
-        self.assertEqual(data["dashboard_accent_mode"], "auto")
-        self.assertEqual(data["dashboard_accent"], "")
-        self.assertEqual(data["dashboard_theme"], "dark")
-        self.assertEqual(data["dashboard_photo"], "")
-        self.assertEqual(data["dashboard_feed_entity"], "")
+        self.assertEqual(created["type"], "form")
+        self.assertTrue({
+            "dashboard_card_set", "dashboard_accent",
+            "dashboard_theme", "dashboard_photo",
+            "dashboard_feed_entity",
+        } <= set(created["errors"]))
 
     def test_coordinator_no_devices_backs_off(self):
         class EmptyClient:
@@ -1076,8 +1078,15 @@ class WiringTests(unittest.TestCase):
         self.assertIs(coordinator.config_entry, entry)
         with self.assertRaises(UpdateFailed):
             asyncio.run(coordinator._async_update_data())
-        self.assertGreater(coordinator.update_interval, timedelta(minutes=5))
+        # Sane backoff: first failure retries at the normal
+        # interval, then it doubles.
+        self.assertEqual(
+            coordinator.update_interval, timedelta(minutes=5))
         self.assertEqual(coordinator.consecutive_failures, 1)
+        with self.assertRaises(UpdateFailed):
+            asyncio.run(coordinator._async_update_data())
+        self.assertGreater(
+            coordinator.update_interval, timedelta(minutes=5))
 
     def test_expired_slide_stale_experiment_keeps_non_slide_readings(self):
         # Issue #1 regression (simulated): the slide expired and
@@ -1259,7 +1268,10 @@ class WiringTests(unittest.TestCase):
                 type_code, ("temperature", "ph", "nh3", "light")
             )
             self.assertIn("light", home_pond)
-            self.assertFalse({"par", "lux", "kelvin"} & home_pond)
+            # Group 8B standard set: Lux/Kelvin exist hidden
+            # up front; PAR never exists on Home/Pond.
+            self.assertNotIn("par", home_pond)
+            self.assertTrue({"lux", "kelvin"} <= home_pond)
 
     def test_unknown_flags_render_unknown_not_off(self):
         # Audit group 1: unreported flags are unknown on every
@@ -1345,7 +1357,8 @@ class WiringTests(unittest.TestCase):
         created = asyncio.run(
             flow.async_step_readings({"poll_interval_minutes": 999})
         )
-        self.assertEqual(created["data"]["poll_interval_minutes"], 30)
+        self.assertEqual(created["type"], "form")
+        self.assertIn("poll_interval_minutes", created["errors"])
 
     def test_reservation_owner_only_release(self):
         token = config_flow._reserve_account("a@b.example")
@@ -1497,9 +1510,13 @@ class WriteWiringTests(unittest.TestCase):
 
     def test_slide_activation_updates_device(self):
         coordinator, _entry, device, calls = self.make(False)
-        asyncio.run(coordinator.async_activate_slide("555", "CODE123"))
+        result = asyncio.run(
+            coordinator.async_activate_slide("555", "CODE123"))
         self.assertEqual(device.slide_serial, "newserial")
-        self.assertFalse(device.wrong_slide)
+        # Group 8B: wrong_slide is not faked false and the
+        # activation is unconfirmed until a poll shows it.
+        self.assertTrue(device.wrong_slide)
+        self.assertIsNone(result.confirmed)
         self.assertEqual(calls, [("slide", "555", "CODE123")])
 
     def test_switch_and_text_entities(self):
@@ -2322,7 +2339,8 @@ class DashboardTests(unittest.TestCase):
         created = asyncio.run(
             flow.async_step_dashboard({"dashboard_form": "bad"})
         )
-        self.assertEqual(created["data"]["dashboard_form"], "card")
+        self.assertEqual(created["type"], "form")
+        self.assertIn("dashboard_form", created["errors"])
         self.assertEqual(const.validate_dashboard_form(None), "card")
         self.assertEqual(const.validate_dashboard_form("seneye"), "seneye")
         # Every form stays available: full card, card set,
@@ -2625,7 +2643,7 @@ class DashboardTests(unittest.TestCase):
         entry = FakeEntry(options={})
         flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
         created = asyncio.run(flow.async_step_dashboard({
-            "dashboard_cards": ["status", "temperature", "bogus"],
+            "dashboard_cards": ["status", "temperature"],
             "dashboard_card_order": "water",
             "dashboard_header": False,
         }))
@@ -4248,14 +4266,10 @@ class GraphRangeTests(unittest.TestCase):
         self.assertTrue(
             created["data"]["graph_ranges_confirmed"]
         )
-        # Corrupt pick: stays unconfirmed, never Reef.
+        # Invalid pick surfaces an error; never Reef.
         created = asyncio.run(flow.async_step_safety({"graph_ranges": "bad"}))
-        self.assertEqual(
-            created["data"]["graph_ranges"], "unconfirmed"
-        )
-        self.assertFalse(
-            created["data"]["graph_ranges_confirmed"]
-        )
+        self.assertEqual(created["type"], "form")
+        self.assertIn("graph_ranges", created["errors"])
 
     def test_line_sensors_unconfirmed_suggestion_hidden_diagnostic(self):
         _entry, _coordinator, added = self._build_sensors({})
@@ -4347,14 +4361,20 @@ class GraphRangeTests(unittest.TestCase):
         self.assertEqual(
             self._build_numbers({"graph_ranges": "off"}, coordinator), {}
         )
-        # Light-only device: no water lines, no numbers.
+        # Light-only device (Group 8B): standard water lines/
+        # numbers exist hidden + unavailable, never fake.
         light = self._device(("par", "lux", "kelvin"))
         _entry, coordinator, added = self._build_sensors({}, light)
-        self.assertFalse(any(
-            isinstance(entity, sensor_mod.SeneyeRangeSensor)
-            for entity in added
-        ))
-        self.assertEqual(self._build_numbers({}, coordinator, light), {})
+        lines = [
+            entity for entity in added
+            if isinstance(entity, sensor_mod.SeneyeRangeSensor)
+        ]
+        self.assertTrue(lines)
+        self.assertTrue(all(not e.available for e in lines))
+        numbers = self._build_numbers({}, coordinator, light)
+        self.assertEqual(set(numbers), set(const.RANGE_LINE_KEYS))
+        self.assertTrue(all(not e.available
+                            for e in numbers.values()))
 
     def test_number_tweak_moves_line_and_pair_guard(self):
         _entry, coordinator, added = self._build_sensors({})
@@ -4750,7 +4770,8 @@ class SpectrumTests(unittest.TestCase):
         created = asyncio.run(flow.async_step_readings({"spectrum": False}))
         self.assertEqual(created["data"]["spectrum"], "off")
         created = asyncio.run(flow.async_step_readings({"spectrum": "bad"}))
-        self.assertEqual(created["data"]["spectrum"], "on")
+        self.assertEqual(created["type"], "form")
+        self.assertIn("spectrum", created["errors"])
         self.assertEqual(const.validate_spectrum(None), "on")
 
     def test_spectrum_cards_near_top_seneye_style(self):
@@ -4802,10 +4823,17 @@ class SpectrumTests(unittest.TestCase):
             if isinstance(e, sensor_mod.SeneyeSpectrumSensor)
         }
         self.assertEqual(
-            {k: e.native_value for k, e in spectrum.items()},
+            {k: e.native_value for k, e in spectrum.items()
+             if not k.startswith("lux_")},
             {"light_red": 50, "light_green": 85, "light_blue": 100},
         )
-        self.assertTrue(all(e.available for e in spectrum.values()))
+        # Lux spectrum exists hidden/unavailable up front.
+        self.assertTrue(all(
+            not spectrum[k].available
+            for k in spectrum if k.startswith("lux_")))
+        self.assertTrue(all(
+            e.available for k, e in spectrum.items()
+            if not k.startswith("lux_")))
         self.assertEqual(
             spectrum["light_red"].extra_state_attributes[
                 "kelvin_colour"
@@ -4823,7 +4851,8 @@ class SpectrumTests(unittest.TestCase):
                 FakeHass([entry]), entry, images.extend
             )
         )
-        self.assertEqual(len(images), 1)
+        # Primary + hidden Lux picture up front.
+        self.assertEqual(len(images), 2)
         svg = asyncio.run(images[0].async_image()).decode()
         self.assertIn("B 100%", svg)
         self.assertEqual(images[0]._attr_content_type, "image/svg+xml")
@@ -4922,7 +4951,7 @@ class SpectrumTests(unittest.TestCase):
         svg = asyncio.run(lux_image.async_image()).decode()
         self.assertIn("B 60%", svg)
         self.assertIn("R 20%", svg)
-        # No distinct Lux reading: no Lux entities at all.
+        # No distinct Lux reading: Lux entities hidden/unavail.
         coordinator.spectrum = {"1": self._reading()}
         added2 = []
         asyncio.run(
@@ -4930,13 +4959,12 @@ class SpectrumTests(unittest.TestCase):
                 FakeHass([entry]), entry, added2.extend
             )
         )
-        self.assertFalse(
-            any(
-                e.entity_description.key.startswith("lux_light")
-                for e in added2
-                if isinstance(e, sensor_mod.SeneyeSpectrumSensor)
-            )
-        )
+        self.assertTrue(all(
+            not e.available
+            for e in added2
+            if isinstance(e, sensor_mod.SeneyeSpectrumSensor)
+            and e.entity_description.key.startswith("lux_light")
+        ))
 
     def _spectrum_entities(self, device, reading):
         coordinator = types.SimpleNamespace(
@@ -5080,9 +5108,10 @@ class SpectrumTests(unittest.TestCase):
         _c, _a, spectrum, images = self._spectrum_entities(
             device, reading
         )
-        self.assertEqual(
-            sorted(spectrum), ["light_blue", "light_red"]
-        )
+        # All channels exist up front; missing/hidden ones
+        # are unavailable with no fake value.
+        self.assertFalse(spectrum["light_green"].available)
+        self.assertIsNone(spectrum["light_green"].native_value)
         self.assertEqual(spectrum["light_red"].native_value, 50.6)
         self.assertEqual(spectrum["light_blue"].native_value, 120)
         svg = asyncio.run(images[0].async_image()).decode()
@@ -5102,7 +5131,7 @@ class SpectrumTests(unittest.TestCase):
         self.assertNotIn("light", keys)
         self.assertIn("par", keys)
         # Home: Light yes, PAR never; spectrum Lux only — a
-        # PAR point creates no spectrum entities at all.
+        # PAR point is never shown (entities hidden/unavail).
         home = api.SeneyeDevice(
             device_id="2", description="Home Tank", type_code="1",
             last_experiment=datetime.now(timezone.utc),
@@ -5122,8 +5151,11 @@ class SpectrumTests(unittest.TestCase):
         }
         self.assertIn("light", keys)
         self.assertNotIn("par", keys)
-        self.assertEqual(spectrum, {})
-        self.assertEqual(images, [])
+        self.assertTrue(all(
+            not e.available for e in spectrum.values()))
+        self.assertFalse(any(
+            k.startswith("lux_") for k in spectrum))
+        self.assertTrue(all(not i.available for i in images))
         lux = web_mod.SpectrumReading(
             red=20, green=40, blue=60, source="lux",
             measured_at=datetime.now(timezone.utc),

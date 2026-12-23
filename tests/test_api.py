@@ -752,10 +752,17 @@ class HardeningTests(unittest.TestCase):
         self.assertIsNone(device.last_experiment)
 
     def test_duplicate_and_malformed_devices_rejected(self):
-        with self.assertRaises(api.SeneyeInvalidResponseError):
-            api.parse_devices([copy.deepcopy(HOME), copy.deepcopy(HOME)])
-        with self.assertRaises(api.SeneyeInvalidResponseError):
-            api.parse_devices([copy.deepcopy(HOME), {"no_id": True}])
+        # Group 8B: one malformed/duplicate entry no longer
+        # fails every good tank beside it; first entry kept.
+        devices = api.parse_devices(
+            [copy.deepcopy(HOME), copy.deepcopy(HOME)]
+        )
+        self.assertEqual([d.device_id for d in devices], ["3442"])
+        devices = api.parse_devices(
+            [copy.deepcopy(HOME), {"no_id": True}]
+        )
+        self.assertEqual([d.device_id for d in devices], ["3442"])
+        # Nothing usable at all is still an invalid response.
         with self.assertRaises(api.SeneyeInvalidResponseError):
             api.parse_devices([{"id": True}])
         with self.assertRaises(api.SeneyeInvalidResponseError):
@@ -805,9 +812,11 @@ class HardeningTests(unittest.TestCase):
 
 
     def test_too_many_devices_rejected(self):
+        # Group 8B: over-long lists truncate (logged), the
+        # first MAX_DEVICES tanks still work.
         payload = [{"id": str(index)} for index in range(api.MAX_DEVICES + 1)]
-        with self.assertRaises(api.SeneyeInvalidResponseError):
-            api.parse_devices(payload)
+        devices = api.parse_devices(payload)
+        self.assertEqual(len(devices), api.MAX_DEVICES)
 
     def test_future_last_experiment_is_stale(self):
         device = api.SeneyeDevice(
@@ -828,9 +837,12 @@ class HardeningTests(unittest.TestCase):
         self.assertNotIn("p%C3%A4", scrubbed)
 
     def test_mixed_empty_auth_precedence_is_no_devices(self):
+        # Group 8B: an auth rejection beats an empty list —
+        # a wrong password must not look like a zero-tank
+        # account.
         session = FakeSession([(401, None), (200, []), (401, None)])
         client = api.SeneyeClient(session, "a@b.example", "hunter2")
-        with self.assertRaises(api.SeneyeNoDevicesError):
+        with self.assertRaises(api.SeneyeAuthError):
             asyncio.run(client.async_fetch_devices())
 
 

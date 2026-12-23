@@ -4,6 +4,9 @@ Type the code from a new slide packet and set the value: that
 activates the slide on that tank, the same call the Seneye app
 makes after scanning the packet QR code or manual entry. The code
 is sent to Seneye once and never stored as entity state.
+The field uses password mode so the code is not shown in
+plain text; an unknown code is rejected by Seneye and the
+error is shown, never silently accepted.
 """
 
 from __future__ import annotations
@@ -39,7 +42,9 @@ class SeneyeSlideCodeText(SeneyeEntity, TextEntity):
     _attr_name = "Activate slide"
     _attr_icon = "mdi:barcode-scan"
     _attr_entity_category = EntityCategory.CONFIG
-    _attr_mode = TextMode.TEXT
+    # Password mode: the packet code is a credential-like
+    # one-time code; never show it in plain text on screen.
+    _attr_mode = TextMode.PASSWORD
     _attr_native_max = 128
     _attr_native_min = 1
     # Never echo a typed code back as state.

@@ -201,7 +201,20 @@ LUX_SPECTRUM_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
 
 
 def _generic_description(key: str) -> SeneyeReadingDescription:
-    """Plain sensor for a reading with no known unit or class."""
+    """Plain sensor for a reading with no known unit or class.
+
+    PUR is the one generic key with a known meaning: Seneye's
+    own apps calculate it as a percentage. It is only created
+    if a payload actually reports it — never calculated here.
+    """
+    if key == "pur":
+        return SeneyeReadingDescription(
+            key=key,
+            name="PUR (estimated by Seneye)",
+            state_class=SensorStateClass.MEASUREMENT,
+            native_unit_of_measurement=PERCENTAGE,
+            precision=None,
+        )
     name = key.replace("_", " ").replace("-", " ").strip().title()
     return SeneyeReadingDescription(
         key=key,
@@ -280,26 +293,34 @@ async def async_setup_entry(
             if device.type_code == "3":  # Reef
                 return key != "light"
             if device.type_code in ("1", "2"):  # Home / Pond
-                return key != "par"
+                return key not in ("par", "pur")
             return True
 
-        entities.extend(
-            SeneyeReadingSensor(coordinator, entry, device.device_id, with_unit(description))
-            for description in READING_DESCRIPTIONS
-            if description.key in device.readings
-            and model_allows(description.key)
-        )
+        # Standard set per model, created up front: Reef
+        # PAR/Lux/Kelvin + water (no Light); Home/Pond Light
+        # + water + Lux/Kelvin (no PAR). A reading Seneye
+        # has not reported yet is hidden in the registry and
+        # unavailable (unknown), never a fake value, and
+        # starts reporting without a reload when it appears.
+        for description in READING_DESCRIPTIONS:
+            if not model_allows(description.key):
+                continue
+            entity = SeneyeReadingSensor(
+                coordinator, entry, device.device_id,
+                with_unit(description),
+            )
+            if description.key not in device.readings:
+                entity._attr_entity_registry_visible_default = False
+            entities.append(entity)
         # User-limit lines for the dashboard graphs: constant
         # sensors the history-graph overlays on the reading.
-        # Only for water readings this device actually reports,
-        # so a light-only device gets no water lines. While the
+        # Standard water lines up front, hidden while their
+        # reading is unreported. While the
         # preset is unconfirmed the lines still exist, named
         # and attributed as an unconfirmed suggestion, but
         # nothing judges against them.
         if graph_ranges != "off":
             for reading_key, line_keys in RANGE_LINES.items():
-                if reading_key not in device.readings:
-                    continue
                 reading_description = with_unit(
                     next(
                         description
@@ -339,67 +360,54 @@ async def async_setup_entry(
                     for line_key in line_keys
                 )
         # Light spectrum red/green/blue % from the seneye.me
-        # website. Only when the option is on, the tank reports
-        # PAR/LUX, and spectrum data was actually found for it;
-        # they appear on a later poll once the website fetch lands.
+        # website, created up front from the model when the
+        # option is on: Reef/unknown get the primary spectrum
+        # plus the distinct Lux spectrum; Home/Pond get Lux
+        # spectrum only (never PAR). Channels with no current
+        # point are hidden/unavailable, never fake values,
+        # and appear when the website fetch lands.
         spectrum = (getattr(coordinator, "spectrum", None) or {}).get(
             device.device_id
         )
-        # Home/Pond spectrum is Lux only: eligible only with a
-        # Lux reading and a LUX-widget point. Reef (and an
-        # unknown model) may show PAR and/or Lux, each titled
-        # by the widget that supplied it.
         home_pond = device.type_code in ("1", "2")
-        spectrum_eligible = (
-            "lux" in device.readings
-            if home_pond
-            else ("par" in device.readings or "lux" in device.readings)
-        )
-        if (
-            spectrum_enabled
-            and spectrum_eligible
-            and spectrum is not None
-            and not (home_pond and spectrum.source != "lux")
-        ):
-            # Partial channels: a channel Seneye did not
-            # report gets no sensor yet (discovery adds it if
-            # a later point carries it); the reported
-            # channels beside it still show.
-            entities.extend(
-                SeneyeSpectrumSensor(
+        if spectrum_enabled:
+            for description in SPECTRUM_DESCRIPTIONS:
+                entity = SeneyeSpectrumSensor(
                     coordinator, entry, device.device_id, description
                 )
-                for description in SPECTRUM_DESCRIPTIONS
-                if getattr(
-                    spectrum,
-                    SPECTRUM_CHANNELS[description.key],
-                    None,
+                channel = SPECTRUM_CHANNELS[description.key]
+                if (
+                    spectrum is None
+                    or getattr(spectrum, channel, None) is None
+                    or (home_pond and spectrum.source != "lux")
+                ):
+                    entity._attr_entity_registry_visible_default = (
+                        False
+                    )
+                entities.append(entity)
+            if not home_pond:
+                lux_reading = (
+                    getattr(spectrum, "lux_reading", None)
+                    if spectrum is not None else None
                 )
-                is not None
-            )
-            # Separate Lux spectrum only when a distinct LUX
-            # widget reading exists on a model that may show
-            # both; never a duplicate of the primary (which is
-            # already Lux when PAR is absent, and is the only
-            # spectrum a Home/Pond shows).
-            lux_reading = getattr(spectrum, "lux_reading", None)
-            if lux_reading is not None and not home_pond:
-                entities.extend(
-                    SeneyeSpectrumSensor(
+                for description in LUX_SPECTRUM_DESCRIPTIONS:
+                    entity = SeneyeSpectrumSensor(
                         coordinator,
                         entry,
                         device.device_id,
                         description,
                         lux=True,
                     )
-                    for description in LUX_SPECTRUM_DESCRIPTIONS
-                    if getattr(
-                        lux_reading,
-                        SPECTRUM_CHANNELS[description.key],
-                        None,
-                    )
-                    is not None
-                )
+                    channel = SPECTRUM_CHANNELS[description.key]
+                    if (
+                        lux_reading is None
+                        or getattr(lux_reading, channel, None)
+                        is None
+                    ):
+                        entity._attr_entity_registry_visible_default = (
+                            False
+                        )
+                    entities.append(entity)
         known_keys = {description.key for description in READING_DESCRIPTIONS}
         entities.extend(
             SeneyeReadingSensor(
@@ -411,20 +419,24 @@ async def async_setup_entry(
             for key in sorted(device.readings)
             if key not in known_keys and model_allows(key)
         )
-        # Only when the payload carries the data: slide expiry
-        # (or a reported days-left), maintenance window.
-        if device.slide_days_left() is not None:
-            entities.append(
-                SeneyeSlideDaysLeftSensor(
-                    coordinator, entry, device.device_id
-                )
+        # Standard diagnostic set up front: slide days and
+        # maintenance ends exist from the start, hidden while
+        # Seneye has not reported them (unknown, not absent
+        # until a lucky poll creates them).
+        slide_days = SeneyeSlideDaysLeftSensor(
+            coordinator, entry, device.device_id
+        )
+        if device.slide_days_left() is None:
+            slide_days._attr_entity_registry_visible_default = False
+        entities.append(slide_days)
+        maintenance_ends = SeneyeMaintenanceEndsSensor(
+            coordinator, entry, device.device_id
+        )
+        if device.maintenance_active is None:
+            maintenance_ends._attr_entity_registry_visible_default = (
+                False
             )
-        if device.maintenance_active is not None:
-            entities.append(
-                SeneyeMaintenanceEndsSensor(
-                    coordinator, entry, device.device_id
-                )
-            )
+        entities.append(maintenance_ends)
         return entities
 
     async_add_discovered_entities(entry, coordinator, async_add_entities, build)
@@ -510,15 +522,16 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
                 == "ppm"
             ):
                 value = value / 1000
-            # Round the value itself, not just the display hint:
-            # attributes and cards reading the state must show the
-            # same number the user picked in options.
-            precision = self.entity_description.precision
-            return (
-                round(value, precision)
-                if precision is not None
-                else value
-            )
+            # Raw state: the rounding pick is a display hint
+            # only; the state/history keep Seneye's exact
+            # reported number.
+            return value
+        if self.entity_description.key == "kelvin" and value == 0:
+            # Seneye reports 0 K in darkness: that is "no
+            # colour temperature measurable", not a real 0 K
+            # measurement. Unknown, with the reason in
+            # attributes.
+            return None
         return value
 
     @property
@@ -551,6 +564,22 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
             ),
             "stale": device.is_stale(),
         }
+        if self.entity_description.key in ("nh3", "o2"):
+            attributes["unit_note"] = (
+                "ppm and mg/L are approximately 1:1 in water; "
+                "the number is Seneye's, only the label follows "
+                "the unit pick"
+            )
+        if self.entity_description.key == "kelvin":
+            attributes["kelvin_note"] = (
+                "Seneye reports 0 in darkness; shown unknown, "
+                "not as a real 0 K"
+            )
+        if reading.avg is not None or reading.max_value is not None:
+            attributes["avg_max_unit"] = (
+                "assumed the same unit as the current reading; "
+                "Seneye does not label avg/max units"
+            )
         if self.entity_description.key in ("nh4", "o2"):
             # README: NH4/O2 are calculated by Seneye. Nothing in
             # the code, comments, README or tests says that
@@ -558,14 +587,32 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
             # slide-gated; the source is labelled as reported
             # rather than presented as a direct measurement.
             attributes["source"] = "calculated by Seneye"
+        if self.entity_description.key == "pur":
+            attributes["source"] = (
+                "estimated by Seneye and reported in its "
+                "payload; not calculated by this integration"
+            )
         if reading.trend is not None:
             attributes["trend"] = reading.trend
+            attributes["trend_meaning"] = (
+                "rising" if reading.trend > 0
+                else "falling" if reading.trend < 0
+                else "steady"
+            )
         if reading.avg is not None:
             attributes["avg"] = self._convert(reading.avg)
         if reading.status is not None:
             attributes["status"] = reading.status
+            attributes["status_meaning"] = (
+                "Seneye status code as reported; Seneye does "
+                "not document its meaning here"
+            )
         if reading.critical_in is not None:
             attributes["critical_in"] = reading.critical_in
+            attributes["critical_in_meaning"] = (
+                "Seneye critical_in code as reported; units/"
+                "meaning not documented by Seneye here"
+            )
         if reading.max_value is not None:
             attributes["max_value"] = self._convert(reading.max_value)
         if reading.advises:
@@ -646,6 +693,11 @@ class SeneyeSpectrumSensor(SeneyeEntity, SensorEntity):
             or device.out_of_water is True
             or device.is_stale() is True
         ):
+            return False
+        # Home/Pond spectrum is Lux only: a PAR-widget point
+        # is never shown for them, even though the standard
+        # entities exist up front.
+        if device.type_code in ("1", "2") and spectrum.source != "lux":
             return False
         if not spectrum_is_fresh(spectrum):
             return False
@@ -919,6 +971,36 @@ class SeneyeSlideDaysLeftSensor(_SeneyeDiagnosticSensor):
     def native_value(self) -> int | None:
         device = self.device
         return device.slide_days_left() if device is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        device = self.device
+        if device is None:
+            return {}
+        if device.slide_expires is not None:
+            exact = (
+                device.slide_expires
+                - datetime.now(timezone.utc)
+            ).total_seconds() / 86400
+            return {
+                "exact_days_left": exact,
+                "rounding": (
+                    "whole days, partial days round up "
+                    "(23 hours left shows 1)"
+                ),
+                "source": "derived from reported slide expiry",
+            }
+        if device.slide_days_left_reported is not None:
+            return {
+                "exact_days_left": None,
+                "rounding": "as reported by Seneye",
+                "source": "reported by Seneye",
+            }
+        return {
+            "exact_days_left": None,
+            "rounding": None,
+            "source": "not reported by Seneye",
+        }
 
 
 class SeneyeMaintenanceEndsSensor(_SeneyeDiagnosticSensor):

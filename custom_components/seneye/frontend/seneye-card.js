@@ -493,7 +493,7 @@ const I18N = {
     disconnected: "Disconnected", out_of_water: "Out of water",
     wrong_slide: "Wrong slide", slide_expired: "Slide expired",
     stale_readings: "Stale readings", unavailable: "unavailable" },
-  es: { temperature: "Temperatura", nh3: "Amoníaco NH3",
+  es: { unknown: "desconocido", unavailable: "no disponible", light_spectrum: "Espectro de luz", no_spectrum_data: "Aún no hay datos de espectro", temperature: "Temperatura", nh3: "Amoníaco NH3",
     nh4: "Amonio NH4", o2: "Oxígeno O2", light: "Luz",
     reef: "Arrecife", freshwater: "Agua dulce", pond: "Estanque",
     out_of_range: "Fuera de tus límites", low: "bajo", high: "alto",
@@ -511,7 +511,7 @@ const I18N = {
     disconnected: "Desconectado", out_of_water: "Fuera del agua",
     wrong_slide: "Lámina incorrecta", slide_expired: "Lámina caducada",
     stale_readings: "Lecturas antiguas" },
-  fr: { temperature: "Température", nh3: "Ammoniac NH3",
+  fr: { unknown: "inconnu", unavailable: "indisponible", light_spectrum: "Spectre lumineux", no_spectrum_data: "Pas encore de données de spectre", temperature: "Température", nh3: "Ammoniac NH3",
     nh4: "Ammonium NH4", o2: "Oxygène O2", light: "Lumière",
     reef: "Récifal", freshwater: "Eau douce", pond: "Bassin",
     out_of_range: "Hors de vos limites", low: "bas", high: "haut",
@@ -529,7 +529,7 @@ const I18N = {
     disconnected: "Déconnecté", out_of_water: "Hors de l'eau",
     wrong_slide: "Mauvaise lame", slide_expired: "Lame expirée",
     stale_readings: "Mesures anciennes" },
-  de: { temperature: "Temperatur", nh3: "Ammoniak NH3",
+  de: { unknown: "unbekannt", unavailable: "nicht verfügbar", light_spectrum: "Lichtspektrum", no_spectrum_data: "Noch keine Spektrumdaten", temperature: "Temperatur", nh3: "Ammoniak NH3",
     nh4: "Ammonium NH4", o2: "Sauerstoff O2", light: "Licht",
     reef: "Riff", freshwater: "Süßwasser", pond: "Teich",
     out_of_range: "Außerhalb Ihrer Limits",
@@ -548,7 +548,7 @@ const I18N = {
     disconnected: "Getrennt", out_of_water: "Außerhalb des Wassers",
     wrong_slide: "Falscher Slide", slide_expired: "Slide abgelaufen",
     stale_readings: "Veraltete Messungen" },
-  it: { temperature: "Temperatura", nh3: "Ammoniaca NH3",
+  it: { unknown: "sconosciuto", unavailable: "non disponibile", light_spectrum: "Spettro luminoso", no_spectrum_data: "Nessun dato spettrale ancora", temperature: "Temperatura", nh3: "Ammoniaca NH3",
     nh4: "Ammonio NH4", o2: "Ossigeno O2", light: "Luce",
     reef: "Barriera", freshwater: "Acqua dolce", pond: "Laghetto",
     out_of_range: "Fuori dai tuoi limiti",
@@ -567,7 +567,7 @@ const I18N = {
     disconnected: "Disconnesso", out_of_water: "Fuori dall'acqua",
     wrong_slide: "Lamina errata", slide_expired: "Lamina scaduta",
     stale_readings: "Letture vecchie" },
-  pt: { temperature: "Temperatura", nh3: "Amônia NH3",
+  pt: { unknown: "desconhecido", unavailable: "indisponível", light_spectrum: "Espectro de luz", no_spectrum_data: "Ainda sem dados de espectro", temperature: "Temperatura", nh3: "Amônia NH3",
     nh4: "Amônio NH4", o2: "Oxigênio O2", light: "Luz",
     reef: "Recife", freshwater: "Água doce", pond: "Lago",
     out_of_range: "Fora dos seus limites", low: "baixo", high: "alto",
@@ -585,7 +585,7 @@ const I18N = {
     disconnected: "Desconectado", out_of_water: "Fora da água",
     wrong_slide: "Lâmina errada", slide_expired: "Lâmina vencida",
     stale_readings: "Leituras antigas" },
-  nl: { temperature: "Temperatuur", nh3: "Ammoniak NH3",
+  nl: { unknown: "onbekend", unavailable: "niet beschikbaar", light_spectrum: "Lichtspectrum", no_spectrum_data: "Nog geen spectrumgegevens", temperature: "Temperatuur", nh3: "Ammoniak NH3",
     nh4: "Ammonium NH4", o2: "Zuurstof O2", light: "Licht",
     reef: "Rif", freshwater: "Zoetwater", pond: "Vijver",
     out_of_range: "Buiten uw limieten", low: "laag", high: "hoog",
@@ -603,7 +603,7 @@ const I18N = {
     disconnected: "Niet verbonden", out_of_water: "Buiten het water",
     wrong_slide: "Verkeerde slide", slide_expired: "Slide verlopen",
     stale_readings: "Verouderde metingen" },
-  pl: { temperature: "Temperatura", nh3: "Amoniak NH3",
+  pl: { unknown: "nieznane", unavailable: "niedostępne", light_spectrum: "Widmo światła", no_spectrum_data: "Brak danych widma", temperature: "Temperatura", nh3: "Amoniak NH3",
     nh4: "Amon NH4", o2: "Tlen O2", light: "Światło",
     reef: "Rafa", freshwater: "Słodkowodne", pond: "Staw",
     out_of_range: "Poza Twoimi limitami",
@@ -622,7 +622,7 @@ const I18N = {
     disconnected: "Rozłączono", out_of_water: "Poza wodą",
     wrong_slide: "Zła płytka", slide_expired: "Płytka wygasła",
     stale_readings: "Nieaktualne odczyty" },
-  ja: { temperature: "水温", nh3: "アンモニア NH3",
+  ja: { unknown: "不明", unavailable: "利用不可", light_spectrum: "光スペクトル", no_spectrum_data: "スペクトルデータはまだありません", temperature: "水温", nh3: "アンモニア NH3",
     nh4: "アンモニウム NH4", o2: "酸素 O2", light: "ライト",
     reef: "リーフ", freshwater: "淡水", pond: "池",
     out_of_range: "ユーザーリミット外", low: "低い", high: "高い",
@@ -640,7 +640,7 @@ const I18N = {
     disconnected: "切断", out_of_water: "水外",
     wrong_slide: "スライド違い", slide_expired: "スライド期限切れ",
     stale_readings: "古い測定値" },
-  zh: { temperature: "温度", nh3: "氨 NH3",
+  zh: { unknown: "未知", unavailable: "不可用", light_spectrum: "光谱", no_spectrum_data: "暂无光谱数据", temperature: "温度", nh3: "氨 NH3",
     nh4: "铵 NH4", o2: "氧气 O2", light: "光照",
     reef: "珊瑚礁", freshwater: "淡水", pond: "池塘",
     out_of_range: "超出用户限值", low: "过低", high: "过高",
@@ -744,32 +744,161 @@ function spectrumBarsSvg(rgb, title, note, labels) {
       "As reported by Seneye (R/G/B % only)")}</p>
     </figure>`;
 }
-function historySvg(points, min, max, accent, confirmed = true) {
-  // Clear to read at card width: taller plot, gridlines with
-  // value labels (low/mid/high), thicker line with a soft
-  // fill, latest point dotted and labelled, 12h tick.
-  const w = 640, h = 230, left = 56, right = 14, top = 22, bottom = 28;
+// YAML config normalisation: hand-written YAML shapes are
+// honoured instead of silently ignored — entities as a list
+// of entity_ids (key inferred from the longest known
+// suffix), a single entity_id, or {entity: id} values;
+// booleans as "false"/"off"/"no" strings; capitalised
+// theme/preset/language/tile/layout/look/model picks;
+// readings as a comma string. Unknown shapes are dropped
+// only where no honest reading exists.
+function seneyeBool(value) {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return value !== 0;
+  if (typeof value === "string") {
+    const text = value.trim().toLowerCase();
+    if (["true", "on", "yes", "1"].includes(text)) return true;
+    if (["false", "off", "no", "0", ""].includes(text)) {
+      return false;
+    }
+  }
+  return value;
+}
+function seneyeEntityKeyFor(entityId) {
+  const objectId = String(entityId).split(".").slice(1)
+    .join(".").toLowerCase();
+  const keys = [...KNOWN_ENTITY_KEYS, ...Object.keys(TITLES)]
+    .sort((a, b) => b.length - a.length);
+  return keys.find((key) => objectId === key ||
+    objectId.endsWith(`_${key}`)) || null;
+}
+function seneyeNormalizeEntities(raw) {
+  const entities = {};
+  const put = (key, value) => {
+    const entityId = typeof value === "string" ? value
+      : value?.entity || value?.entity_id || null;
+    if (key && typeof entityId === "string" && entityId) {
+      entities[String(key).trim().toLowerCase()] = entityId;
+    }
+  };
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === "string") {
+        put(seneyeEntityKeyFor(item), item);
+      } else if (item && typeof item === "object") {
+        if (item.entity || item.entity_id) {
+          put(item.key || seneyeEntityKeyFor(
+            item.entity || item.entity_id), item);
+        } else {
+          for (const [key, value] of Object.entries(item)) {
+            put(key, value);
+          }
+        }
+      }
+    }
+  } else if (typeof raw === "string") {
+    put(seneyeEntityKeyFor(raw), raw);
+  } else if (raw && typeof raw === "object") {
+    for (const [key, value] of Object.entries(raw)) {
+      put(key, value);
+    }
+  }
+  return entities;
+}
+const SENEYE_LANGUAGE_NAMES = {
+  english: "en", spanish: "es", french: "fr", german: "de",
+  italian: "it", portuguese: "pt", dutch: "nl", polish: "pl",
+  japanese: "ja", chinese: "zh",
+};
+function seneyeNormalizeConfig(config) {
+  const normalized = { ...config };
+  if ("entities" in normalized) {
+    normalized.entities =
+      seneyeNormalizeEntities(normalized.entities);
+  }
+  for (const key of ["show_alert", "show_status",
+    "show_spectrum", "show_range_lines", "show_buttons",
+    "demo"]) {
+    if (key in normalized) {
+      normalized[key] = seneyeBool(normalized[key]);
+    }
+  }
+  for (const key of ["theme", "preset", "tile_size",
+    "layout", "look", "model", "reading"]) {
+    if (typeof normalized[key] === "string") {
+      normalized[key] = normalized[key].trim().toLowerCase();
+    }
+  }
+  if (typeof normalized.language === "string") {
+    const text = normalized.language.trim().toLowerCase();
+    normalized.language = SENEYE_LANGUAGE_NAMES[text] ||
+      text.split("-")[0];
+  }
+  if (typeof normalized.readings === "string") {
+    normalized.readings = normalized.readings.split(",")
+      .map((key) => key.trim().toLowerCase()).filter(Boolean);
+  } else if (Array.isArray(normalized.readings)) {
+    normalized.readings = normalized.readings.map((key) =>
+      String(key).trim().toLowerCase());
+  }
+  if (Array.isArray(normalized.cleared_entities)) {
+    normalized.cleared_entities =
+      normalized.cleared_entities.map((key) =>
+        String(key).trim().toLowerCase());
+  }
+  return normalized;
+}
+function historySvg(points, min, max, accent,
+    confirmed = true, windowStart = null, windowEnd = null) {
+  // Real timestamps on the axis (the actual 24h window, not
+  // first/last point stretched to the edges), line segments
+  // break at unavailable/unknown gaps — never interpolated
+  // across a gap — and a single point draws as a dot.
+  const w = 640, h = 230, left = 56, right = 14, top = 22,
+    bottom = 28;
   const pw = w - left - right, ph = h - top - bottom;
-  const values = points.map((point) => point[1]);
+  const numeric = points.filter((point) => point[1] !== null);
+  const values = numeric.map((point) => point[1]);
   const lo = Math.min(...values, ...(min !== null ? [min] : []));
   const hi = Math.max(...values, ...(max !== null ? [max] : []));
   const span = hi - lo || 1;
   const pad = span * 0.12;
   const y0 = lo - pad, y1 = hi + pad;
-  const t0 = points[0][0], t1 = points[points.length - 1][0];
-  const px = (t) => left + ((t - t0) / Math.max(1, t1 - t0)) * pw;
+  const t1 = windowEnd ?? points[points.length - 1][0];
+  const t0 = windowStart ?? (t1 - 86400000);
+  const px = (t) => left +
+    ((t - t0) / Math.max(1, t1 - t0)) * pw;
   const py = (v) => top + ((y1 - v) / (y1 - y0)) * ph;
-  const line = points.map(([t, v], i) =>
-    `${i ? "L" : "M"}${px(t).toFixed(1)} ${py(v).toFixed(1)}`).join(" ");
-  const fill = `${line} L${px(t1).toFixed(1)} ${py(y0)} L${px(t0).toFixed(1)} ${py(y0)} Z`;
+  const segments = [];
+  let segment = [];
+  for (const point of points) {
+    if (point[1] === null) {
+      if (segment.length) segments.push(segment);
+      segment = [];
+    } else {
+      segment.push(point);
+    }
+  }
+  if (segment.length) segments.push(segment);
+  const paths = segments.map((seg) => {
+    if (seg.length === 1) {
+      return `<circle cx="${px(seg[0][0])}" cy="${py(seg[0][1])}" r="5" fill="${esc(accent)}"/>`;
+    }
+    const line = seg.map(([t, v], i) =>
+      `${i ? "L" : "M"}${px(t).toFixed(1)} ${py(v).toFixed(1)}`
+    ).join(" ");
+    const fill = `${line} L${px(seg[seg.length - 1][0]).toFixed(1)} ${py(y0)} L${px(seg[0][0]).toFixed(1)} ${py(y0)} Z`;
+    return `<path d="${fill}" fill="${esc(accent)}" opacity=".16"/>
+      <path d="${line}" fill="none" stroke="${esc(accent)}" stroke-width="3.5"
+        stroke-linejoin="round" stroke-linecap="round"/>`;
+  }).join("");
   const fmt = (v) => Math.abs(v) >= 100 ? Math.round(v)
-    : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+    : Math.abs(v) >= 10 ? v.toFixed(1)
+    : v.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
   const grid = [y0, (y0 + y1) / 2, y1].map((v) =>
     `<line x1="${left}" y1="${py(v)}" x2="${w - right}" y2="${py(v)}" class="grid"/>
      <text x="${left - 6}" y="${py(v) + 5}" class="tick" text-anchor="end">${fmt(v)}</text>`
   ).join("");
-  // Confirmed user limits draw green; an unconfirmed
-  // suggestion draws grey and says so — never a safe zone.
   const lineColour = confirmed ? "#43a047" : "#9e9e9e";
   const lineText = confirmed ? "#66bb6a" : "#bdbdbd";
   const rangeLine = (v, label) => v === null ? "" :
@@ -778,19 +907,19 @@ function historySvg(points, min, max, accent, confirmed = true) {
      <text x="${w - right}" y="${py(v) - 5}" fill="${lineText}" font-size="13"
        font-weight="700" text-anchor="end">${confirmed
          ? `Your limit ${label}` : `Unconfirmed limit ${label}`} ${v}</text>`;
-  const last = points[points.length - 1];
+  const last = numeric[numeric.length - 1];
+  const timeLabel = (t) => new Date(t).toLocaleTimeString(
+    [], { hour: "2-digit", minute: "2-digit" });
   return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="24 hour history graph">
     ${grid}
-    <path d="${fill}" fill="${esc(accent)}" opacity=".16"/>
     ${rangeLine(min, "min")}${rangeLine(max, "max")}
-    <path d="${line}" fill="none" stroke="${esc(accent)}" stroke-width="3.5"
-      stroke-linejoin="round" stroke-linecap="round"/>
+    ${paths}
     <circle cx="${px(last[0])}" cy="${py(last[1])}" r="5" fill="${esc(accent)}"/>
     <text x="${px(last[0]) - 8}" y="${Math.max(py(last[1]) - 10, 15)}" class="tick"
       font-weight="700" text-anchor="end">${last[1]}</text>
-    <text x="${left}" y="${h - 8}" class="tick">24h ago</text>
-    <text x="${left + pw / 2}" y="${h - 8}" class="tick" text-anchor="middle">12h ago</text>
-    <text x="${w - right}" y="${h - 8}" class="tick" text-anchor="end">now</text>
+    <text x="${left}" y="${h - 8}" class="tick">${esc(timeLabel(t0))}</text>
+    <text x="${left + pw / 2}" y="${h - 8}" class="tick" text-anchor="middle">${esc(timeLabel(t0 + (t1 - t0) / 2))}</text>
+    <text x="${w - right}" y="${h - 8}" class="tick" text-anchor="end">${esc(timeLabel(t1))}</text>
   </svg>`;
 }
 class SeneyeBaseCard extends HTMLElement {
@@ -799,13 +928,20 @@ class SeneyeBaseCard extends HTMLElement {
     if (!config || typeof config !== "object") {
       throw new Error("seneye-card: config must be a map");
     }
-    this._config = config;
+    this._config = seneyeNormalizeConfig(config);
     this._render();
   }
 
   set hass(hass) {
     this._hass = hass;
     this._render();
+    // An open history graph refreshes itself when stale
+    // (5 min), instead of showing old points as current.
+    if (this._historyKey && !this._history?.loading &&
+        Date.now() - (this._historyLoadedAt || 0) > 300000) {
+      this._historyLoadedAt = Date.now();
+      this._loadHistory(this._historyKey);
+    }
   }
 
   getCardSize() {
@@ -1631,7 +1767,9 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   _language() {
-    const picked = this._config?.language;
+    const picked = typeof this._config?.language === "string"
+      ? this._config.language.trim().toLowerCase().split("-")[0]
+      : this._config?.language;
     if (picked && picked !== "auto" && I18N[picked]) return picked;
     if (picked !== "auto") return "en";
     const ha = this._hass?.language || this._hass?.locale?.language || "en";
@@ -1650,8 +1788,9 @@ class SeneyeBaseCard extends HTMLElement {
 
   _presetKey() {
     if (this._demo()) return "reef";
-    return this._config.preset in PRESETS
-      ? this._config.preset : null;
+    const preset = typeof this._config.preset === "string"
+      ? this._config.preset.trim().toLowerCase() : null;
+    return preset in PRESETS ? preset : null;
   }
 
   _preset() {
@@ -1705,23 +1844,35 @@ class SeneyeBaseCard extends HTMLElement {
     this._render();
     try {
       let points;
+      const windowEnd = Date.now();
+      const windowStart = windowEnd - 86400000;
       {
-        const start = new Date(Date.now() - 86400000).toISOString();
+        const start = new Date(windowStart).toISOString();
         const result = await this._hass.callApi(
           "GET",
           `history/period/${start}?filter_entity_id=${entityId}` +
             "&minimal_response&no_attributes"
         );
+        // Unavailable/unknown rows stay as gap breaks
+        // ([t, null]): the line never interpolates across
+        // them. A single numeric point is real history and
+        // draws as a dot, not "no history".
         points = (result?.[0] || [])
-          .map((row) => [
-            Date.parse(row.last_changed || row.last_updated),
-            Number(row.state),
-          ])
-          .filter(([t, v]) => Number.isFinite(t) && Number.isFinite(v));
+          .map((row) => {
+            const t = Date.parse(
+              row.last_changed || row.last_updated);
+            const v = Number(row.state);
+            return [t, Number.isFinite(v) ? v : null];
+          })
+          .filter(([t]) => Number.isFinite(t))
+          .sort((a, b) => a[0] - b[0]);
       }
       if (this._historyKey === key) {
-        this._history = points.length > 1
-          ? { points } : { error: this._t("no_history") };
+        const numeric = points.filter(([, v]) => v !== null);
+        this._history = numeric.length >= 1
+          ? { points, windowStart, windowEnd }
+          : { error: this._t("no_history") };
+        this._historyLoadedAt = Date.now();
       }
     } catch (err) {
       if (this._historyKey === key) {
@@ -1746,7 +1897,8 @@ class SeneyeBaseCard extends HTMLElement {
     else if (this._history?.error) body = `<p>${esc(this._history.error)}</p>`;
     else if (this._history?.points) {
       body = historySvg(this._history.points, min, max,
-        this._accent(), !this._rangeInfo(key).unconfirmed);
+        this._accent(), !this._rangeInfo(key).unconfirmed,
+        this._history.windowStart, this._history.windowEnd);
     } else body = "";
     const entityId = this._entities()[key];
     const rangeNote = showLines && RANGES[key] &&
@@ -1773,6 +1925,7 @@ class SeneyeBaseCard extends HTMLElement {
     return `<div class="history">
       <div class="history-head"><strong>${esc(this._title(key))} — ${esc(this._t("last_24h"))}</strong>
         <span>
+          <button class="action" data-refresh-history>↻</button>
           ${entityId ? `<button class="action" data-more-info="${esc(entityId)}">${esc(this._t("more_info"))}</button>` : ""}
           ${this.kind === "graph" ? "" :
             `<button class="action" data-close-history aria-label="Close graph">✕</button>`}
@@ -1837,7 +1990,7 @@ class SeneyeBaseCard extends HTMLElement {
           <span class="button-reason">${esc(reason)}</span></span>`);
       } else {
         buttons.push(`<span class="activate">
-          <input id="slide-code" type="text" placeholder="${esc(this._t("slide_code"))}"
+          <input id="slide-code" type="password" placeholder="${esc(this._t("slide_code"))}"
             aria-label="${esc(this._t("slide_code"))}" autocomplete="off"
             value="${esc(this._slideCode || "")}">
           <button class="action big" data-activate>${esc(this._t("activate_slide"))}</button>
@@ -1958,7 +2111,13 @@ class SeneyeBaseCard extends HTMLElement {
     // dashboard puts it on the first card of a set only, so
     // it is never repeated down the stack).
     const photo = typeof config.photo === "string" &&
-      /^https?:\/\//.test(config.photo) ? config.photo : "";
+      /^(https?:\/\/|\/local\/)/.test(config.photo.trim())
+      ? config.photo.trim() : "";
+    // CSS url() escaping, not HTML escaping: an & in a
+    // signed photo URL must stay & inside <style> (raw
+    // text), while quotes/backslashes/parens are escaped.
+    const photoCss = photo.replace(/["\\()\s]/g,
+      (c) => `\\${c}`);
     const statusPill = this._statusPill();
     // Slide section shows whenever the status section is on
     // for a kind that renders it — placeholder with the real
@@ -2077,7 +2236,7 @@ class SeneyeBaseCard extends HTMLElement {
         background-position: center; display: flex; align-items: flex-end;
         padding: 14px 18px; color: #fff;
         background-image: linear-gradient(transparent 30%, rgba(0,0,0,.72)),
-          url("${esc(photo)}"); }
+          url("${photoCss}"); }
       .card.compact .photo { margin: -12px -12px 10px; min-height: 90px; }
       header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; width: 100%; }
       h2 { margin: 0; font-size: 1.45rem; letter-spacing: .01em; flex: 1; min-width: 8rem; }
@@ -2315,6 +2474,12 @@ class SeneyeBaseCard extends HTMLElement {
       this._history = null;
       this._render();
     });
+    const refreshHistory = this.shadowRoot
+      .querySelector("[data-refresh-history]");
+    if (refreshHistory) refreshHistory.addEventListener(
+      "click", () => {
+        if (this._historyKey) this._loadHistory(this._historyKey);
+      });
     const more = this.shadowRoot.querySelector("[data-more-info]");
     if (more) more.addEventListener("click", () => {
       this.dispatchEvent(new CustomEvent("hass-more-info", {
@@ -2382,7 +2547,7 @@ class SeneyeCardEditor extends HTMLElement {
   kind = "full";
 
   setConfig(config) {
-    this._config = { ...config };
+    this._config = seneyeNormalizeConfig(config);
     this._modelCache = null;
     this._editorSignature = null;
     if (!this._maybeAutofill()) this._render();
@@ -2884,7 +3049,7 @@ class SeneyeCardEditor extends HTMLElement {
       <label for="name">Tank name</label>
       <input id="name" type="text" value="${esc(c.name || "")}">
       ${showPhoto ? `<label for="photo">Tank photo URL (header)</label>
-      <input id="photo" type="text" placeholder="https://…/tank.jpg"
+      <input id="photo" type="text" placeholder="https://…/tank.jpg or /local/tank.jpg"
         value="${esc(c.photo || "")}">` : ""}
       ${select("preset", "Preset", [
         ["none", "None (no preset label)"],

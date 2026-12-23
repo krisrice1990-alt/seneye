@@ -70,6 +70,7 @@ from .const import (
     DOMAIN,
     RANGE_LINES,
     effective_dashboard_card_set,
+    entry_identity,
     effective_dashboard_form,
     graph_ranges_confirmed,
     validate_dashboard_accent,
@@ -183,7 +184,7 @@ def _supported_key(device: dict, key: str) -> bool:
         return True
     if model == "reef":
         return key != "light"
-    if key == "par":
+    if key in ("par", "pur"):
         return False
     if key in ("lux", "kelvin"):
         return key in device.get("entities", {})
@@ -429,8 +430,6 @@ class DashboardSettings:
     def overlays_lines(self, reading_key: str) -> bool:
         if self.range_lines == "none":
             return False
-        if self.range_lines == "water":
-            return reading_key in WATER_KEYS
         return True
 
 
@@ -1968,7 +1967,7 @@ def _devices_with_entities(
             ):
                 continue
             entity_id = _entity_id(
-                hass, "sensor", f"{entry.unique_id}_{device_id}_{key}"
+                hass, "sensor", f"{entry_identity(entry)}_{device_id}_{key}"
             )
             if entity_id is None:
                 if _needed(key):
@@ -2020,7 +2019,7 @@ def _devices_with_entities(
                     entity_id = _entity_id(
                         hass,
                         "sensor",
-                        f"{entry.unique_id}_{device_id}_{line_key}",
+                        f"{entry_identity(entry)}_{device_id}_{line_key}",
                     )
                     if entity_id is None:
                         return None
@@ -2076,8 +2075,8 @@ def _devices_with_entities(
             expected_keys = [
                 key
                 for key in SPECTRUM_KEYS
-                if reading is None
-                or getattr(
+                if expect_spectrum
+                and getattr(
                     reading,
                     next(
                         channel
@@ -2092,7 +2091,7 @@ def _devices_with_entities(
                 entity_id = _entity_id(
                     hass,
                     "sensor",
-                    f"{entry.unique_id}_{device_id}_{key}",
+                    f"{entry_identity(entry)}_{device_id}_{key}",
                 )
                 if entity_id is None and expect_spectrum:
                     return None
@@ -2101,11 +2100,11 @@ def _devices_with_entities(
             entity_id = _entity_id(
                 hass,
                 "image",
-                f"{entry.unique_id}_{device_id}_spectrum_curve",
+                f"{entry_identity(entry)}_{device_id}_spectrum_curve",
             )
             if entity_id is None and expect_spectrum:
                 return None
-            if entity_id is not None:
+            if entity_id is not None and expect_spectrum:
                 entities["spectrum_curve"] = entity_id
             # Lux spectrum: only expected (and only shown) when
             # a distinct LUX widget reading landed; stale Lux
@@ -2137,7 +2136,7 @@ def _devices_with_entities(
                     entity_id = _entity_id(
                         hass,
                         "sensor",
-                        f"{entry.unique_id}_{device_id}_{key}",
+                        f"{entry_identity(entry)}_{device_id}_{key}",
                     )
                     if entity_id is None:
                         return None
@@ -2145,14 +2144,14 @@ def _devices_with_entities(
                 entity_id = _entity_id(
                     hass,
                     "image",
-                    f"{entry.unique_id}_{device_id}_lux_spectrum_curve",
+                    f"{entry_identity(entry)}_{device_id}_lux_spectrum_curve",
                 )
                 if entity_id is None:
                     return None
                 entities["lux_spectrum_curve"] = entity_id
         for key in STATUS_KEYS:
             entity_id = _entity_id(
-                hass, "sensor", f"{entry.unique_id}_{device_id}_{key}"
+                hass, "sensor", f"{entry_identity(entry)}_{device_id}_{key}"
             )
             if entity_id is not None:
                 entities[key] = entity_id
@@ -2160,7 +2159,7 @@ def _devices_with_entities(
             entity_id = _entity_id(
                 hass,
                 "binary_sensor",
-                f"{entry.unique_id}_{device_id}_{key}",
+                f"{entry_identity(entry)}_{device_id}_{key}",
             )
             if entity_id is not None:
                 entities[key] = entity_id
@@ -2171,7 +2170,7 @@ def _devices_with_entities(
             ("text", "activate_slide"),
         ):
             entity_id = _entity_id(
-                hass, domain, f"{entry.unique_id}_{device_id}_{key}"
+                hass, domain, f"{entry_identity(entry)}_{device_id}_{key}"
             )
             if entity_id is not None:
                 entities[key] = entity_id
@@ -2501,7 +2500,7 @@ def _device_signature(coordinator, hass=None, entry=None) -> tuple:
                     entity_id = _entity_id(
                         hass,
                         domain,
-                        f"{entry.unique_id}_{device_id}_{key}",
+                        f"{entry_identity(entry)}_{device_id}_{key}",
                     )
                 except Exception:
                     entity_id = None
@@ -2578,10 +2577,21 @@ def async_schedule_dashboard_sync(hass, entry, coordinator) -> None:
         create_task = getattr(hass, "async_create_task", None)
         if create_task is None:
             return
+        existing = getattr(
+            coordinator, "_dashboard_sync_state", None
+        )
+        if isinstance(existing, dict) and callable(
+            existing.get("start")
+        ):
+            # Already scheduled for this entry: dashboard-only
+            # option saves must not stack duplicate listeners.
+            existing["start"]()
+            return
         state = {
             "signature": _device_signature(coordinator, hass, entry),
             "task": None,
         }
+        coordinator._dashboard_sync_state = state
 
         async def _run() -> None:
             for delay in (0, 10, 30, 60):
@@ -2594,6 +2604,8 @@ def async_schedule_dashboard_sync(hass, entry, coordinator) -> None:
             task = state["task"]
             if task is None or task.done():
                 state["task"] = create_task(_run())
+
+        state["start"] = _start
 
         def _check_signature() -> None:
             signature = _device_signature(coordinator, hass, entry)
