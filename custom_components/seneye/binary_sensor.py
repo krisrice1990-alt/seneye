@@ -24,7 +24,9 @@ from .entity import SeneyeEntity, async_add_discovered_entities
 class SeneyeProblemDescription(BinarySensorEntityDescription):
     """Description for one problem binary sensor."""
 
-    value_fn: Callable[[SeneyeDevice], bool]
+    # Tri-state: None = Seneye did not report it, shown as
+    # unknown, never as off (no problem).
+    value_fn: Callable[[SeneyeDevice], bool | None]
 
 
 PROBLEM_DESCRIPTIONS: tuple[SeneyeProblemDescription, ...] = (
@@ -73,7 +75,7 @@ MAINTENANCE_DESCRIPTION = SeneyeProblemDescription(
     key="maintenance_active",
     name="Maintenance active",
     entity_category=EntityCategory.DIAGNOSTIC,
-    value_fn=lambda device: bool(device.maintenance_active),
+    value_fn=lambda device: device.maintenance_active,
 )
 
 

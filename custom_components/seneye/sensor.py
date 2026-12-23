@@ -395,11 +395,18 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
         # A disconnected monitor's last values are stale, and pH/NH3
         # stop being recorded when the slide expires or is wrong.
         # Show unavailable rather than a number nobody should trust.
-        if device.disconnected or device.out_of_water or device.is_stale():
+        # Only a known problem blocks the reading: an unreported
+        # flag is unknown on its own entity/attributes, and the
+        # reported reading itself is still real data.
+        if (
+            device.disconnected is True
+            or device.out_of_water is True
+            or device.is_stale() is True
+        ):
             return False
         if (
             self.entity_description.key in SLIDE_READINGS
-            and device.slide_problem()
+            and device.slide_problem() is True
         ):
             return False
         return True
@@ -590,7 +597,12 @@ class SeneyeRangeSensor(SeneyeEntity, SensorEntity):
 
 
 class SeneyeStatusSensor(SeneyeEntity, SensorEntity):
-    """Connected/Disconnected, matching the community YAML sensor."""
+    """Connected/Disconnected (community YAML wording).
+
+    Unknown (None) when Seneye did not report the flag; never
+    a guessed "Connected". Attributes carry the tri-state
+    flags as-is, None included.
+    """
 
     _attr_name = "Status"
     _attr_icon = "mdi:fishbowl-outline"

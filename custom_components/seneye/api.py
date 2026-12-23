@@ -36,21 +36,36 @@ Read endpoints, in the order tried:
    parameters — the older documented login from the forum thread
    / Node-RED flow.
 
-If a listed device still has no readings, the documented
-per-device call ``GET /v1/devices/{id}?IncludeState=1`` is made
-for that device and its readings/status replace the bare entry.
+No single answer is trusted to be complete. The first
+combination that returns devices is the primary list; when any
+device is missing an expected field (readings, status flags,
+slide fields, last experiment, maintenance state), the other
+list combinations are fetched too and merged field-by-field by
+device ID, then the documented per-device call
+``GET /v1/devices/{id}?IncludeState=1`` fills whatever is still
+missing for that device. Merging only ever fills a missing
+field, never overwrites a reported one, and a per-device answer
+for a different ID is never attached to a tank. A complete
+primary list is one request per poll. A supplemental route that
+does not help, or is unavailable, is not retried for the same
+missing fields for an hour, and a supplemental 429/5xx, redirect,
+network error, or oversized body stops all supplemental
+fetching for an hour and returns what is already known: the API
+is rate-limited, so completeness never becomes hammering.
 
-Whichever combination first returns devices is remembered, so
-steady-state polling is one request per poll. If the remembered
-combination later fails, the remaining combinations are retried
-once in the same fetch. Fallback happens on an auth rejection
-(401/403), a missing endpoint (404/405), an unparseable answer, or
-an empty device list (a newer endpoint answering empty must not
-hide devices the older one can see). If every answering endpoint
-says the account has no devices, that is a failure, not a
-successful empty poll. Network errors, redirects, oversized
-bodies, and HTTP 429/5xx do not fall back: hammering a
+The primary combination is remembered. If it later fails, the
+remaining combinations are retried once in the same fetch.
+Fallback happens on an auth rejection (401/403), a missing
+endpoint (404/405), an unparseable answer, or an empty device
+list (a newer endpoint answering empty must not hide devices
+the older one can see). If every answering endpoint says the
+account has no devices, that is a failure, not a successful
+empty poll. Network errors, redirects, oversized bodies, and
+HTTP 429/5xx do not fall back as the primary route: hammering a
 rate-limited API three ways during an outage helps nobody.
+
+Flags are tri-state: a missing or unrecognised flag is ``None``
+(not reported), never off, Connected, fresh, or slide-fine.
 
 The query-parameter login is kept only as the last fallback because
 some accounts may not accept basic auth on either endpoint. It is
@@ -83,6 +98,7 @@ import json
 import logging
 import math
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -120,6 +136,14 @@ SLIDE_READINGS = ("ph", "nh3")
 
 # (endpoint, auth) combinations in fallback order.
 ATTEMPTS = (("v2", "appsen"), ("v1", "basic"), ("v1", "query"))
+
+# Supplemental (completeness) fetching cooldown. A route/fill
+# that was unavailable or did not supply the missing fields is
+# rechecked after an hour, not every poll; the community-reported
+# API limit is ~20 requests/hour. A route that does supply
+# missing fields is used each poll, because those fields are
+# real data the primary list does not carry.
+SUPPLEMENT_COOLDOWN_SECONDS = 3600
 
 # A device list for a handful of tanks is a few KiB. Cap the body
 # before JSON parsing so a broken/hostile endpoint cannot make HA
@@ -361,19 +385,46 @@ def _bounded_int(
     return number
 
 
-def _to_bool(value: Any) -> bool:
+_TRUE_WORDS = frozenset(
+    {"1", "2", "true", "yes", "y", "t", "on", "active", "enabled"}
+)
+_FALSE_WORDS = frozenset(
+    {"0", "false", "no", "n", "f", "off", "inactive", "disabled"}
+)
+
+
+def _to_bool(value: Any) -> bool | None:
+    """Tri-state flag parsing: True, False, or None (not reported).
+
+    Missing, empty, and unrecognised values are None, never a
+    guessed off. That matters most for maintenance: reading
+    ``"on"``/``"active"``/``"2"`` (or garbage) as known-off would
+    defeat the coordinator's unknown-state double-toggle guard.
+    Numbers other than 0/1/2 are unrecognised, not truthy.
+    """
     if isinstance(value, bool):
         return value
-    if isinstance(value, (int, float)) and math.isfinite(value):
-        return value != 0
+    if isinstance(value, (int, float)):
+        if not math.isfinite(value):
+            return None
+        if value == 0:
+            return False
+        if value in (1, 2):
+            return True
+        return None
     if isinstance(value, str):
-        return value.strip().lower() in ("1", "true", "yes")
-    return False
+        word = value.strip().lower()
+        if word in _TRUE_WORDS:
+            return True
+        if word in _FALSE_WORDS:
+            return False
+        number = _to_float(word)
+        if number is not None:
+            return _to_bool(number)
+    return None
 
 
 def _to_bool_or_none(value: Any) -> bool | None:
-    if value is None:
-        return None
     return _to_bool(value)
 
 
@@ -442,9 +493,12 @@ class SeneyeDevice:
     device_id: str
     description: str
     type_code: str
-    disconnected: bool = False
-    out_of_water: bool = False
-    wrong_slide: bool = False
+    # Tri-state: None means Seneye did not report the flag (or
+    # reported something unrecognised). Never default to False:
+    # that would render as Connected / in water / slide fine.
+    disconnected: bool | None = None
+    out_of_water: bool | None = None
+    wrong_slide: bool | None = None
     slide_serial: str | None = None
     slide_expires: datetime | None = None
     last_experiment: datetime | None = None
@@ -468,23 +522,38 @@ class SeneyeDevice:
         return "Seneye"
 
     @property
-    def status_text(self) -> str:
-        """Matches the community YAML status sensor wording."""
+    def status_text(self) -> str | None:
+        """Community YAML wording; None when not reported.
+
+        Unknown must not render as "Connected".
+        """
+        if self.disconnected is None:
+            return None
         return "Disconnected" if self.disconnected else "Connected"
 
-    def slide_expired(self, now: datetime | None = None) -> bool:
+    def slide_expired(self, now: datetime | None = None) -> bool | None:
+        """True/False when knowable, else None (not reported)."""
         if self.slide_expires is not None:
             return self.slide_expires <= (now or datetime.now(timezone.utc))
-        # With no expiry timestamp, a reported zero means no slide
-        # life remains; do not keep trusting pH/NH3.
-        return (
-            self.slide_days_left_reported is not None
-            and self.slide_days_left_reported <= 0
-        )
+        if self.slide_days_left_reported is not None:
+            # A reported zero means no slide life remains; do not
+            # keep trusting pH/NH3. A positive figure is real
+            # evidence the slide has life left.
+            return self.slide_days_left_reported <= 0
+        return None
 
-    def slide_problem(self, now: datetime | None = None) -> bool:
-        """True when pH/NH3 cannot be trusted (expired or wrong slide)."""
-        return self.wrong_slide or self.slide_expired(now)
+    def slide_problem(self, now: datetime | None = None) -> bool | None:
+        """Whether pH/NH3 cannot be trusted, tri-state.
+
+        True on a known wrong/expired slide, False only when
+        both are known fine, else None.
+        """
+        expired = self.slide_expired(now)
+        if self.wrong_slide is True or expired is True:
+            return True
+        if self.wrong_slide is False and expired is False:
+            return False
+        return None
 
     def slide_days_left(self, now: datetime | None = None) -> int | None:
         """Whole days until the slide expires, if that is knowable.
@@ -507,10 +576,14 @@ class SeneyeDevice:
             return None
         return (now or datetime.now(timezone.utc)) - self.last_experiment
 
-    def is_stale(self, now: datetime | None = None) -> bool:
+    def is_stale(self, now: datetime | None = None) -> bool | None:
+        """True/False when the reading time is known, else None.
+
+        No last-experiment time is unknown freshness, not fresh.
+        """
         age = self.reading_age(now)
         if age is None:
-            return False
+            return None
         # A timestamp far in the future is corrupt/skewed, not fresh.
         return age > STALE_AFTER or age < -timedelta(minutes=15)
 
@@ -574,6 +647,20 @@ def _parse_reading(key: str, raw: Any) -> Reading | None:
     )
 
 
+def _first_parsed(parser, *values):
+    """First value the parser recognises; unrecognised is skipped.
+
+    A garbage value in one place must not hide a real value for
+    the same field in another place (status vs top level), and
+    no recognised value anywhere stays None, never a default.
+    """
+    for value in values:
+        parsed = parser(value)
+        if parsed is not None:
+            return parsed
+    return None
+
+
 def _parse_device(raw: Any) -> SeneyeDevice:
     if not isinstance(raw, dict):
         raise SeneyeInvalidResponseError(
@@ -591,7 +678,7 @@ def _parse_device(raw: Any) -> SeneyeDevice:
         raise SeneyeInvalidResponseError(
             "Seneye device status was not an object"
         )
-    exps = _get(raw, "exps", "experiments")
+    exps = _get(raw, "exps", "experiments", "readings")
     if exps is None:
         exps = {}
     if not isinstance(exps, dict):
@@ -624,47 +711,140 @@ def _parse_device(raw: Any) -> SeneyeDevice:
     # a bare bool/number/string, the same nested in status/state,
     # or flat maintenance_active-style fields. A payload with
     # none of these (e.g. the v1 list) leaves it unknown (None)
-    # — never guessed.
-    maintenance = _get(raw, "maintenance")
-    if maintenance is None:
-        maintenance = _get(status, "maintenance")
-    maintenance_active = None
-    maintenance_ends = None
-    if isinstance(maintenance, dict):
-        maintenance_active = _to_bool_or_none(
-            _get(
-                maintenance,
-                "is_active", "active", "isactive", "a", "on",
-            )
-        )
-        maintenance_ends = _to_datetime(
-            _get(maintenance, "ends", "end", "expires", "until", "e")
-        )
-    elif maintenance is not None:
-        maintenance_active = _to_bool_or_none(maintenance)
-    if maintenance_active is None:
-        maintenance_active = _to_bool_or_none(
-            _get(
-                raw,
+    # — never guessed. Every candidate is tried: a garbage value
+    # in one shape must not hide a real one in another.
+    maintenance_dicts = [
+        value
+        for value in (_get(raw, "maintenance"), _get(status, "maintenance"))
+        if isinstance(value, dict)
+    ]
+    maintenance_bare = [
+        value
+        for value in (_get(raw, "maintenance"), _get(status, "maintenance"))
+        if value is not None and not isinstance(value, dict)
+    ]
+    maintenance_active = _first_parsed(
+        _to_bool,
+        *(
+            _get(maintenance, name)
+            for maintenance in maintenance_dicts
+            for name in ("is_active", "active", "isactive", "a", "on")
+        ),
+        *maintenance_bare,
+        *(
+            _get(container, name)
+            for container in (raw, status)
+            for name in (
                 "maintenance_active", "maintenanceactive",
                 "is_maintenance", "in_maintenance",
             )
+        ),
+    )
+    maintenance_ends = _first_parsed(
+        _to_datetime,
+        *(
+            _get(maintenance, name)
+            for maintenance in maintenance_dicts
+            for name in ("ends", "end", "expires", "until", "e")
+        ),
+        *(
+            _get(container, name)
+            for container in (raw, status)
+            for name in ("maintenance_ends", "maintenance_until")
+        ),
+    )
+    # Status/slide fields may sit in status/state, at the top
+    # level of the device, or in a nested slide dict. All three
+    # places are read; top-level slide fields used to be dropped.
+    slide_dicts = [
+        value
+        for value in (_get(raw, "slide"), _get(status, "slide"))
+        if isinstance(value, dict)
+    ]
+
+    def flat_bool(*names):
+        return _first_parsed(
+            _to_bool,
+            *(
+                _get(container, name)
+                for container in (status, raw)
+                for name in names
+            ),
         )
-    if maintenance_active is None:
-        maintenance_active = _to_bool_or_none(
-            _get(status, "maintenance_active", "is_maintenance")
-        )
-    if maintenance_ends is None:
-        maintenance_ends = _to_datetime(
-            _get(raw, "maintenance_ends", "maintenance_until")
-        )
-    slide_days_raw = _get(status, "slide_days_left", "slidedaysleft")
-    if slide_days_raw is None:
-        slide_days_raw = _get(raw, "slide_days_left", "slidedaysleft")
+
+    disconnected = flat_bool("disconnected", "is_disconnected")
+    if disconnected is None:
+        connected = flat_bool("connected", "is_connected")
+        if connected is not None:
+            disconnected = not connected
+    out_of_water = flat_bool("out_of_water", "outofwater")
+    wrong_slide = _first_parsed(
+        _to_bool,
+        *(
+            _get(container, name)
+            for container in (status, raw)
+            for name in ("wrong_slide", "wrongslide")
+        ),
+        *(_get(slide, "wrong") for slide in slide_dicts),
+    )
+    slide_serial = _first_parsed(
+        _clean_text,
+        *(
+            _get(container, name)
+            for container in (status, raw)
+            for name in ("slide_serial", "slideserial")
+        ),
+        *(
+            _get(slide, name)
+            for slide in slide_dicts
+            for name in ("serial", "code", "slide_serial")
+        ),
+    )
+    slide_expires = _first_parsed(
+        _to_datetime,
+        *(
+            _get(container, name)
+            for container in (status, raw)
+            for name in (
+                "slide_expires", "slideexpires",
+                "slide_expiry", "slideexpiry",
+            )
+        ),
+        *(
+            _get(slide, name)
+            for slide in slide_dicts
+            for name in ("expires", "expiry", "slide_expires")
+        ),
+    )
+    last_experiment = _first_parsed(
+        _to_datetime,
+        *(
+            _get(container, name)
+            for container in (status, raw)
+            for name in ("last_experiment", "last_reading")
+        ),
+    )
+    slide_days_left_reported = _first_parsed(
+        lambda value: _bounded_int(value, 0, 3650),
+        *(
+            _get(container, name)
+            for container in (status, raw)
+            for name in ("slide_days_left", "slidedaysleft")
+        ),
+        *(
+            _get(slide, name)
+            for slide in slide_dicts
+            for name in ("days_left", "daysleft", "slide_days_left")
+        ),
+    )
     known_status = {
-        "disconnected", "out_of_water", "wrong_slide", "slide_serial",
-        "slide_expires", "last_experiment", "last_reading",
-        "slide_days_left", "slidedaysleft",
+        "disconnected", "is_disconnected", "connected", "is_connected",
+        "out_of_water", "outofwater", "wrong_slide", "wrongslide",
+        "slide_serial", "slideserial", "slide_expires", "slideexpires",
+        "slide_expiry", "slideexpiry", "last_experiment", "last_reading",
+        "slide_days_left", "slidedaysleft", "slide", "maintenance",
+        "maintenance_active", "is_maintenance", "maintenance_ends",
+        "maintenance_until",
     }
     extra_status: dict[str, Any] = {}
     for raw_key, value in status.items():
@@ -693,22 +873,32 @@ def _parse_device(raw: Any) -> SeneyeDevice:
                 extra_status[key] = text
     return SeneyeDevice(
         device_id=device_id,
-        description=_clean_text(_get(raw, "description", "name"))
+        description=_first_parsed(
+            _clean_text,
+            _get(raw, "description"),
+            _get(raw, "name"),
+        )
         or "Seneye",
-        type_code=_clean_text(_get(raw, "type"), max_length=16) or "",
-        disconnected=_to_bool(_get(status, "disconnected")),
-        out_of_water=_to_bool(_get(status, "out_of_water")),
-        wrong_slide=_to_bool(_get(status, "wrong_slide")),
-        slide_serial=_clean_text(_get(status, "slide_serial")),
-        slide_expires=_to_datetime(_get(status, "slide_expires")),
-        last_experiment=_to_datetime(
-            _get(status, "last_experiment", "last_reading")
-        ),
+        type_code=_first_parsed(
+            lambda value: _clean_text(value, max_length=16),
+            _get(raw, "type"),
+            _get(raw, "type_code"),
+            _get(raw, "device_type"),
+        )
+        or "",
+        disconnected=disconnected,
+        out_of_water=out_of_water,
+        wrong_slide=wrong_slide,
+        slide_serial=slide_serial,
+        slide_expires=slide_expires,
+        last_experiment=last_experiment,
         readings=readings,
-        source=_clean_text(_get(raw, "source")),
+        source=_first_parsed(
+            _clean_text, _get(raw, "source"), _get(status, "source")
+        ),
         maintenance_active=maintenance_active,
         maintenance_ends=maintenance_ends,
-        slide_days_left_reported=_bounded_int(slide_days_raw, 0, 3650),
+        slide_days_left_reported=slide_days_left_reported,
         extra_status=extra_status,
     )
 
@@ -757,6 +947,126 @@ def parse_devices(payload: Any) -> list[SeneyeDevice]:
         seen.add(device.device_id)
     return devices
 
+
+def _missing_fields(device: SeneyeDevice) -> tuple[str, ...]:
+    """Expected fields Seneye did not report for this device.
+
+    Drives completeness fetching: any entry here means another
+    route may carry real data this answer lacks. Slide expiry
+    is satisfied by either the timestamp or a reported
+    days-left figure; maintenance ends is only expected while
+    maintenance is known active. ``source`` and reading
+    sub-fields other than ``curr`` are extras, not expected.
+    """
+    missing: list[str] = []
+    if device.description == "Seneye":
+        missing.append("description")
+    if not device.type_code:
+        missing.append("type_code")
+    # Core readings each model reports. A temperature-only Home
+    # answer is partial even when every status field arrived:
+    # pH/NH3/light may be on another route. Reef light arrives
+    # as lux/par/kelvin (or light), any one satisfies it. An
+    # unknown type is only expected to report something.
+    expected_readings = {
+        "1": ("temperature", "ph", "nh3", "light"),
+        "2": ("temperature", "ph", "nh3", "light"),
+        "3": ("temperature", "ph", "nh3"),
+    }.get(device.type_code, ())
+    if not device.readings and not expected_readings:
+        missing.append("readings")
+    for key in sorted(
+        set(expected_readings) | set(device.readings)
+    ):
+        reading = device.readings.get(key)
+        if reading is None or reading.curr is None:
+            missing.append(f"reading:{key}")
+    if device.type_code == "3" and not any(
+        key in device.readings
+        and device.readings[key].curr is not None
+        for key in ("light", "lux", "par", "kelvin")
+    ):
+        missing.append("reading:light")
+    for name in ("disconnected", "out_of_water", "wrong_slide"):
+        if getattr(device, name) is None:
+            missing.append(name)
+    if device.slide_serial is None:
+        missing.append("slide_serial")
+    if (
+        device.slide_expires is None
+        and device.slide_days_left_reported is None
+    ):
+        missing.append("slide_expiry")
+    if device.last_experiment is None:
+        missing.append("last_experiment")
+    if device.maintenance_active is None:
+        missing.append("maintenance_active")
+    elif device.maintenance_active and device.maintenance_ends is None:
+        missing.append("maintenance_ends")
+    return tuple(missing)
+
+
+def _merge_device(target: SeneyeDevice, source: SeneyeDevice) -> None:
+    """Fill target's missing fields from source, same device only.
+
+    Callers match by device ID first. A reported value is never
+    overwritten by another route's value for the same field.
+    """
+    if target.description == "Seneye" and source.description != "Seneye":
+        target.description = source.description
+    if not target.type_code:
+        target.type_code = source.type_code
+    for name in (
+        "disconnected", "out_of_water", "wrong_slide",
+        "slide_serial", "slide_expires", "last_experiment",
+        "source", "maintenance_active", "maintenance_ends",
+        "slide_days_left_reported",
+    ):
+        if getattr(target, name) is None:
+            setattr(target, name, getattr(source, name))
+    for key, value in source.extra_status.items():
+        target.extra_status.setdefault(key, value)
+    for key, reading in source.readings.items():
+        existing = target.readings.get(key)
+        if existing is None:
+            target.readings[key] = reading
+            continue
+        for name in (
+            "curr", "avg", "trend", "critical_in", "status", "max_value",
+        ):
+            if getattr(existing, name) is None:
+                setattr(existing, name, getattr(reading, name))
+        if not existing.advises:
+            existing.advises = reading.advises
+
+
+def _merge_device_lists(
+    devices: list[SeneyeDevice], others: list[SeneyeDevice]
+) -> bool:
+    """Merge another list into devices by ID. True if a device was added."""
+    by_id = {device.device_id: device for device in devices}
+    added = False
+    for other in others:
+        existing = by_id.get(other.device_id)
+        if existing is None:
+            devices.append(other)
+            by_id[other.device_id] = other
+            added = True
+        else:
+            _merge_device(existing, other)
+    return added
+
+
+def _missing_signature(
+    devices: list[SeneyeDevice],
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    return tuple(
+        (device.device_id, _missing_fields(device))
+        for device in devices
+        if _missing_fields(device)
+    )
+
+
 def _payload_shape(payload: Any) -> dict[str, Any]:
     """TEMPORARY: field names Seneye sent, never values.
 
@@ -801,8 +1111,9 @@ class SeneyeClient:
     """Minimal async client for the Seneye cloud API.
 
     ``session`` is an aiohttp session (Home Assistant's shared one in
-    production, a fake in tests). One GET per fetch in steady state,
-    for all devices.
+    production, a fake in tests). One GET per fetch when the
+    primary list is complete; supplemental routes only fill
+    missing fields (see module docstring).
     """
 
     def __init__(
@@ -818,6 +1129,20 @@ class SeneyeClient:
         self._timeout = timeout
         # ("v2"/"v1", "appsen"/"basic"/"query") once one has worked.
         self.attempt: tuple[str, str] | None = None
+        # Supplemental-fetch learning (monotonic deadlines).
+        # Unavailable route/device: do not retry as a supplement
+        # for an hour. No-help: keyed by the exact missing-field
+        # signature, so a changed shape is retried straight away.
+        # Blocked: a supplemental 429/5xx/redirect/network error
+        # stops all supplemental fetching for an hour. None of
+        # this ever blocks primary fallback discovery.
+        self._supplement_unavailable_until: dict[
+            tuple[str, str], float
+        ] = {}
+        self._supplement_no_help_until: dict[Any, float] = {}
+        self._fill_unavailable_until: dict[str, float] = {}
+        self._fill_no_help_until: dict[Any, float] = {}
+        self._supplement_blocked_until = 0.0
         # TEMPORARY diagnostics (2026-12-21, Kris's order): shape
         # of the last payload Seneye sent, field names only, no
         # values. Remove once owner testing proves readings.
@@ -937,14 +1262,27 @@ class SeneyeClient:
                 self._scrub(f"Could not reach the Seneye cloud: {err}")
             ) from None
 
-    async def async_fetch_devices(self) -> list[SeneyeDevice]:
-        """Fetch every device on the account.
+    def _cooldown_active(self, deadline: float) -> bool:
+        return time.monotonic() < deadline
 
-        The remembered endpoint/auth is tried first, then every
-        other combination once if it now rejects, disappears,
-        answers invalid data, or reports no devices. Persistent
-        emptiness raises SeneyeNoDevicesError so polling backs off
-        and entities go unavailable instead of reporting success.
+    def _set_cooldown(self, store: dict, key: Any) -> None:
+        store[key] = time.monotonic() + SUPPLEMENT_COOLDOWN_SECONDS
+
+    async def async_fetch_devices(self) -> list[SeneyeDevice]:
+        """Fetch every device on the account, merged across routes.
+
+        The remembered endpoint/auth is tried first as the
+        primary list, then every other combination once if it
+        now rejects, disappears, answers invalid data, or
+        reports no devices. Persistent emptiness raises
+        SeneyeNoDevicesError so polling backs off and entities
+        go unavailable instead of reporting success.
+
+        A primary list with missing expected fields is not the
+        end state: the remaining list combinations and then the
+        per-device call fill the gaps field-by-field by device
+        ID, subject to the supplemental cooldowns. Fields still
+        missing after that stay None (unknown), never invented.
         """
         if self.attempt in ATTEMPTS:
             attempts = (self.attempt,) + tuple(
@@ -956,7 +1294,12 @@ class SeneyeClient:
         saw_auth_rejection = False
         saw_empty = False
         last_invalid: SeneyeInvalidResponseError | None = None
+        tried: set[tuple[str, str]] = set()
+        devices: list[SeneyeDevice] | None = None
+        primary: tuple[str, str] | None = None
+        primary_payload: Any = None
         for endpoint, method in attempts:
+            tried.add((endpoint, method))
             try:
                 status, payload = await self._async_get(endpoint, method)
             except SeneyeInvalidResponseError as err:
@@ -967,11 +1310,17 @@ class SeneyeClient:
             label = f"{endpoint}-{method}"
             if status in (401, 403):
                 saw_auth_rejection = True
+                self._set_cooldown(
+                    self._supplement_unavailable_until, (endpoint, method)
+                )
                 _LOGGER.debug(
                     "Seneye %s rejected (HTTP %s)", label, status
                 )
                 continue
             if status in (404, 405):
+                self._set_cooldown(
+                    self._supplement_unavailable_until, (endpoint, method)
+                )
                 _LOGGER.debug(
                     "Seneye %s not available (HTTP %s)", label, status
                 )
@@ -984,96 +1333,267 @@ class SeneyeClient:
                     f"Seneye cloud answered HTTP {status}"
                 )
             try:
-                devices = parse_devices(payload)
+                parsed = parse_devices(payload)
             except SeneyeInvalidResponseError as err:
                 last_invalid = err
+                self._set_cooldown(
+                    self._supplement_unavailable_until, (endpoint, method)
+                )
                 _LOGGER.debug(
                     "Seneye %s answered unparseable data", label
                 )
                 continue
-            if not devices:
+            if not parsed:
                 saw_empty = True
+                self._set_cooldown(
+                    self._supplement_unavailable_until, (endpoint, method)
+                )
                 _LOGGER.debug("Seneye %s reported no devices", label)
                 continue
-            if self.attempt != (endpoint, method):
-                self.attempt = (endpoint, method)
-                _LOGGER.debug("Seneye connection method: %s", label)
-            # TEMPORARY diagnostics: names only, see debug_shape.
-            self.debug_shape = {
-                "connection_method": label,
-                "list": _payload_shape(payload),
-                "fills": [],
-            }
-            devices = await self._async_fill_readings(
-                devices, endpoint, method
+            devices = parsed
+            primary = (endpoint, method)
+            primary_payload = payload
+            break
+        if devices is None or primary is None:
+            if saw_empty:
+                raise SeneyeNoDevicesError(
+                    "Seneye account reported no devices"
+                )
+            if saw_auth_rejection:
+                raise SeneyeAuthError(
+                    "Seneye rejected the account login "
+                    f"(HTTP {last_status})"
+                )
+            if last_invalid is not None:
+                raise last_invalid
+            raise SeneyeConnectionError(
+                f"Seneye cloud answered HTTP {last_status}"
             )
+        if self.attempt != primary:
+            self.attempt = primary
             _LOGGER.debug(
-                "Seneye poll ok via %s: %d device(s), "
-                "readings per device: %s",
-                label,
-                len(devices),
-                ", ".join(str(len(device.readings)) for device in devices)
-                or "none",
+                "Seneye connection method: %s-%s", primary[0], primary[1]
             )
-            return devices
-        if saw_empty:
-            raise SeneyeNoDevicesError(
-                "Seneye account reported no devices"
+        # TEMPORARY diagnostics: names only, see debug_shape.
+        self.debug_shape = {
+            "connection_method": f"{primary[0]}-{primary[1]}",
+            "list": _payload_shape(primary_payload),
+            "supplements": [],
+            "fills": [],
+        }
+        # The v1 auth for per-device fill: the primary's when
+        # the primary was v1, else the first supplemental v1
+        # auth that answered (basic before query, so credentials
+        # stay out of the URL when basic works), else basic.
+        v1_method = primary[1] if primary[0] == "v1" else None
+        if _missing_signature(devices):
+            v1_method = await self._async_supplement_lists(
+                devices, tried, v1_method
             )
-        if saw_auth_rejection:
-            raise SeneyeAuthError(
-                f"Seneye rejected the account login (HTTP {last_status})"
+        if _missing_signature(devices):
+            await self._async_fill_devices(devices, v1_method or "basic")
+        _LOGGER.debug(
+            "Seneye poll ok via %s-%s: %d device(s), "
+            "readings per device: %s, missing fields: %s",
+            primary[0],
+            primary[1],
+            len(devices),
+            ", ".join(str(len(device.readings)) for device in devices)
+            or "none",
+            ", ".join(
+                f"{device_id}:{'/'.join(fields)}"
+                for device_id, fields in _missing_signature(devices)
             )
-        if last_invalid is not None:
-            raise last_invalid
-        raise SeneyeConnectionError(
-            f"Seneye cloud answered HTTP {last_status}"
+            or "none",
         )
+        return devices
 
-    async def _async_fill_readings(
+    async def _async_supplement_lists(
         self,
         devices: list[SeneyeDevice],
-        endpoint: str,
-        method: str,
-    ) -> list[SeneyeDevice]:
-        """Fill bare devices from the documented per-device call.
+        tried: set[tuple[str, str]],
+        v1_method: str | None,
+    ) -> str | None:
+        """Merge the other list routes into devices, by device ID.
 
-        A list answer can carry devices with no readings and no
-        status. For each such device, ``GET
-        /v1/devices/{id}?IncludeState=1`` is the documented way
-        to get its state and experiments. A failed fill keeps the
-        bare device; the poll itself already succeeded.
+        Returns the v1 auth for per-device fill. A supplemental
+        failure never fails the poll: the primary data is real,
+        the missing fields stay unknown.
         """
-        if all(device.readings for device in devices):
-            return devices
-        fill_method = method if endpoint == "v1" else "basic"
-        filled: list[SeneyeDevice] = []
-        for device in devices:
-            if device.readings:
-                filled.append(device)
+        for endpoint, method in ATTEMPTS:
+            if not _missing_signature(devices):
+                break
+            if (endpoint, method) in tried:
+                continue
+            if self._cooldown_active(self._supplement_blocked_until):
+                break
+            if self._cooldown_active(
+                self._supplement_unavailable_until.get(
+                    (endpoint, method), 0.0
+                )
+            ):
+                continue
+            signature = _missing_signature(devices)
+            no_help_key = ((endpoint, method), signature)
+            if self._cooldown_active(
+                self._supplement_no_help_until.get(no_help_key, 0.0)
+            ):
+                continue
+            label = f"{endpoint}-{method}"
+            try:
+                status, payload = await self._async_get(endpoint, method)
+            except (SeneyeConnectionError, SeneyeInvalidResponseError):
+                # Network error or oversized body on a supplement:
+                # stop supplemental fetching, keep primary data.
+                self._supplement_blocked_until = (
+                    time.monotonic() + SUPPLEMENT_COOLDOWN_SECONDS
+                )
+                _LOGGER.debug(
+                    "Seneye supplemental %s failed; keeping primary data",
+                    label,
+                )
+                break
+            if status in (401, 403, 404, 405):
+                self._set_cooldown(
+                    self._supplement_unavailable_until, (endpoint, method)
+                )
+                _LOGGER.debug(
+                    "Seneye supplemental %s unavailable (HTTP %s)",
+                    label,
+                    status,
+                )
+                continue
+            if status != 200:
+                # 429/5xx/redirect: rate limit or outage. Stop all
+                # supplemental fetching for the cooldown; do not
+                # hammer the other routes or per-device calls.
+                self._supplement_blocked_until = (
+                    time.monotonic() + SUPPLEMENT_COOLDOWN_SECONDS
+                )
+                _LOGGER.debug(
+                    "Seneye supplemental %s answered HTTP %s; "
+                    "supplemental fetching paused",
+                    label,
+                    status,
+                )
+                break
+            try:
+                others = parse_devices(payload)
+            except SeneyeInvalidResponseError:
+                self._set_cooldown(
+                    self._supplement_unavailable_until, (endpoint, method)
+                )
+                continue
+            if not others:
+                self._set_cooldown(
+                    self._supplement_unavailable_until, (endpoint, method)
+                )
+                continue
+            # TEMPORARY diagnostics: names only.
+            self.debug_shape.setdefault("supplements", []).append(
+                {"connection_method": label, "shape": _payload_shape(payload)}
+            )
+            if endpoint == "v1" and v1_method is None:
+                v1_method = method
+            missing_before = sum(
+                len(fields) for _device_id, fields in signature
+            )
+            added = _merge_device_lists(devices, others)
+            missing_after = sum(
+                len(fields)
+                for _device_id, fields in _missing_signature(devices)
+            )
+            if added or missing_after < missing_before:
+                # This route carries real fields the primary
+                # lacks: use it again next poll.
+                self._supplement_no_help_until.pop(no_help_key, None)
+                self._supplement_unavailable_until.pop(
+                    (endpoint, method), None
+                )
+            else:
+                self._set_cooldown(
+                    self._supplement_no_help_until, no_help_key
+                )
+        return v1_method
+
+    async def _async_fill_devices(
+        self, devices: list[SeneyeDevice], fill_method: str
+    ) -> None:
+        """Fill still-missing fields from the per-device call.
+
+        ``GET /v1/devices/{id}?IncludeState=1`` for each device
+        with missing expected fields, merged field-by-field.
+        Only an answer carrying that exact device ID is merged;
+        another tank's readings are never attached. A failed
+        fill keeps the device as known; the poll already
+        succeeded on the list routes.
+        """
+        if self._cooldown_active(self._supplement_blocked_until):
+            return
+        for device in list(devices):
+            missing = _missing_fields(device)
+            if not missing:
+                continue
+            if self._cooldown_active(
+                self._fill_unavailable_until.get(device.device_id, 0.0)
+            ):
+                continue
+            no_help_key = (device.device_id, missing)
+            if self._cooldown_active(
+                self._fill_no_help_until.get(no_help_key, 0.0)
+            ):
                 continue
             try:
                 status, payload = await self._async_get(
                     "v1", fill_method, device_id=device.device_id
                 )
-                # TEMPORARY diagnostics: names only.
-                self.debug_shape.setdefault("fills", []).append(
-                    {
-                        "http_status": status,
-                        "shape": _payload_shape(payload),
-                    }
+            except (SeneyeConnectionError, SeneyeInvalidResponseError):
+                self._supplement_blocked_until = (
+                    time.monotonic() + SUPPLEMENT_COOLDOWN_SECONDS
                 )
-                if status != 200:
-                    raise SeneyeInvalidResponseError(
-                        f"per-device call answered HTTP {status}"
-                    )
-                candidates = parse_devices(payload)
-            except Exception:
                 _LOGGER.debug(
-                    "Seneye per-device fill failed for one device; "
-                    "keeping the bare entry"
+                    "Seneye per-device fill failed; keeping list data"
                 )
-                filled.append(device)
+                return
+            # TEMPORARY diagnostics: names only.
+            self.debug_shape.setdefault("fills", []).append(
+                {
+                    "http_status": status,
+                    "shape": _payload_shape(payload),
+                }
+            )
+            if status in (401, 403):
+                # Auth rejected: every fill would fail the same
+                # way. Stop and pause supplemental fetching.
+                self._supplement_blocked_until = (
+                    time.monotonic() + SUPPLEMENT_COOLDOWN_SECONDS
+                )
+                _LOGGER.debug(
+                    "Seneye per-device fill rejected (HTTP %s)", status
+                )
+                return
+            if status != 200 and status not in (404, 405):
+                # 429/5xx/redirect: stop filling other devices too.
+                self._supplement_blocked_until = (
+                    time.monotonic() + SUPPLEMENT_COOLDOWN_SECONDS
+                )
+                _LOGGER.debug(
+                    "Seneye per-device fill answered HTTP %s; "
+                    "supplemental fetching paused",
+                    status,
+                )
+                return
+            if status != 200:
+                self._set_cooldown(
+                    self._fill_unavailable_until, device.device_id
+                )
+                continue
+            try:
+                candidates = parse_devices(payload)
+            except SeneyeInvalidResponseError:
+                self._set_cooldown(
+                    self._fill_unavailable_until, device.device_id
+                )
                 continue
             match = next(
                 (
@@ -1081,18 +1601,27 @@ class SeneyeClient:
                     for candidate in candidates
                     if candidate.device_id == device.device_id
                 ),
-                candidates[0] if len(candidates) == 1 else None,
+                None,
             )
-            if match is not None and match.readings:
-                # Keep list-only fields the per-device answer may
-                # not carry.
-                if match.maintenance_active is None:
-                    match.maintenance_active = device.maintenance_active
-                    match.maintenance_ends = device.maintenance_ends
-                filled.append(match)
+            if match is None:
+                # ID mismatch (or empty): never attach another
+                # tank's readings to this device.
+                self._set_cooldown(
+                    self._fill_no_help_until, no_help_key
+                )
+                _LOGGER.debug(
+                    "Seneye per-device fill answered a different "
+                    "device; ignoring it"
+                )
+                continue
+            _merge_device(device, match)
+            if len(_missing_fields(device)) < len(missing):
+                self._fill_no_help_until.pop(no_help_key, None)
+                self._fill_unavailable_until.pop(device.device_id, None)
             else:
-                filled.append(device)
-        return filled
+                self._set_cooldown(
+                    self._fill_no_help_until, no_help_key
+                )
 
     async def _async_post_v2(
         self, path: str, body: dict[str, Any] | None

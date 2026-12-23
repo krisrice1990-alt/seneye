@@ -226,7 +226,14 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(device.model, "Seneye Pond")
         self.assertEqual(device.readings, {})
         self.assertIsNone(device.slide_expires)
-        self.assertFalse(device.slide_expired())
+        # Not reported is unknown, never slide-fine/Connected/fresh.
+        self.assertIsNone(device.slide_expired())
+        self.assertIsNone(device.slide_problem())
+        self.assertIsNone(device.disconnected)
+        self.assertIsNone(device.out_of_water)
+        self.assertIsNone(device.wrong_slide)
+        self.assertIsNone(device.status_text)
+        self.assertIsNone(device.is_stale())
 
 
     def test_v2_capitalised_payload_and_maintenance(self):
@@ -318,8 +325,13 @@ class ClientTests(unittest.TestCase):
         self.assertNotIn("hunter2", session.requests[1]["url"])
 
     def test_fallback_v2_to_v1_basic_on_404(self):
+        # HOME carries no maintenance state: the query list and
+        # per-device fill are tried once for it (no help), then
+        # cooldowns keep the next poll to one request.
         session = FakeSession(
             [(404, None), (200, [copy.deepcopy(HOME)]),
+             (200, [copy.deepcopy(HOME)]),
+             (200, [copy.deepcopy(HOME)]),
              (200, [copy.deepcopy(HOME)])]
         )
         client, devices = self.fetch(session)
@@ -330,28 +342,41 @@ class ClientTests(unittest.TestCase):
             session.requests[1]["params"], {"IncludeState": "1"}
         )
         self.assertIn("Authorization", session.requests[1]["headers"])
-        # Remembered: next poll goes straight to v1 basic.
+        self.assertIsNone(devices[0].maintenance_active)
+        self.assertEqual(len(session.requests), 4)
+        # Remembered: next poll goes straight to v1 basic, and
+        # the no-help supplements are in cooldown.
         asyncio.run(client.async_fetch_devices())
-        self.assertEqual(len(session.requests), 3)
-        self.assertTrue(session.requests[2]["url"].endswith("/v1/devices"))
+        self.assertEqual(len(session.requests), 5)
+        self.assertTrue(session.requests[4]["url"].endswith("/v1/devices"))
 
     def test_fallback_to_query_auth_only_on_rejection(self):
+        # Fourth answer is the per-device fill for the missing
+        # maintenance state; fifth is the next poll.
         session = FakeSession(
             [(401, None), (401, None), (200, [copy.deepcopy(HOME)]),
+             (200, [copy.deepcopy(HOME)]),
              (200, [copy.deepcopy(HOME)])]
         )
         client, devices = self.fetch(session)
         self.assertEqual(len(devices), 1)
         self.assertEqual(client.connection_method, "v1-query")
         self.assertEqual(session.requests[2]["params"]["user"], "a@b.example")
+        self.assertTrue(
+            session.requests[3]["url"].endswith("/v1/devices/3442")
+        )
         # Remembered: next poll goes straight to query, one request.
         asyncio.run(client.async_fetch_devices())
-        self.assertEqual(len(session.requests), 4)
-        self.assertIsNotNone(session.requests[3]["params"])
+        self.assertEqual(len(session.requests), 5)
+        self.assertEqual(
+            session.requests[4]["params"]["user"], "a@b.example"
+        )
 
     def test_empty_v2_falls_through_to_v1(self):
         session = FakeSession(
-            [(200, []), (200, [copy.deepcopy(HOME)])]
+            [(200, []), (200, [copy.deepcopy(HOME)]),
+             (200, [copy.deepcopy(HOME)]),
+             (200, [copy.deepcopy(HOME)])]
         )
         client, devices = self.fetch(session)
         self.assertEqual(len(devices), 1)
@@ -366,7 +391,9 @@ class ClientTests(unittest.TestCase):
 
     def test_unparseable_v2_falls_through_to_v1(self):
         session = FakeSession(
-            [(200, {"nope": True}), (200, [copy.deepcopy(HOME)])]
+            [(200, {"nope": True}), (200, [copy.deepcopy(HOME)]),
+             (200, [copy.deepcopy(HOME)]),
+             (200, [copy.deepcopy(HOME)])]
         )
         client, devices = self.fetch(session)
         self.assertEqual(len(devices), 1)
@@ -409,19 +436,25 @@ class ClientTests(unittest.TestCase):
         # with readings {} and no status. The documented
         # per-device call fills them.
         bare = {"id": "3442", "description": "Home Device", "type": "1"}
+        # Supplemental query list is still bare; the per-device
+        # call is what fills the readings/status.
         session = FakeSession(
-            [(401, None), (200, [bare]),
+            [(401, None), (200, [dict(bare)]), (200, [dict(bare)]),
              (200, [copy.deepcopy(HOME)])]
         )
         client, devices = self.fetch(session)
         self.assertEqual(client.connection_method, "v1-basic")
         self.assertIn("temperature", devices[0].readings)
-        fill = session.requests[2]
+        fill = session.requests[3]
         self.assertTrue(fill["url"].endswith("/v1/devices/3442"))
         self.assertEqual(fill["params"], {"IncludeState": "1"})
 
     def test_temporary_debug_shape_names_only(self):
-        session = FakeSession([(200, [copy.deepcopy(HOME)])])
+        # HOME has no maintenance state, so both supplemental
+        # lists and the fill are tried; shapes stay names-only.
+        session = FakeSession(
+            [(200, [copy.deepcopy(HOME)])] * 4
+        )
         client, devices = self.fetch(session)
         shape = client.debug_shape
         self.assertEqual(shape["connection_method"], "v2-appsen")
@@ -429,6 +462,8 @@ class ClientTests(unittest.TestCase):
         self.assertIn("exps", device_shape["keys"])
         self.assertIn("temperature", device_shape["exps_keys"])
         self.assertIn("slide_expires", device_shape["status_keys"])
+        self.assertEqual(len(shape["supplements"]), 2)
+        self.assertEqual(len(shape["fills"]), 1)
         text = json.dumps(shape)
         self.assertNotIn("25.000", text)
         self.assertNotIn("hunter2", text)
@@ -436,11 +471,261 @@ class ClientTests(unittest.TestCase):
     def test_failed_fill_keeps_bare_device(self):
         bare = {"id": "3442", "description": "Home Device", "type": "1"}
         session = FakeSession(
-            [(401, None), (200, [dict(bare)]), (500, None)]
+            [(401, None), (200, [dict(bare)]), (200, [dict(bare)]),
+             (500, None), (200, [dict(bare)])]
         )
         client, devices = self.fetch(session)
         self.assertEqual(len(devices), 1)
         self.assertEqual(devices[0].readings, {})
+        self.assertTrue(
+            session.requests[3]["url"].endswith("/v1/devices/3442")
+        )
+        # The 500 pauses supplemental fetching: next poll is the
+        # primary list only, no hammering a struggling API.
+        asyncio.run(client.async_fetch_devices())
+        self.assertEqual(len(session.requests), 5)
+
+
+class TriStateAndMergeTests(unittest.TestCase):
+    """Audit group 1: fetch-merge spine + tri-state parsing.
+
+    Simulated payloads only; no live Seneye account is involved.
+    Each test fails on the old first-success-wins / missing-is-off
+    behaviour and passes on the merge + tri-state behaviour.
+    """
+
+    def fetch(self, session):
+        client = api.SeneyeClient(session, "a@b.example", "hunter2")
+        return client, asyncio.run(client.async_fetch_devices())
+
+    def test_to_bool_variants_and_garbage_is_none(self):
+        for value in (
+            True, 1, 2, "1", "2", "2.0", "true", "yes", "on",
+            "active", "enabled", " ON ",
+        ):
+            self.assertIs(api._to_bool(value), True, value)
+        for value in (
+            False, 0, "0", "false", "no", "off", "inactive",
+            "disabled", " OFF ",
+        ):
+            self.assertIs(api._to_bool(value), False, value)
+        for value in (
+            None, "", "garbage", "maybe", 3, -1, 0.5,
+            float("nan"), float("inf"), [], {},
+        ):
+            self.assertIsNone(api._to_bool(value), value)
+
+    def test_maintenance_words_and_garbage(self):
+        # "on"/"active"/"2" used to read as known-off, defeating
+        # the unknown-state double-toggle guard; garbage too.
+        for value, expected in (
+            ("on", True), ("active", True), ("2", True),
+            ("off", False), ("inactive", False), ("0", False),
+            ("garbage", None), (None, None),
+        ):
+            raw = copy.deepcopy(HOME)
+            raw["maintenance"] = {"is_active": value}
+            device = api.parse_devices([raw])[0]
+            self.assertIs(device.maintenance_active, expected, value)
+
+    def test_missing_and_garbage_flags_are_none_not_off(self):
+        device = api.parse_devices([{
+            "id": "9", "description": "Tank", "type": "1",
+            "status": {
+                "disconnected": "maybe",
+                "out_of_water": "garbage",
+                "wrong_slide": "perhaps",
+            },
+            "exps": {"temperature": {"curr": "25"}},
+        }])[0]
+        self.assertIsNone(device.disconnected)
+        self.assertIsNone(device.out_of_water)
+        self.assertIsNone(device.wrong_slide)
+        self.assertIsNone(device.status_text)
+        self.assertIsNone(device.slide_expired())
+        self.assertIsNone(device.slide_problem())
+        self.assertIsNone(device.is_stale())
+
+    def test_top_level_and_nested_slide_fields_parsed(self):
+        device = api.parse_devices([{
+            "id": "9", "description": "Tank", "type": "1",
+            "disconnected": "0", "out_of_water": "1",
+            "wrong_slide": 0,
+            "slide_serial": "topserial",
+            "slide_expires": "4102444800",
+            "slide_days_left": 12,
+            "last_experiment": "1765497600",
+            "exps": {"temperature": {"curr": "25"}},
+        }])[0]
+        self.assertIs(device.disconnected, False)
+        self.assertIs(device.out_of_water, True)
+        self.assertIs(device.wrong_slide, False)
+        self.assertEqual(device.slide_serial, "topserial")
+        self.assertEqual(device.slide_expires.year, 2100)
+        self.assertEqual(device.slide_days_left_reported, 12)
+        self.assertIsNotNone(device.last_experiment)
+        self.assertIs(device.slide_expired(), False)
+        # Nested slide dict, and garbage in status must not hide
+        # a real top-level value.
+        device = api.parse_devices([{
+            "id": "9", "description": "Tank", "type": "1",
+            "status": {"slide_serial": "", "disconnected": "junk"},
+            "disconnected": "1",
+            "slide": {"serial": "nested", "expires": 4102444800,
+                      "days_left": 9},
+            "exps": {"temperature": {"curr": "25"}},
+        }])[0]
+        self.assertIs(device.disconnected, True)
+        self.assertEqual(device.slide_serial, "nested")
+        self.assertEqual(device.slide_expires.year, 2100)
+        self.assertEqual(device.slide_days_left_reported, 9)
+
+    # v2 carries maintenance + temperature; v1 carries the
+    # status/slide fields and pH. Neither alone is complete.
+    V2_PARTIAL = {
+        "id": "1", "description": "Tank", "type": "1",
+        "maintenance": {"is_active": "on", "ends": 1765501200},
+        "exps": {
+            "temperature": {"curr": "25.0"},
+            "ph": {"curr": None},
+        },
+    }
+    V1_PARTIAL = {
+        "id": "1", "description": "Tank", "type": "1",
+        "status": {
+            "disconnected": "0", "out_of_water": "0",
+            "wrong_slide": 0, "slide_serial": "abc",
+            "slide_expires": "4102444800",
+            "last_experiment": "1765497600",
+        },
+        "exps": {
+            "temperature": {"curr": "99.0", "avg": "24.5"},
+            "ph": {"curr": "8.1"},
+            "nh3": {"curr": "0.001"},
+            "light": {"curr": "12.0"},
+        },
+    }
+
+    def test_merge_partial_v2_and_v1_field_by_field(self):
+        session = FakeSession([
+            (200, [copy.deepcopy(self.V2_PARTIAL)]),
+            (200, [copy.deepcopy(self.V1_PARTIAL)]),
+            # Second poll: the helpful v1 route is used again.
+            (200, [copy.deepcopy(self.V2_PARTIAL)]),
+            (200, [copy.deepcopy(self.V1_PARTIAL)]),
+        ])
+        client, devices = self.fetch(session)
+        device = devices[0]
+        self.assertIs(device.maintenance_active, True)
+        self.assertIsNotNone(device.maintenance_ends)
+        self.assertIs(device.disconnected, False)
+        self.assertEqual(device.slide_serial, "abc")
+        self.assertIsNotNone(device.slide_expires)
+        self.assertIsNotNone(device.last_experiment)
+        # Reported values are never overwritten; missing reading
+        # curr/sub-fields are filled from the other route.
+        self.assertEqual(device.readings["temperature"].curr, 25.0)
+        self.assertEqual(device.readings["temperature"].avg, 24.5)
+        self.assertEqual(device.readings["ph"].curr, 8.1)
+        # Complete after the merge: no query list, no fill.
+        self.assertEqual(len(session.requests), 2)
+        asyncio.run(client.async_fetch_devices())
+        self.assertEqual(len(session.requests), 4)
+
+    def test_partial_readings_fetch_other_route(self):
+        # Temperature only, every status field present: still
+        # partial for a Home device, so the other route fills
+        # pH/NH3/light instead of first-success-wins.
+        primary = copy.deepcopy(self.V1_PARTIAL)
+        primary["maintenance"] = {"is_active": False}
+        primary["exps"] = {"temperature": {"curr": "25.0"}}
+        supplement = copy.deepcopy(primary)
+        supplement["exps"] = {
+            "temperature": {"curr": "25.0"},
+            "ph": {"curr": "8.1"},
+            "nh3": {"curr": "0.001"},
+            "light": {"curr": "12.0"},
+        }
+        session = FakeSession([
+            (200, [primary]),
+            (200, [supplement]),
+        ])
+        _client, devices = self.fetch(session)
+        self.assertEqual(devices[0].readings["ph"].curr, 8.1)
+        self.assertEqual(devices[0].readings["nh3"].curr, 0.001)
+        self.assertEqual(devices[0].readings["light"].curr, 12.0)
+        self.assertEqual(len(session.requests), 2)
+
+    def test_merge_adds_device_only_other_route_sees(self):
+        other = copy.deepcopy(self.V1_PARTIAL)
+        other["id"] = "2"
+        other["maintenance"] = {"is_active": False}
+        session = FakeSession([
+            (200, [copy.deepcopy(self.V2_PARTIAL)]),
+            (200, [copy.deepcopy(self.V1_PARTIAL), other]),
+        ])
+        _client, devices = self.fetch(session)
+        self.assertEqual(
+            [device.device_id for device in devices], ["1", "2"]
+        )
+
+    def test_fill_on_any_missing_field_not_only_zero_readings(self):
+        # Readings present, slide fields missing: old code never
+        # filled because readings was non-empty.
+        primary = copy.deepcopy(self.V1_PARTIAL)
+        del primary["status"]["slide_serial"]
+        del primary["status"]["slide_expires"]
+        primary["maintenance"] = {"is_active": False}
+        filled = copy.deepcopy(self.V1_PARTIAL)
+        filled["maintenance"] = {"is_active": False}
+        session = FakeSession([
+            (200, [copy.deepcopy(primary)]),
+            (200, [copy.deepcopy(primary)]),
+            (200, [copy.deepcopy(primary)]),
+            (200, [filled]),
+        ])
+        _client, devices = self.fetch(session)
+        self.assertEqual(devices[0].slide_serial, "abc")
+        self.assertTrue(
+            session.requests[3]["url"].endswith("/v1/devices/1")
+        )
+
+    def test_id_mismatch_fill_never_attaches_other_tank(self):
+        other = copy.deepcopy(self.V1_PARTIAL)
+        other["id"] = "999"
+        session = FakeSession([
+            (200, [copy.deepcopy(self.V2_PARTIAL)]),
+            (200, [copy.deepcopy(self.V2_PARTIAL)]),
+            (200, [copy.deepcopy(self.V2_PARTIAL)]),
+            (200, [other]),
+        ])
+        _client, devices = self.fetch(session)
+        self.assertEqual(len(devices), 1)
+        device = devices[0]
+        self.assertEqual(device.device_id, "1")
+        # Nothing from tank 999 landed on tank 1.
+        self.assertIsNone(device.disconnected)
+        self.assertIsNone(device.slide_serial)
+        self.assertIsNone(device.readings["ph"].curr)
+        self.assertTrue(
+            session.requests[3]["url"].endswith("/v1/devices/1")
+        )
+
+    def test_supplemental_429_pauses_and_keeps_primary(self):
+        session = FakeSession([
+            (200, [copy.deepcopy(self.V2_PARTIAL)]),
+            (429, None),
+            (200, [copy.deepcopy(self.V2_PARTIAL)]),
+        ])
+        client, devices = self.fetch(session)
+        # Primary data kept, missing fields honestly unknown,
+        # and no query/fill hammering after the 429.
+        self.assertIs(devices[0].maintenance_active, True)
+        self.assertIsNone(devices[0].disconnected)
+        self.assertEqual(len(session.requests), 2)
+        # Next poll: primary only while supplements are paused.
+        asyncio.run(client.async_fetch_devices())
+        self.assertEqual(len(session.requests), 3)
 
 
 class HardeningTests(unittest.TestCase):
@@ -558,7 +843,9 @@ class RecoveryTests(unittest.TestCase):
 
     def test_remembered_auth_failure_recovers_via_fallback(self):
         session, client = self.remembered_client(
-            [(401, None), (200, [copy.deepcopy(HOME)])]
+            [(401, None), (200, [copy.deepcopy(HOME)]),
+             (200, [copy.deepcopy(HOME)]),
+             (200, [copy.deepcopy(HOME)])]
         )
         devices = asyncio.run(client.async_fetch_devices())
         self.assertEqual(len(devices), 1)
@@ -567,14 +854,18 @@ class RecoveryTests(unittest.TestCase):
 
     def test_remembered_empty_recovers_via_fallback(self):
         _session, client = self.remembered_client(
-            [(200, []), (200, [copy.deepcopy(HOME)])]
+            [(200, []), (200, [copy.deepcopy(HOME)]),
+             (200, [copy.deepcopy(HOME)]),
+             (200, [copy.deepcopy(HOME)])]
         )
         self.assertEqual(len(asyncio.run(client.async_fetch_devices())), 1)
         self.assertEqual(client.connection_method, "v1-basic")
 
     def test_remembered_invalid_recovers_via_fallback(self):
         _session, client = self.remembered_client(
-            [(200, {"nope": True}), (200, [copy.deepcopy(HOME)])]
+            [(200, {"nope": True}), (200, [copy.deepcopy(HOME)]),
+             (200, [copy.deepcopy(HOME)]),
+             (200, [copy.deepcopy(HOME)])]
         )
         self.assertEqual(len(asyncio.run(client.async_fetch_devices())), 1)
 

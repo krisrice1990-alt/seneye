@@ -1,8 +1,10 @@
 """Data update coordinator for Seneye.
 
-One device-list GET per poll, shared by every entity and every tank
-on the account. Readings only change every 30 minutes on the device
-and the API is rate-limited, so the default poll is 5 minutes.
+One primary device-list GET per poll, shared by every entity and
+every tank on the account; supplemental routes only fill fields
+the primary list did not report (see api.py). Readings only
+change every 30 minutes on the device and the API is
+rate-limited, so the default poll is 5 minutes.
 
 Debugging: enable debug logging (Settings -> Devices & services ->
 Seneye -> three-dot menu -> Enable debug logging) and every poll
@@ -58,7 +60,10 @@ def _device_snapshot(device: SeneyeDevice) -> dict[str, Any]:
     # slide serial here.
     return {
         "model": device.model,
+        # Tri-state flags as reported; None = not reported,
+        # never rendered as off/Connected/fresh/slide-fine.
         "status": device.status_text,
+        "disconnected": device.disconnected,
         "stale": device.is_stale(),
         "out_of_water": device.out_of_water,
         "wrong_slide": device.wrong_slide,

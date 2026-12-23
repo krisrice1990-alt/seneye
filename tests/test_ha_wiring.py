@@ -455,6 +455,7 @@ number_mod = importlib.import_module("seneye_pkg.number")
 image_mod = importlib.import_module("seneye_pkg.image")
 web_mod = importlib.import_module("seneye_pkg.web")
 sensor_mod = importlib.import_module("seneye_pkg.sensor")
+binary_sensor_mod = importlib.import_module("seneye_pkg.binary_sensor")
 switch_mod = importlib.import_module("seneye_pkg.switch")
 text_mod = importlib.import_module("seneye_pkg.text")
 ConfigEntryState = sys.modules["homeassistant.config_entries"].ConfigEntryState
@@ -1092,6 +1093,60 @@ class WiringTests(unittest.TestCase):
             )
             self.assertFalse(entity.available)
 
+
+    def test_unknown_flags_render_unknown_not_off(self):
+        # Audit group 1: unreported flags are unknown on every
+        # entity/attribute, never Connected/off/fresh/slide-fine.
+        # The reported reading itself is still real data.
+        device = api.SeneyeDevice(
+            device_id="1",
+            description="Tank",
+            type_code="1",
+            readings={
+                "temperature": api.Reading("temperature", curr=25.0)
+            },
+        )
+        entry = FakeEntry()
+        coordinator = types.SimpleNamespace(
+            data={"1": device},
+            last_update_success=True,
+        )
+        for description in binary_sensor_mod.PROBLEM_DESCRIPTIONS:
+            entity = binary_sensor_mod.SeneyeProblemSensor(
+                coordinator, entry, "1", description
+            )
+            self.assertIsNone(entity.is_on, description.key)
+        maintenance = binary_sensor_mod.SeneyeProblemSensor(
+            coordinator,
+            entry,
+            "1",
+            binary_sensor_mod.MAINTENANCE_DESCRIPTION,
+        )
+        self.assertIsNone(maintenance.is_on)
+        status = sensor_mod.SeneyeStatusSensor(coordinator, entry, "1")
+        self.assertIsNone(status.native_value)
+        attributes = status.extra_state_attributes
+        for key in (
+            "disconnected", "stale", "out_of_water", "wrong_slide",
+            "maintenance_active",
+        ):
+            self.assertIsNone(attributes[key], key)
+        snapshot = coordinator_mod._device_snapshot(device)
+        self.assertIsNone(snapshot["status"])
+        self.assertIsNone(snapshot["disconnected"])
+        self.assertIsNone(snapshot["stale"])
+        self.assertIsNone(snapshot["slide_expired"])
+        description = next(
+            item
+            for item in sensor_mod.READING_DESCRIPTIONS
+            if item.key == "temperature"
+        )
+        reading = sensor_mod.SeneyeReadingSensor(
+            coordinator, entry, "1", description
+        )
+        self.assertTrue(reading.available)
+        device.disconnected = True
+        self.assertFalse(reading.available)
 
     def test_reauth_same_password_still_reloads_once(self):
         async def validate(hass, email, password):
