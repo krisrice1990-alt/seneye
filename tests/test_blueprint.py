@@ -539,7 +539,7 @@ class ReauditGroupCBlueprintTest(unittest.TestCase):
             "Heater switch ",
             "heater cutoff was not checked",
             # Heater unknown past cutoff alerts on its own,
-            # in both problems_text copies.
+            # in both safety_problems_text copies.
             "before any cutoff action, so the heater cutoff "
             "was not checked for it",
         ):
@@ -558,7 +558,8 @@ class Reaudit3BlueprintTest(unittest.TestCase):
 
     Simulated/structure only: no HA runtime, so these pin the
     template gates that decide the wording, in both
-    problems_text copies where the blueprint duplicates them.
+    safety_problems_text copies where the blueprint
+    duplicates them.
     """
 
     @classmethod
@@ -583,8 +584,8 @@ class Reaudit3BlueprintTest(unittest.TestCase):
             and "'seconds': 30" in str(step)
         )
         cls.problems_copies = [
-            cls.safety_doc["variables"]["problems_text"],
-            cls.sequence[0]["variables"]["problems_text"],
+            cls.safety_doc["variables"]["safety_problems_text"],
+            cls.sequence[0]["variables"]["safety_problems_text"],
         ]
         cls.warnings = WARNINGS.read_text()
         cls.warnings_doc = yaml.load(cls.warnings, Loader=_Loader)
@@ -713,9 +714,9 @@ class Reaudit3BlueprintTest(unittest.TestCase):
     def test_pre_action_unknown_not_checked_all_groups(self):
         # Condition met + a target unknown/unavailable before
         # any action: a named not-checked note in BOTH
-        # problems_text copies, so it alerts on its own even
-        # when no switch is in the opposite state to act on,
-        # and alongside the action when another switch is.
+        # safety_problems_text copies, so it alerts on its own
+        # even when no switch is in the opposite state to act
+        # on, and alongside the action when another switch is.
         notes = (
             "before any cutoff action, so the heater cutoff "
             "was not checked for it",
@@ -791,3 +792,286 @@ class Reaudit3BlueprintTest(unittest.TestCase):
             )
         self.assertIn("Lux", self.warnings)
         self.assertIn("never fires", self.warnings)
+
+
+class MaintenanceSafetyNotCheckedTest(unittest.TestCase):
+    """Maintenance must not silence safety-not-checked alerts.
+
+    Simulated/structure only: no HA runtime, so these pin the
+    split template gates and simulate their boolean logic.
+    The audit case: maintenance on, temperature past the
+    heater cutoff, heater switch unknown (none on) -- and
+    the CO2/dosing/fan unknown-only, enabled-cutoff-no-
+    switch and unconvertible-unit equivalents -- used to be
+    silent, because alert_needed required not maintenance_on
+    and an urgent trip required a switch actually on.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = BLUEPRINT.read_text()
+        cls.doc = yaml.load(cls.text, Loader=_Loader)
+        cls.sequence = cls.doc["actions"][1]["repeat"]["sequence"]
+        cls.normal_copies = [
+            cls.doc["variables"]["problems_text"],
+            cls.sequence[0]["variables"]["problems_text"],
+        ]
+        cls.safety_copies = [
+            cls.doc["variables"]["safety_problems_text"],
+            cls.sequence[0]["variables"]["safety_problems_text"],
+        ]
+        cls.alert_copies = [
+            cls.doc["variables"]["alert_needed"],
+            cls.sequence[3]["variables"]["alert_needed"],
+        ]
+        cls.safety_alert_copies = [
+            cls.doc["variables"]["safety_alert_needed"],
+            cls.sequence[3]["variables"]["safety_alert_needed"],
+        ]
+
+    def test_split_normal_vs_safety_not_checked(self):
+        safety_notes = (
+            "temperature_unit_warning",
+            "no heater switch is picked",
+            "heater cutoff was not checked for it",
+            "no CO2 switch is picked",
+            "CO2 cutoff was not checked for it",
+            "no dosing switch is picked",
+            "dosing pause was not checked for it",
+            "no fan/chiller switch is picked",
+            "fan/chiller was not checked for it",
+        )
+        for normal, safety in zip(
+            self.normal_copies, self.safety_copies
+        ):
+            # Normal list: limits, problem sensors, slide only.
+            self.assertIn("your limit", normal)
+            self.assertIn("Slide has", normal)
+            for note in safety_notes:
+                self.assertNotIn(note, normal, note)
+                self.assertIn(note, safety, note)
+            # Safety list is not the normal list in disguise.
+            self.assertNotIn("Slide has", safety)
+
+    def test_maintenance_gates_only_normal_alerts(self):
+        for raw_alert in self.alert_copies:
+            # Maintenance sits inside the normal-problems
+            # clause only; the safety clause is ungated.
+            alert = " ".join(raw_alert.split())
+            self.assertIn(
+                "(problems_text | trim | length > 0"
+                " and not maintenance_on)",
+                alert,
+            )
+            self.assertIn(
+                "or safety_problems_text | trim | length > 0",
+                alert,
+            )
+            self.assertEqual(alert.count("maintenance_on"), 1)
+        for safety_alert in self.safety_alert_copies:
+            self.assertIn("safety_problems_text", safety_alert)
+            self.assertNotIn("maintenance", safety_alert)
+        # Simulated audit cases, mirroring the gate above:
+        # (maintenance_on, normal problems, safety problems)
+        def alert_needed(maintenance, normal, safety):
+            return (bool(normal) and not maintenance) or bool(
+                safety
+            )
+
+        cases = [
+            # Unknown-only heater past cutoff in maintenance:
+            # no normal problem, safety problem present.
+            ((True, "", "heater unknown"), True),
+            # Same for CO2/dosing/fan unknown-only, enabled
+            # cutoff with no switch, unconvertible unit: all
+            # land in the safety list, so all alert.
+            ((True, "", "co2 unknown"), True),
+            ((True, "", "no dosing switch"), True),
+            ((True, "", "fan unknown"), True),
+            ((True, "", "unit cannot be checked"), True),
+            # Normal problem alone still pauses in maintenance.
+            ((True, "pH out of limits", ""), False),
+            # Nothing wrong: silent either way.
+            ((True, "", ""), False),
+            ((False, "", ""), False),
+            # Outside maintenance both lists alert as before.
+            ((False, "pH out of limits", ""), True),
+            ((False, "", "heater unknown"), True),
+        ]
+        for args, expected in cases:
+            self.assertIs(alert_needed(*args), expected, args)
+
+    def test_safety_alert_urgent_first_cooldown_repeats(self):
+        urgent_step = self.sequence[4]["variables"]
+        # Urgent even though no switch is on, and maintenance
+        # appears nowhere in the urgent/escalation gates.
+        self.assertIn(
+            "safety_alert_needed", urgent_step["urgent_needed"]
+        )
+        self.assertIn(
+            "safety_alert_needed and not safety_alerted",
+            urgent_step["new_urgent_trip"],
+        )
+        self.assertIn(
+            "safety_alert_needed and safety_alerted",
+            urgent_step["escalation_needed"],
+        )
+        for tpl in urgent_step.values():
+            self.assertNotIn("maintenance", tpl)
+        pacing = self.sequence[5]["variables"]
+        # First alert at once (120 s anti-flap only); repeats
+        # are escalation, paced by the cooldown timestamp.
+        self.assertIn("new_urgent_trip", pacing["urgent_notify_needed"])
+        self.assertIn(">= 120", pacing["urgent_notify_needed"])
+        self.assertIn(
+            "escalation_needed", pacing["regular_notify_needed"]
+        )
+        self.assertIn(
+            "cooldown_minutes | float * 60",
+            pacing["regular_notify_needed"],
+        )
+        # Episode flag: starts clear, clears when the safety
+        # problem clears, set only when an alert went out.
+        init = self.doc["actions"][0]["variables"]
+        self.assertIs(init["safety_alerted"], False)
+        refresh = self.sequence[3]["variables"]["safety_alerted"]
+        self.assertIn("safety_alerted", refresh)
+        self.assertIn("safety_problems_text", refresh)
+        flags = self.sequence[19]["variables"]
+        self.assertIn("safety_alert_needed", flags["safety_alerted"])
+        self.assertIn("notify_needed", flags["safety_alerted"])
+        # The loop and the cooldown wait stay alive on a
+        # safety problem (alert_needed), so the repeat is
+        # the cooldown timeout, not silence or loop speed.
+        until = self.doc["actions"][1]["repeat"]["until"][0][
+            "value_template"
+        ]
+        self.assertIn("alert_needed", until)
+        self.assertIn("safety_alerted", until)
+        wait_gate = self.sequence[-1]["if"][0]["value_template"]
+        self.assertIn("alert_needed", wait_gate)
+        self.assertIn("safety_alerted", wait_gate)
+        # A new safety-not-checked problem wakes the cooldown
+        # wait on live states (unknown/no switch for every
+        # group, unconvertible unit), gated on not already
+        # alerted so repeats stay cooldown-paced.
+        wait_template = self.sequence[-1]["then"][0][
+            "wait_template"
+        ]
+        self.assertIn("not safety_alerted", wait_template)
+        for snippet in (
+            "heater_unknown_live",
+            "co2_unknown_live",
+            "dosing_unknown_live",
+            "fan_unknown_live",
+            "heater_switch | length == 0",
+            "co2_switch | length == 0",
+            "dosing_switch | length == 0",
+            "fan_chiller_switch | length == 0",
+            "temperature_threshold_unit != 'sensor'",
+        ):
+            self.assertIn(snippet, wait_template, snippet)
+        self.assertNotIn("maintenance", wait_template)
+        # Message carries the safety text, title is urgent,
+        # and the critical action can break through for it
+        # (urgent_needed now includes the safety alert).
+        message = self.sequence[15]["variables"]["message"]
+        self.assertIn("safety_problems_text | trim", message)
+        self.assertIn(
+            "safety_problems_text",
+            self.doc["variables"]["message"],
+        )
+        self.assertIn(
+            "URGENT", self.doc["variables"]["title"]
+        )
+        self.assertIn(
+            "never a safety-not-checked alert", self.text
+        )
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn("safety-not-checked", readme)
+        self.assertIn("even in maintenance", readme)
+
+
+class FanConfirmationFailureTest(unittest.TestCase):
+    """Fan failure inside the limits alerts on the same pass.
+
+    Simulated/structure only. Before: notify_needed was
+    decided before the fan action, so a fan that stayed in
+    the opposite state (or went unknown) with temperature
+    inside the user limits had no normal/urgent alert and
+    waited for the cooldown escalation.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = BLUEPRINT.read_text()
+        cls.doc = yaml.load(cls.text, Loader=_Loader)
+        cls.sequence = cls.doc["actions"][1]["repeat"]["sequence"]
+
+    def test_notify_recomputed_after_bounded_wait(self):
+        # The recompute step sits after the post-wait fan
+        # state variables and before title/message/notify.
+        kinds = [str(step) for step in self.sequence]
+        post_wait_at = next(
+            i for i, s in enumerate(kinds) if "fan_unconfirmed" in s
+            and "fan_all_desired" in s
+        )
+        recompute_at = next(
+            i for i, step in enumerate(self.sequence)
+            if "variables" in step
+            and set(step["variables"]) == {"notify_needed"}
+            and "fan_stuck" in step["variables"]["notify_needed"]
+        )
+        message_at = next(
+            i for i, step in enumerate(self.sequence)
+            if "variables" in step and "message" in step["variables"]
+        )
+        notify_at = next(
+            i for i, s in enumerate(kinds) if "notify_action" in s
+        )
+        self.assertLess(post_wait_at, recompute_at)
+        self.assertLess(recompute_at, message_at)
+        self.assertLess(message_at, notify_at)
+        tpl = self.sequence[recompute_at]["variables"][
+            "notify_needed"
+        ]
+        self.assertIn("fan_stuck or fan_unconfirmed", tpl)
+        self.assertIn("not fan_attempted", tpl)
+        self.assertIn("last_fan_alert_at", tpl)
+        self.assertIn(">= 120", tpl)
+        # Simulated inside-limits cases, mirroring the gate:
+        # no pre-existing notify, first failure alerts now,
+        # confirmed success stays silent, an already-attempted
+        # repeat and a flap inside 120 s do not re-alert here
+        # (cooldown escalation / safety alert pace those).
+        def notify(failure, attempted, since_last_fan):
+            return bool(
+                failure
+                and not attempted
+                and since_last_fan >= 120
+            )
+
+        self.assertTrue(notify(True, False, 10**9))  # stuck
+        self.assertTrue(notify(True, False, 3600))  # unknown
+        self.assertFalse(notify(False, False, 10**9))  # success
+        self.assertFalse(notify(True, True, 10**9))  # repeat
+        self.assertFalse(notify(True, False, 30))  # flap
+        # Anti-flap timestamp: starts at 0, moves only when a
+        # fan failure was actually notified.
+        init = self.doc["actions"][0]["variables"]
+        self.assertEqual(init["last_fan_alert_at"], 0)
+        flags = next(
+            step["variables"] for step in self.sequence
+            if "variables" in step
+            and "last_fan_alert_at" in step["variables"]
+        )
+        self.assertIn("notify_needed", flags["last_fan_alert_at"])
+        self.assertIn(
+            "fan_stuck or fan_unconfirmed",
+            flags["last_fan_alert_at"],
+        )
+        # Unknown fan still is not episode-flagged (its
+        # safety-not-checked alert paces repeats); stuck is.
+        self.assertEqual(flags["fan_attempted"], "{{ fan_stuck }}")
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn("inside the user limits", readme)

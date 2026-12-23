@@ -900,7 +900,8 @@ What it does:
     This is the **only** switch the blueprint may turn on, and
     only while its toggle is on. Unavailable temperature means
     no change.
-  - **Critical alert action** — heater / CO2 / dosing trips use
+  - **Critical alert action** — heater / CO2 / dosing trips and
+    safety-not-checked urgent alerts use
     a separate notify action (for example a phone critical
     notification that breaks through Do Not Disturb). Set it
     yourself; by default it is the same persistent notification
@@ -922,9 +923,19 @@ What it does:
   target still unknown/unavailable after the wait is named
   as **sent, not confirmed** — it is only said to have turned
   off (or the fan/chiller on/off) when every picked target
-  switch is confirmed in that state.
+  switch is confirmed in that state. A fan/chiller switch
+  that does not reach the wanted state alerts on that same
+  pass, even when temperature is inside the user limits;
+  repeats stay cooldown-paced.
 - **Maintenance aware** — while Seneye maintenance mode is on,
-  normal alerts pause. The heater cutoff never pauses. Pick
+  normal alerts pause. The heater cutoff never pauses, and
+  neither does a **safety-not-checked** alert: a cutoff or
+  fan/chiller condition met with its switch
+  unknown/unavailable or no switch picked, or a temperature
+  threshold unit that cannot be checked, alerts urgently
+  even in maintenance (first alert at once, repeats paced
+  by the cooldown) — with no switch on, nothing else would
+  ever make those urgent. Pick
   the **Maintenance active** sensor for this: leave it empty
   and alerts are **not** paused during maintenance, and every
   alert says maintenance was not checked. Likewise, pick no
@@ -937,7 +948,8 @@ What it does:
   the alert text — never silently treated as off — and a
   heater, CO2, dosing or fan/chiller switch in that state
   while its cutoff or start/stop condition is met is named
-  as not checked before any action and alerts on its own.
+  as not checked before any action and alerts on its own,
+  even while maintenance is on.
 - **Fail safe** — a reading that is unavailable or unknown never
   triggers an alert and never cuts the heater, and neither
   does an unconfirmed user limit. Missing data is not

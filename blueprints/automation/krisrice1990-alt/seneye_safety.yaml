@@ -23,7 +23,12 @@ blueprint:
     Fail safe: a reading that is unavailable or unknown never
     triggers an alert and never cuts the heater, and neither
     does an unconfirmed limit. Maintenance mode
-    pauses the normal alerts but never the heater cutoff.
+    pauses the normal alerts but never the heater cutoff, and
+    never a safety-not-checked alert: a cutoff or fan/chiller
+    condition met with its switch unknown/unavailable or no
+    switch picked, or a temperature threshold unit that
+    cannot be checked, alerts urgently even in maintenance
+    (first alert at once, repeats paced by the cooldown).
 
     Temperature thresholds (heater cutoff, fan start/stop) have
     their own unit pick: choose °C or °F for the numbers you
@@ -45,8 +50,11 @@ blueprint:
     never silently treated as off/checked. A heater, CO2,
     dosing or fan/chiller switch in that state while its
     cutoff or start/stop condition is met is named as not
-    checked before any action and alerts on its own. A
-    cutoff or fan/chiller action is only said to have
+    checked before any action and alerts on its own, even
+    while maintenance is on. A fan/chiller switch that does
+    not reach the wanted state after its action alerts on
+    that same pass, even when temperature is inside the user
+    limits. A cutoff or fan/chiller action is only said to have
     turned switches off or on when every picked target
     switch is confirmed in that state after the wait; a
     target still unknown or unavailable then is named as
@@ -189,7 +197,8 @@ blueprint:
           name: Maintenance active sensor (optional)
           description: >
             While maintenance is on, normal alerts pause. The
-            heater cutoff still runs. Leave empty and alerts
+            heater cutoff and safety-not-checked urgent alerts
+            still run. Leave empty and alerts
             are NOT paused during maintenance — every alert
             will say maintenance was not checked.
           default: []
@@ -340,7 +349,8 @@ blueprint:
         enable_critical_alert:
           name: Separate critical alert action
           description: >
-            Heater / CO2 / dosing trips use the critical notify
+            Heater / CO2 / dosing trips and safety-not-checked
+            urgent alerts use the critical notify
             action below instead of the normal one, so they can
             break through Do Not Disturb (for example a mobile
             app critical notification). Set the action below to
@@ -513,6 +523,13 @@ variables:
   # Every reading is read with float(none): unavailable/unknown
   # becomes none and is skipped, never treated as 0. That is the
   # fail-safe: no false alert, no switch action on missing data.
+  # problems_text is the normal, maintenance-paused list
+  # (user limits, problem sensors on, slide). The separate
+  # safety_problems_text below is safety-not-checked only
+  # (unconvertible unit, enabled cutoff/fan with no switch
+  # picked or its switch unknown/unavailable while its
+  # condition is met): maintenance never pauses it, because
+  # no switch is on to make it an urgent trip on its own.
   problems_text: >
     {% set ns = namespace(items=[]) %}
     {% set checks = [
@@ -541,6 +558,9 @@ variables:
     {% if days is not none and days <= slide_warn_days | float %}
       {% set ns.items = ns.items + ['Slide has ' ~ days | int ~ ' days left'] %}
     {% endif %}
+    {{ ns.items | join('; ') }}
+  safety_problems_text: >
+    {% set ns = namespace(items=[]) %}
     {% if temperature_unit_warning | trim %}
       {% set ns.items = ns.items + [temperature_unit_warning | trim] %}
     {% endif %}
@@ -660,9 +680,18 @@ variables:
   maintenance_on: >
     {{ maintenance_sensor | length > 0
        and expand(maintenance_sensor) | selectattr('state', 'eq', 'on') | list | length > 0 }}
-  alert_needed: "{{ problems_text | trim | length > 0 and not maintenance_on }}"
-  title: "{{ tank_name }} alert"
-  message: "{{ problems_text | trim }}."
+  # Maintenance gates only the normal list. A safety-not-
+  # checked problem alerts even in maintenance: unknown-only
+  # or no-switch cutoffs have no switch on, so nothing else
+  # would ever make them urgent.
+  safety_alert_needed: "{{ safety_problems_text | trim | length > 0 }}"
+  alert_needed: >
+    {{ (problems_text | trim | length > 0 and not maintenance_on)
+       or safety_problems_text | trim | length > 0 }}
+  title: >
+    {% if safety_problems_text | trim %}URGENT: {{ tank_name }} safety cutoff{% else %}{{ tank_name }} alert{% endif %}
+  message: >
+    {% set parts = [problems_text | trim, safety_problems_text | trim] | reject('equalto', '') | list %}{{ parts | join('; ') }}.
 
 triggers:
   # Any reading change re-checks everything; the cooldown wait
@@ -702,15 +731,22 @@ actions:
   # flood urgent alerts. It re-alerts once per cooldown as a
   # stuck-switch escalation. Flags clear when the switch is
   # off or the reading is back in range, so a genuine re-trip
-  # alerts at once. Timestamps pace repeat notifications and
-  # suppress urgent repeats from a flapping switch.
+  # alerts at once. safety_alerted does the same for a
+  # safety-not-checked problem (unknown/no switch, unconvertible
+  # unit): first alert urgent at once, repeats only as a
+  # cooldown-paced escalation, flag clears when it clears.
+  # Timestamps pace repeat notifications and suppress urgent
+  # repeats from a flapping switch; last_fan_alert_at paces
+  # fan confirmation-failure alerts the same way.
   - variables:
       heater_alerted: false
       co2_alerted: false
       dosing_alerted: false
       fan_attempted: false
+      safety_alerted: false
       last_alert_at: 0
       last_urgent_at: 0
+      last_fan_alert_at: 0
   - repeat:
       until:
         - condition: template
@@ -719,10 +755,13 @@ actions:
                     or dosing_pause_needed or fan_action_needed
                     or alert_needed or heater_alerted
                     or co2_alerted or dosing_alerted
-                    or fan_attempted) }}
+                    or fan_attempted or safety_alerted) }}
       sequence:
         # Refresh every value from live states each pass; the
         # automation-level variables are only the first pass.
+        # Same split as above: problems_text is normal and
+        # maintenance-paused, safety_problems_text is
+        # safety-not-checked and never maintenance-paused.
         - variables:
             problems_text: >
               {% set ns = namespace(items=[]) %}
@@ -752,6 +791,9 @@ actions:
               {% if days is not none and days <= slide_warn_days | float %}
                 {% set ns.items = ns.items + ['Slide has ' ~ days | int ~ ' days left'] %}
               {% endif %}
+              {{ ns.items | join('; ') }}
+            safety_problems_text: >
+              {% set ns = namespace(items=[]) %}
               {% if temperature_unit_warning | trim %}
                 {% set ns.items = ns.items + [temperature_unit_warning | trim] %}
               {% endif %}
@@ -891,22 +933,37 @@ actions:
                  and temperature_value is not none
                  and fan_stop_value | float(none) is not none and fan_start_value | float(none) is not none and fan_stop_value | float < fan_start_value | float
                  and temperature_value <= fan_stop_value | float }}
-            alert_needed: "{{ problems_text | trim | length > 0 and not maintenance_on }}"
+            # Maintenance gates only the normal list; safety-
+            # not-checked alerts even in maintenance. The
+            # safety_alerted flag clears here when the safety
+            # problem clears, so a later one is a first alert
+            # again (it reads safety_problems_text from the
+            # refresh step, not a sibling in this step).
+            safety_alert_needed: "{{ safety_problems_text | trim | length > 0 }}"
+            safety_alerted: >
+              {{ safety_alerted
+                 and safety_problems_text | trim | length > 0 }}
+            alert_needed: >
+              {{ (problems_text | trim | length > 0
+                  and not maintenance_on)
+                 or safety_problems_text | trim | length > 0 }}
             now_ts: "{{ now().timestamp() }}"
         - variables:
             fan_action_needed: "{{ fan_turn_on_needed or fan_turn_off_needed }}"
             urgent_needed: >
               {{ heater_cutoff_needed or co2_cutoff_needed
-                 or dosing_pause_needed }}
+                 or dosing_pause_needed or safety_alert_needed }}
             new_urgent_trip: >
               {{ (heater_cutoff_needed and not heater_alerted)
                  or (co2_cutoff_needed and not co2_alerted)
-                 or (dosing_pause_needed and not dosing_alerted) }}
+                 or (dosing_pause_needed and not dosing_alerted)
+                 or (safety_alert_needed and not safety_alerted) }}
             escalation_needed: >
               {{ (heater_cutoff_needed and heater_alerted)
                  or (co2_cutoff_needed and co2_alerted)
                  or (dosing_pause_needed and dosing_alerted)
-                 or (fan_action_needed and fan_attempted) }}
+                 or (fan_action_needed and fan_attempted)
+                 or (safety_alert_needed and safety_alerted) }}
         - variables:
             # First urgent trip alerts at once (120 s anti-flap
             # guard only); repeat/escalation alerts are paced by
@@ -1083,6 +1140,27 @@ actions:
                 {% endif %}
               {% endfor %}
               {{ ns.items | join(', ') }}
+        # Fan confirmation failure is only known after the
+        # bounded wait above, so notify_needed is recomputed
+        # here, before the message/notify steps: a first
+        # failure (stuck in the opposite state, or unknown/
+        # unavailable after the action) alerts on this same
+        # pass even inside the user limits, where no normal
+        # or urgent alert would have fired and the failure
+        # otherwise waited for the cooldown escalation. A
+        # confirmed fan success adds nothing. Repeats stay
+        # cooldown-paced: an already-attempted stuck fan
+        # goes through escalation_needed above, an unknown
+        # fan through the safety-not-checked alert, and the
+        # 120 s last_fan_alert_at guard stops a flapping
+        # switch flooding first-failure alerts.
+        - variables:
+            notify_needed: >
+              {{ notify_needed
+                 or ((fan_stuck or fan_unconfirmed)
+                     and not fan_attempted
+                     and now_ts | float
+                         - last_fan_alert_at | float >= 120) }}
         - variables:
             title: >
               {% if urgent_needed %}
@@ -1174,6 +1252,9 @@ actions:
               {% if problems_text | trim %}
                 {% set ns.items = ns.items + [problems_text | trim] %}
               {% endif %}
+              {% if safety_problems_text | trim %}
+                {% set ns.items = ns.items + [safety_problems_text | trim] %}
+              {% endif %}
               {{ ns.items | join('. ') }}.
         # Optional camera snapshot before the alert, so the
         # notify action can attach {{ snapshot_image }}.
@@ -1214,16 +1295,30 @@ actions:
         # at cooldown pacing while the condition lasts, and
         # flagging it would wake the cooldown wait at once
         # (it is not on, so the wait would read it as cleared).
+        # safety_alerted is the exception: it only paces the
+        # safety-not-checked alert itself (urgent first,
+        # cooldown escalation after), it is set only when an
+        # alert actually went out carrying it, and the
+        # cooldown wait template does not wake on it.
+        # last_fan_alert_at likewise only moves when a fan
+        # confirmation failure was actually notified.
         - variables:
             heater_alerted: "{{ heater_stuck }}"
             co2_alerted: "{{ co2_stuck }}"
             dosing_alerted: "{{ dosing_stuck }}"
             fan_attempted: "{{ fan_stuck }}"
+            safety_alerted: >
+              {{ safety_alert_needed
+                 and (safety_alerted or notify_needed) }}
             last_alert_at: >
               {{ now_ts if notify_needed else last_alert_at }}
             last_urgent_at: >
               {{ now_ts if notify_needed and urgent_needed
                  else last_urgent_at }}
+            last_fan_alert_at: >
+              {{ now_ts if notify_needed
+                    and (fan_stuck or fan_unconfirmed)
+                 else last_fan_alert_at }}
         # Anti-flap pacing: a re-trip whose urgent alert was
         # suppressed by the 120 s guard waits here, after the
         # cutoff action already ran, so passes cannot spin.
@@ -1239,14 +1334,22 @@ actions:
         # stuck switch does not satisfy the template, so the
         # loop cannot spin or flood; the timeout is the
         # cooldown-paced escalation. Unavailable readings are
-        # none and never satisfy a trip clause: fail safe.
+        # none and never satisfy a trip clause: fail safe. A
+        # safety-not-checked problem (unknown/no switch,
+        # unconvertible unit) keeps this wait alive through
+        # alert_needed even in maintenance. A NEW one wakes
+        # the wait at once (last clause below, live states,
+        # gated on not safety_alerted) so it is not stuck
+        # behind an unrelated cooldown; an already-alerted
+        # one does not satisfy the template, so its repeat
+        # is the cooldown timeout, never loop speed.
         - if:
             - condition: template
               value_template: >
                 {{ alert_needed or urgent_needed
                    or fan_action_needed or heater_alerted
                    or co2_alerted or dosing_alerted
-                   or fan_attempted }}
+                   or fan_attempted or safety_alerted }}
           then:
             - wait_template: >
                 {% set temp = states(temperature_sensor) | float(none) %}
@@ -1264,6 +1367,14 @@ actions:
                    and expand(fan_chiller_switch) | selectattr('state', 'eq', 'on') | list | length > 0 %}
                 {% set fan_off_live = fan_chiller_switch | length > 0
                    and expand(fan_chiller_switch) | selectattr('state', 'eq', 'off') | list | length > 0 %}
+                {% set heater_unknown_live = heater_switch | length > 0
+                   and expand(heater_switch) | selectattr('state', 'in', ['unknown', 'unavailable']) | list | length > 0 %}
+                {% set co2_unknown_live = co2_switch | length > 0
+                   and expand(co2_switch) | selectattr('state', 'in', ['unknown', 'unavailable']) | list | length > 0 %}
+                {% set dosing_unknown_live = dosing_switch | length > 0
+                   and expand(dosing_switch) | selectattr('state', 'in', ['unknown', 'unavailable']) | list | length > 0 %}
+                {% set fan_unknown_live = fan_chiller_switch | length > 0
+                   and expand(fan_chiller_switch) | selectattr('state', 'in', ['unknown', 'unavailable']) | list | length > 0 %}
                 {{ (temp is not none and heater_cutoff_value | float(none) is not none and temp > heater_cutoff_value | float
                     and heater_on_live and not heater_alerted)
                    or (heater_alerted and heater_switch | length > 0
@@ -1289,7 +1400,24 @@ actions:
                           and ((temp >= fan_start_value | float
                                 and not fan_off_live)
                                or (temp <= fan_stop_value | float
-                                and not fan_on_live))))) }}
+                                and not fan_on_live)))))
+                   or (not safety_alerted
+                    and ((temperature_threshold_unit != 'sensor'
+                          and (state_attr(temperature_sensor, 'unit_of_measurement') or '') not in ['°C', '°F'])
+                         or (temp is not none
+                          and heater_cutoff_value | float(none) is not none and temp > heater_cutoff_value | float
+                          and (heater_switch | length == 0 or heater_unknown_live))
+                         or (enable_co2_cutoff and ph is not none
+                          and ph_min is not none and ph < ph_min
+                          and (co2_switch | length == 0 or co2_unknown_live))
+                         or (enable_dosing_pause and nh3 is not none
+                          and nh3_max is not none and nh3 > nh3_max
+                          and (dosing_switch | length == 0 or dosing_unknown_live))
+                         or (enable_fan_chiller and temp is not none
+                          and fan_stop_value | float(none) is not none and fan_start_value | float(none) is not none and fan_stop_value | float < fan_start_value | float
+                          and (temp >= fan_start_value | float
+                               or temp <= fan_stop_value | float)
+                          and (fan_chiller_switch | length == 0 or fan_unknown_live)))) }}
               timeout:
                 minutes: !input cooldown_minutes
               continue_on_timeout: true
