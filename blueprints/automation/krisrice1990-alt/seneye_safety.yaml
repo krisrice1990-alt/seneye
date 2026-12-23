@@ -2,9 +2,12 @@ blueprint:
   name: Seneye safety alerts and heater cutoff
   description: >
     Watches one Seneye tank and notifies you when temperature, pH,
-    ammonia (NH3) or oxygen (O2) leaves the safe range set on the
-    tank's device page (the same numbers that draw the dashboard
-    graph lines, so alerts and graphs always agree). Also notifies
+    ammonia (NH3) or oxygen (O2) leaves the user limits set on
+    the tank's device page (the same numbers that draw the
+    dashboard graph lines, so alerts and graphs always agree).
+    Limits only judge after you confirm a preset in Configure
+    -> Safety ranges; an unconfirmed preset suggestion never
+    alerts or cuts a switch. Also notifies
     for stale readings, disconnected / out-of-water problem sensors,
     and a slide running low. If temperature rises above the heater
     cutoff, the heater switch is turned off and an urgent alert is
@@ -18,7 +21,8 @@ blueprint:
     a camera snapshot before alerts, and a voice announce action.
 
     Fail safe: a reading that is unavailable or unknown never
-    triggers an alert and never cuts the heater. Maintenance mode
+    triggers an alert and never cuts the heater, and neither
+    does an unconfirmed limit. Maintenance mode
     pauses the normal alerts but never the heater cutoff.
 
     In your notify action, use {{ title }} and {{ message }} for
@@ -69,49 +73,51 @@ blueprint:
                 - domain: sensor
                   integration: seneye
     ranges:
-      name: Safe ranges
+      name: User limits
       icon: mdi:chart-line-variant
       description: >
-        The safe-zone numbers from the tank's device page. Needs
-        Graph ranges on in the Seneye options (Reef or Freshwater).
+        The user-limit number settings from the tank's device
+        page. Needs a preset confirmed in Configure -> Safety
+        ranges (Reef or Freshwater); unconfirmed suggestions
+        are ignored by this blueprint.
       input:
         temperature_safe_min:
-          name: Temperature safe min
+          name: Temperature user limit min setting
           selector:
             entity:
               filter:
                 - domain: number
                   integration: seneye
         temperature_safe_max:
-          name: Temperature safe max
+          name: Temperature user limit max setting
           selector:
             entity:
               filter:
                 - domain: number
                   integration: seneye
         ph_safe_min:
-          name: pH safe min
+          name: pH user limit min setting
           selector:
             entity:
               filter:
                 - domain: number
                   integration: seneye
         ph_safe_max:
-          name: pH safe max
+          name: pH user limit max setting
           selector:
             entity:
               filter:
                 - domain: number
                   integration: seneye
         nh3_safe_max:
-          name: Ammonia (NH3) safe max
+          name: Ammonia (NH3) user limit max setting
           selector:
             entity:
               filter:
                 - domain: number
                   integration: seneye
         o2_safe_min:
-          name: Oxygen (O2) safe min
+          name: Oxygen (O2) user limit min setting
           selector:
             entity:
               filter:
@@ -205,7 +211,7 @@ blueprint:
           name: CO2 cutoff on low pH
           description: >
             Turn the CO2 solenoid off when pH falls below the
-            pH safe min. Never turned back on automatically.
+            confirmed pH user limit min. Never turned back on automatically.
           default: false
           selector:
             boolean:
@@ -222,7 +228,7 @@ blueprint:
           name: Dosing pause on high NH3
           description: >
             Turn the dosing switch off when NH3 rises above the
-            NH3 safe max. Never turned back on automatically.
+            confirmed NH3 user limit max. Never turned back on automatically.
           default: false
           selector:
             boolean:
@@ -411,13 +417,13 @@ variables:
     ] %}
     {% for label, sensor, low_entity, high_entity in checks %}
       {% set value = states(sensor) | float(none) %}
-      {% set low = states(low_entity) | float(none) if low_entity else none %}
-      {% set high = states(high_entity) | float(none) if high_entity else none %}
+      {% set low = (states(low_entity) | float(none)) if low_entity and state_attr(low_entity, 'confirmed') == true else none %}
+      {% set high = (states(high_entity) | float(none)) if high_entity and state_attr(high_entity, 'confirmed') == true else none %}
       {% set unit = state_attr(sensor, 'unit_of_measurement') or '' %}
       {% if value is not none and low is not none and value < low %}
-        {% set ns.items = ns.items + [label ~ ' ' ~ value ~ ' ' ~ unit ~ ' (safe min ' ~ low ~ ' ' ~ unit ~ ')'] %}
+        {% set ns.items = ns.items + [label ~ ' ' ~ value ~ ' ' ~ unit ~ ' (your limit min ' ~ low ~ ' ' ~ unit ~ ')'] %}
       {% elif value is not none and high is not none and value > high %}
-        {% set ns.items = ns.items + [label ~ ' ' ~ value ~ ' ' ~ unit ~ ' (safe max ' ~ high ~ ' ' ~ unit ~ ')'] %}
+        {% set ns.items = ns.items + [label ~ ' ' ~ value ~ ' ' ~ unit ~ ' (your limit max ' ~ high ~ ' ' ~ unit ~ ')'] %}
       {% endif %}
     {% endfor %}
     {% for entity in problem_sensors %}
@@ -433,8 +439,9 @@ variables:
   temperature_value: "{{ states(temperature_sensor) | float(none) }}"
   ph_value: "{{ states(ph_sensor) | float(none) }}"
   nh3_value: "{{ states(nh3_sensor) | float(none) }}"
-  ph_safe_min_value: "{{ states(ph_safe_min) | float(none) }}"
-  nh3_safe_max_value: "{{ states(nh3_safe_max) | float(none) }}"
+  # Unconfirmed limits read as none: no alert, no cutoff.
+  ph_safe_min_value: "{{ (states(ph_safe_min) | float(none)) if state_attr(ph_safe_min, 'confirmed') == true else none }}"
+  nh3_safe_max_value: "{{ (states(nh3_safe_max) | float(none)) if state_attr(nh3_safe_max, 'confirmed') == true else none }}"
   heater_on: >
     {{ heater_switch | length > 0
        and expand(heater_switch) | selectattr('state', 'eq', 'on') | list | length > 0 }}
@@ -500,7 +507,7 @@ triggers:
     entity_id: !input problem_sensors
     to: "on"
     id: problem
-  # Tweaking a safe-range number re-checks against the new range.
+  # Tweaking a user-limit setting re-checks against the new limit.
   - trigger: state
     entity_id:
       - !input temperature_safe_min
@@ -554,13 +561,13 @@ actions:
               ] %}
               {% for label, sensor, low_entity, high_entity in checks %}
                 {% set value = states(sensor) | float(none) %}
-                {% set low = states(low_entity) | float(none) if low_entity else none %}
-                {% set high = states(high_entity) | float(none) if high_entity else none %}
+                {% set low = (states(low_entity) | float(none)) if low_entity and state_attr(low_entity, 'confirmed') == true else none %}
+                {% set high = (states(high_entity) | float(none)) if high_entity and state_attr(high_entity, 'confirmed') == true else none %}
                 {% set unit = state_attr(sensor, 'unit_of_measurement') or '' %}
                 {% if value is not none and low is not none and value < low %}
-                  {% set ns.items = ns.items + [label ~ ' ' ~ value ~ ' ' ~ unit ~ ' (safe min ' ~ low ~ ' ' ~ unit ~ ')'] %}
+                  {% set ns.items = ns.items + [label ~ ' ' ~ value ~ ' ' ~ unit ~ ' (your limit min ' ~ low ~ ' ' ~ unit ~ ')'] %}
                 {% elif value is not none and high is not none and value > high %}
-                  {% set ns.items = ns.items + [label ~ ' ' ~ value ~ ' ' ~ unit ~ ' (safe max ' ~ high ~ ' ' ~ unit ~ ')'] %}
+                  {% set ns.items = ns.items + [label ~ ' ' ~ value ~ ' ' ~ unit ~ ' (your limit max ' ~ high ~ ' ' ~ unit ~ ')'] %}
                 {% endif %}
               {% endfor %}
               {% for entity in problem_sensors %}
@@ -576,8 +583,8 @@ actions:
             temperature_value: "{{ states(temperature_sensor) | float(none) }}"
             ph_value: "{{ states(ph_sensor) | float(none) }}"
             nh3_value: "{{ states(nh3_sensor) | float(none) }}"
-            ph_safe_min_value: "{{ states(ph_safe_min) | float(none) }}"
-            nh3_safe_max_value: "{{ states(nh3_safe_max) | float(none) }}"
+            ph_safe_min_value: "{{ (states(ph_safe_min) | float(none)) if state_attr(ph_safe_min, 'confirmed') == true else none }}"
+            nh3_safe_max_value: "{{ (states(nh3_safe_max) | float(none)) if state_attr(nh3_safe_max, 'confirmed') == true else none }}"
             maintenance_on: >
               {{ maintenance_sensor | length > 0
                  and expand(maintenance_sensor) | selectattr('state', 'eq', 'on') | list | length > 0 }}
@@ -727,8 +734,8 @@ actions:
                 {% set temp = states(temperature_sensor) | float(none) %}
                 {% set ph = states(ph_sensor) | float(none) %}
                 {% set nh3 = states(nh3_sensor) | float(none) %}
-                {% set ph_min = states(ph_safe_min) | float(none) %}
-                {% set nh3_max = states(nh3_safe_max) | float(none) %}
+                {% set ph_min = (states(ph_safe_min) | float(none)) if state_attr(ph_safe_min, 'confirmed') == true else none %}
+                {% set nh3_max = (states(nh3_safe_max) | float(none)) if state_attr(nh3_safe_max, 'confirmed') == true else none %}
                 {{ (heater_switch | length == 0 or temp is none
                     or temp <= heater_cutoff | float
                     or expand(heater_switch) | selectattr('state', 'eq', 'on') | list | length == 0)
@@ -784,14 +791,14 @@ actions:
                 {% set ns.items = ns.items + ['Temperature ' ~ temperature_value ~ ' passed the heater cutoff ' ~ heater_cutoff ~ '. Heater switch turned off; it will not turn back on by itself'] %}
               {% endif %}
               {% if co2_stuck %}
-                {% set ns.items = ns.items + ['pH ' ~ ph_value ~ ' below safe min ' ~ ph_safe_min_value ~ ' and the CO2 switch is STILL ON after being turned off — check it now'] %}
+                {% set ns.items = ns.items + ['pH ' ~ ph_value ~ ' below your limit min ' ~ ph_safe_min_value ~ ' and the CO2 switch is STILL ON after being turned off — check it now'] %}
               {% elif co2_cutoff_needed %}
-                {% set ns.items = ns.items + ['pH ' ~ ph_value ~ ' below safe min ' ~ ph_safe_min_value ~ '. CO2 turned off; it will not turn back on by itself'] %}
+                {% set ns.items = ns.items + ['pH ' ~ ph_value ~ ' below your limit min ' ~ ph_safe_min_value ~ '. CO2 turned off; it will not turn back on by itself'] %}
               {% endif %}
               {% if dosing_stuck %}
-                {% set ns.items = ns.items + ['NH3 ' ~ nh3_value ~ ' above safe max ' ~ nh3_safe_max_value ~ ' and the dosing switch is STILL ON after being turned off — check it now'] %}
+                {% set ns.items = ns.items + ['NH3 ' ~ nh3_value ~ ' above your limit max ' ~ nh3_safe_max_value ~ ' and the dosing switch is STILL ON after being turned off — check it now'] %}
               {% elif dosing_pause_needed %}
-                {% set ns.items = ns.items + ['NH3 ' ~ nh3_value ~ ' above safe max ' ~ nh3_safe_max_value ~ '. Dosing paused; it will not turn back on by itself'] %}
+                {% set ns.items = ns.items + ['NH3 ' ~ nh3_value ~ ' above your limit max ' ~ nh3_safe_max_value ~ '. Dosing paused; it will not turn back on by itself'] %}
               {% endif %}
               {% if fan_stuck %}
                 {% set ns.items = ns.items + ['Fan/chiller did not reach the wanted state at temperature ' ~ temperature_value] %}
@@ -876,8 +883,8 @@ actions:
                 {% set temp = states(temperature_sensor) | float(none) %}
                 {% set ph = states(ph_sensor) | float(none) %}
                 {% set nh3 = states(nh3_sensor) | float(none) %}
-                {% set ph_min = states(ph_safe_min) | float(none) %}
-                {% set nh3_max = states(nh3_safe_max) | float(none) %}
+                {% set ph_min = (states(ph_safe_min) | float(none)) if state_attr(ph_safe_min, 'confirmed') == true else none %}
+                {% set nh3_max = (states(nh3_safe_max) | float(none)) if state_attr(nh3_safe_max, 'confirmed') == true else none %}
                 {% set heater_on_live = heater_switch | length > 0
                    and expand(heater_switch) | selectattr('state', 'eq', 'on') | list | length > 0 %}
                 {% set co2_on_live = co2_switch | length > 0

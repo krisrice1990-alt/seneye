@@ -75,7 +75,7 @@
           "dashboard_cards": "Dashboard cards shown",
           "dashboard_card_order": "Dashboard card order",
           "dashboard_header": "Dashboard header reading",
-          "dashboard_alert_banner": "Dashboard out-of-range warning",
+          "dashboard_alert_banner": "Dashboard out-of-limits warning",
           "dashboard_gauges": "Dashboard gauges",
           "dashboard_slide_countdown": "Dashboard slide countdown",
           "dashboard_long_term_stats": "Dashboard 30-day trends",
@@ -87,9 +87,9 @@
           "dashboard_cards": "Tick the cards the dashboard shows, per tank. Unticking a reading hides its card only — the sensor still exists and records history. Unticking Light spectrum hides its cards only; the Light spectrum option above still controls the website fetch. Compact has no spectrum cards, so that tick does nothing there.",
           "dashboard_card_order": "What comes first: Status (default), Water readings, or Light readings and spectrum. In Grouped it picks which view opens first. In Compact, Water/Light split the tiles into water and light grids.",
           "dashboard_header": "Current reading shown over each graph (default), or plain graph titles. Compact tiles always show current values; this only affects the graph header.",
-          "dashboard_alert_banner": "Warning card at the top of each tank, only visible while temperature, pH, ammonia (NH3) or oxygen (O2) is outside its safe range (on by default; invisible when everything is fine). It follows your tweaked range numbers. Needs Graph ranges on — with ranges Off there is nothing to judge against, so no warning shows.",
-          "dashboard_gauges": "Dial gauges for temperature, pH, ammonia (NH3) and oxygen (O2), green inside the safe range, red outside (off by default). Colours follow your range numbers; changing a number rebuilds the dashboard. Needs Graph ranges on. No NH4 gauge: its safety depends on pH and temperature, which the NH3 gauge covers.",
-          "dashboard_slide_countdown": "Big slide days-left dial at the top of each tank, red under 7 days (off by default).",
+          "dashboard_alert_banner": "Warning card at the top of each tank, only visible while temperature, pH, ammonia (NH3) or oxygen (O2) is outside your confirmed user limits (on by default; invisible when everything is inside them). It follows your tweaked limit numbers. Until you confirm a preset in Safety ranges it shows a note that limits are unconfirmed and nothing is judged. With ranges Off there is nothing to judge against, so no warning shows.",
+          "dashboard_gauges": "Dial gauges for temperature, pH, ammonia (NH3) and oxygen (O2), green inside your confirmed user limits, red outside, no yellow warn zone (off by default). Colours follow your limit numbers; changing a number rebuilds the dashboard. The gauge axis extends past your limits as a display scale only. Needs confirmed limits. No NH4 gauge: its safety depends on pH and temperature, which the NH3 gauge covers.",
+          "dashboard_slide_countdown": "Big slide days-left dial at the top of each tank (off by default): red at 0/expired, yellow 1-7 days, green 8+. The 30-day full scale is an assumed slide life, labelled on the dial.",
           "dashboard_long_term_stats": "30-day trend graphs under the readings (off by default). In Grouped they replace the 7-day trends instead of duplicating them.",
           "dashboard_tank_compare": "Extra Compare tab with every tank's temperature and pH on shared graphs (off by default). Only appears with more than one tank.",
           "dashboard_big_spectrum": "Spectrum curve with the red/green/blue numbers as tiles under it (off by default). Only shows once spectrum data exists, needs the Light spectrum card ticked under Dashboard cards, and brings the spectrum into the Compact layout too."
@@ -113,16 +113,16 @@
         },
         "data_description": {
           "dashboard_card_set": "What the Seneye cards stack per tank: Full card (default) is everything in one card, Card set stacks the separate readings, light, status and graph cards, Compact is the one-line strip card. The Dashboard form pick wins for Full card vs Card set; Compact applies under the Full card form. Every card shares the look settings below, and on your own dashboards you can add any of the six Seneye cards by hand.",
-          "dashboard_accent": "Colour for the card header line, buttons and graph lines. Pick any colour; it wins over the preset colour. Reef teal is the default.",
+          "dashboard_accent": "Colour for the card header line, buttons and graph lines. Pick any colour; it wins over a chosen preset's colour. Neutral teal is the default.",
           "dashboard_theme": "Dark is the default. Light for bright dashboards, or Auto to follow your Home Assistant theme.",
-          "dashboard_preset": "Reef (default), Freshwater or Pond: the card icon and label. Your accent colour above still wins for colour.",
+          "dashboard_preset": "None (default, no preset label), Reef, Freshwater or Pond: the card icon and label. Your accent colour above still wins for colour.",
           "dashboard_language": "Language for the card labels. English is the default; Auto follows your Home Assistant language. Integration settings stay English.",
           "dashboard_tile_size": "Size of the reading tiles on the card: small, medium (default) or large.",
           "dashboard_layout": "Full (default) shows spectrum curves and slide life. Compact shows tiles and buttons only, good for a wall tablet.",
           "dashboard_photo": "Optional photo shown behind the tank name on the card. Paste an image link (http or https); leave empty for no photo.",
           "dashboard_buttons": "Maintenance toggle, Activate slide and feed shortcut buttons on the card (on by default).",
           "dashboard_feed_entity": "Optional feeder entity shown as a Feed button on the card. Only button, switch, input_boolean, script or timer entities — anything else is ignored, never toggled. Leave empty for no feed button.",
-          "dashboard_card_look": "How readings draw on the card: Tiles (default), Rings (coloured ring per reading, green/orange/red against your safe ranges, slide ring empties and warns in the last 7 days), or Gauges (value in the middle). Light, lux, PAR, Kelvin and NH4 have no safe range, so they draw in your accent colour. Rings/gauges design inspired by Elwinmage ha-reef-card."
+          "dashboard_card_look": "How readings draw on the card: Tiles (default), Rings (coloured ring per reading, green/red against your confirmed user limits with no orange warn zone, slide ring empties on an assumed 30-day scale and warns in the last 7 days), or Gauges (value in the middle). Ring fill is position between your limits, Light percent of 100%, or no fill where no honest scale exists (NH4, lux, PAR, Kelvin). Rings/gauges design inspired by Elwinmage ha-reef-card."
         }
       },
       "readings": {
@@ -149,24 +149,24 @@
       },
       "graphs": {
         "title": "Graphs",
-        "description": "History graphs under the card: how many hours they show and which draw the safe-zone lines.",
+        "description": "History graphs under the card: how many hours they show and which draw the user-limit lines.",
         "data": {
           "dashboard_graph_hours": "Dashboard graph hours",
           "dashboard_range_lines": "Dashboard range lines"
         },
         "data_description": {
           "dashboard_graph_hours": "How many hours the dashboard graphs show: 12, 24 (default), 48 or 72. Applies to reading graphs and the spectrum RGB graph in every layout. The Grouped 7-day trend graphs do not change.",
-          "dashboard_range_lines": "Which graphs draw the safe-zone lines: all graphs (default), water graphs only, or none. This hides lines on the dashboard only — your range settings and tweaked numbers stay. Only water readings have lines today, so All and Water draw the same lines for now."
+          "dashboard_range_lines": "Which graphs draw the user-limit lines: all graphs (default), water graphs only, or none. This hides lines on the dashboard only — your limit settings and tweaked numbers stay. Unconfirmed limits draw grey and judge nothing. Only water readings have lines today, so All and Water draw the same lines for now."
         }
       },
       "safety": {
         "title": "Safety ranges",
-        "description": "Safe-zone preset for temperature, pH, ammonia (NH3) and oxygen (O2). Each number can be tweaked on the tank's device page; picking a different preset resets the tweaks.",
+        "description": "Confirm your user limits for temperature, pH, ammonia (NH3) and oxygen (O2). Until you pick Reef, Freshwater or Off here and save, the preset is an unconfirmed suggestion: lines show labelled unconfirmed and nothing judges readings against them. Each number can be tweaked on the tank's device page; picking a different preset resets the tweaks. Only the NH3 preset value comes from Seneye; the rest are suggestions for you to confirm or change.",
         "data": {
-          "graph_ranges": "Graph ranges"
+          "graph_ranges": "User limits (confirm a preset)"
         },
         "data_description": {
-          "graph_ranges": "Safe-zone lines across the dashboard graphs for temperature, pH, ammonia (NH3) and oxygen (O2). Reef is the default. Each line can be tweaked on the tank's device page; picking a different preset resets the tweaks to that preset. Pick Off for no lines."
+          "graph_ranges": "User-limit lines across the dashboard graphs for temperature, pH, ammonia (NH3) and oxygen (O2). There is no default preset: pick Reef or Freshwater and save to confirm those limits, or Off for no lines. Each line can be tweaked on the tank's device page; picking a different preset resets the tweaks to that preset."
         }
       }
     }
@@ -179,12 +179,12 @@
       "slide_expired": "Slide expired",
       "stale_readings": "Readings gone stale",
       "slide_days_low": "Slide days left below 7",
-      "temperature_safe_min_crossed": "Temperature below safe min",
-      "temperature_safe_max_crossed": "Temperature above safe max",
-      "ph_safe_min_crossed": "pH below safe min",
-      "ph_safe_max_crossed": "pH above safe max",
-      "nh3_safe_max_crossed": "Ammonia (NH3) above safe max",
-      "o2_safe_min_crossed": "Oxygen (O2) below safe min"
+      "temperature_safe_min_crossed": "Temperature below your limit min",
+      "temperature_safe_max_crossed": "Temperature above your limit max",
+      "ph_safe_min_crossed": "pH below your limit min",
+      "ph_safe_max_crossed": "pH above your limit max",
+      "nh3_safe_max_crossed": "Ammonia (NH3) above your limit max",
+      "o2_safe_min_crossed": "Oxygen (O2) below your limit min"
     }
   },
   "services": {

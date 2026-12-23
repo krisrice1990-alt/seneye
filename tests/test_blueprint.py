@@ -91,6 +91,34 @@ class BlueprintTest(unittest.TestCase):
                 any(f.get("domain") == "number" for f in filters), key
             )
 
+    def test_unconfirmed_limits_never_judge(self):
+        # Group 6: every read of a user-limit entity is gated
+        # on its confirmed attribute; unconfirmed reads none,
+        # so no alert/CO2/dosing judgement from a suggestion.
+        reads = [
+            line for line in self.text.splitlines()
+            if "states(" in line and "_safe_" in line
+        ]
+        self.assertTrue(reads)
+        for line in reads:
+            self.assertIn(
+                "state_attr", line, line
+            )
+            self.assertIn("'confirmed') == true", line, line)
+        # Heater/fan thresholds are numbers the user typed
+        # into the blueprint itself: they stay ungated.
+        variables = self.doc["variables"]
+        self.assertNotIn(
+            "confirmed", variables["heater_cutoff_needed"]
+        )
+        self.assertNotIn(
+            "confirmed", variables["fan_turn_on_needed"]
+        )
+        # README entity table lists the user-limit entities.
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn("user limit", readme.lower())
+        self.assertIn("unconfirmed", readme.lower())
+
     def test_only_fan_may_turn_on(self):
         # Heater/CO2/dosing are turn-off only. The fan/chiller
         # turn-on is the sole turn_on, guarded by its toggle via

@@ -1022,14 +1022,14 @@ class WiringTests(unittest.TestCase):
         )
         self.assertEqual(data["dashboard_buttons"], "off")
         self.assertEqual(data["dashboard_feed_entity"], "button.feeder")
-        # Defaults clean: full card, English, dark, reef,
-        # medium, full layout.
+        # Defaults clean: full card, English, dark, no preset
+        # label (Group 6: no Reef default), medium, full layout.
         created = asyncio.run(flow.async_step_card_look({}))
         data = created["data"]
         self.assertEqual(data["dashboard_card_set"], "full")
         self.assertEqual(data["dashboard_accent"], "#26a69a")
         self.assertEqual(data["dashboard_theme"], "dark")
-        self.assertEqual(data["dashboard_preset"], "reef")
+        self.assertEqual(data["dashboard_preset"], "none")
         self.assertEqual(data["dashboard_language"], "en")
         self.assertEqual(data["dashboard_tile_size"], "medium")
         self.assertEqual(data["dashboard_layout"], "full")
@@ -1758,7 +1758,8 @@ class DashboardTests(unittest.TestCase):
 
     def test_card_form_appearance_settings(self):
         # Every card-look setting in Configure reaches the
-        # generated card config; defaults English/dark/reef.
+        # generated card config; defaults English/dark and no
+        # preset label (Group 6: never a Reef default).
         devices = self._full_devices()[:1]
         config = dashboard_mod.build_dashboard_config(
             "card", "entry-1", devices,
@@ -1767,7 +1768,7 @@ class DashboardTests(unittest.TestCase):
         card = config["views"][0]["cards"][0]
         self.assertEqual(card["language"], "en")
         self.assertEqual(card["theme"], "dark")
-        self.assertEqual(card["preset"], "reef")
+        self.assertNotIn("preset", card)
         self.assertEqual(card["accent"], "#26a69a")
         self.assertEqual(card["tile_size"], "medium")
         self.assertEqual(card["layout"], "full")
@@ -1905,7 +1906,7 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(card["language"], "fr")
             self.assertEqual(card["accent"], "#ff0080")
             self.assertEqual(card["theme"], "dark")
-            self.assertEqual(card["preset"], "reef")
+            self.assertNotIn("preset", card)
         # History graphs still below the set.
         self.assertTrue(
             any(c["type"] == "history-graph" for c in cards)
@@ -2325,12 +2326,21 @@ class DashboardTests(unittest.TestCase):
             + ["spectrum_curve"]
             + list(const.RANGE_LINE_KEYS)
         )
+        # Confirmed user limits with supplied values, as the
+        # sync hands over after the user confirms a preset in
+        # Safety ranges (Group 6). Unconfirmed behaviour has
+        # its own tests below.
         return [
             {
                 "name": name,
                 "entities": {
                     key: f"sensor.{slug}_{key}" for key in keys
                 },
+                "range_confirmed": True,
+                "range_values": dict(
+                    const.RANGE_PRESET_VALUES["reef"]
+                ),
+                "slide_days_left": 23,
             }
             for name, slug in (("Reef 6 Foot", "reef"), ("Home", "home"))
         ]
@@ -2339,9 +2349,8 @@ class DashboardTests(unittest.TestCase):
         return dashboard_mod.DashboardSettings.from_options(options)
 
     def test_dashboard_settings_defaults_identical(self):
-        # Defaults reproduce the v0.3.9 dashboard exactly, all
-        # forms, multi-tank: no settings, empty options, and
-        # explicit defaults all build the same config.
+        # No settings, empty options, and explicit defaults
+        # all build the same config (confirmed limits).
         devices = self._full_devices()
         explicit = self._settings(
             dashboard_graph_hours=24,
@@ -2566,7 +2575,7 @@ class DashboardTests(unittest.TestCase):
         # Overlay lines gone from graphs. The banner still
         # references the line entities as thresholds: hiding
         # graph lines never hides the warning.
-        self.assertNotIn("Safe min", str(none))
+        self.assertNotIn("Your limit min", str(none))
         graphs = [
             card
             for view in none["views"]
@@ -2636,7 +2645,7 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(banner["type"], "conditional", form)
             conditions = banner["conditions"][0]["conditions"]
             self.assertEqual(banner["conditions"][0]["condition"], "or")
-            # Live thresholds: reading vs its safe-line entity.
+            # Live thresholds: reading vs its user-limit entity.
             self.assertIn(
                 {
                     "condition": "numeric_state",
@@ -2655,7 +2664,7 @@ class DashboardTests(unittest.TestCase):
             )
             self.assertEqual(len(conditions), 6, form)
             content = banner["card"]["content"]
-            self.assertIn("out of safe range", content)
+            self.assertIn("outside your user limits", content)
             self.assertIn("Temperature low", content)
             self.assertIn("Oxygen (O2) low", content)
         # Off: no conditional anywhere.
@@ -2693,21 +2702,28 @@ class DashboardTests(unittest.TestCase):
         ]
         self.assertEqual(
             [g["name"] for g in gauges],
-            ["Temperature", "pH", "Ammonia (NH3)", "Oxygen (O2)",
-             "Slide countdown"],
+            ["Temperature (your limits)", "pH (your limits)",
+             "Ammonia (NH3) (your limits)",
+             "Oxygen (O2) (your limits)",
+             "Slide countdown (assumed 30-day life)"],
         )
         temp = gauges[0]
-        # Reef preset fallback segments: red/green/red at 24/27.
+        # Supplied confirmed values: red/green/red at 24/27,
+        # no invented yellow warn segment.
         self.assertEqual(
             [(seg["from"], seg["color"]) for seg in temp["segments"]
              if seg["color"] == dashboard_mod._GAUGE_GREEN],
             [(24.0, dashboard_mod._GAUGE_GREEN)],
         )
         self.assertEqual(temp["segments"][2]["from"], 27.0)
+        self.assertEqual(
+            {seg["color"] for seg in temp["segments"]},
+            {dashboard_mod._GAUGE_RED, dashboard_mod._GAUGE_GREEN},
+        )
         countdown = gauges[-1]
         self.assertEqual(countdown["entity"], "sensor.reef_slide_days_left")
         self.assertEqual(
-            [seg["from"] for seg in countdown["segments"]], [0, 7, 14]
+            [seg["from"] for seg in countdown["segments"]], [0, 1, 8]
         )
         self.assertEqual(
             countdown["segments"][0]["color"],
@@ -2728,7 +2744,8 @@ class DashboardTests(unittest.TestCase):
         )
         temp = [
             c for c in self._cards(config)
-            if c["type"] == "gauge" and c["name"] == "Temperature"
+            if c["type"] == "gauge"
+            and c["name"] == "Temperature (your limits)"
         ][0]
         self.assertEqual(temp["segments"][1]["from"], 25.0)
         self.assertEqual(temp["segments"][2]["from"], 26.0)
@@ -2747,7 +2764,7 @@ class DashboardTests(unittest.TestCase):
             c["name"] for c in self._cards(config)
             if c["type"] == "gauge"
         ]
-        self.assertNotIn("pH", names)
+        self.assertNotIn("pH (your limits)", names)
         plain = [{
             "name": "Reef",
             "entities": {
@@ -2789,8 +2806,74 @@ class DashboardTests(unittest.TestCase):
                 gauge["max"], gauge["min"], gauge["name"]
             )
         by_name = {g["name"]: g for g in gauges}
-        self.assertGreater(by_name["Ammonia (NH3)"]["max"], 0)
-        self.assertGreater(by_name["Oxygen (O2)"]["max"], 0)
+        self.assertGreater(
+            by_name["Ammonia (NH3) (your limits)"]["max"], 0
+        )
+        self.assertGreater(
+            by_name["Oxygen (O2) (your limits)"]["max"], 0
+        )
+
+    def test_dashboard_unconfirmed_limits_do_not_judge(self):
+        # Group 6: unconfirmed suggestion = plain note, grey
+        # lines, no conditional banner, no limit gauges. The
+        # slide countdown (real reported days) still shows.
+        devices = self._full_devices()[:1]
+        devices[0]["range_confirmed"] = False
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(
+                dashboard_gauges="on",
+                dashboard_slide_countdown="on",
+            ),
+        )
+        text = str(config)
+        self.assertNotIn("conditional", text)
+        self.assertIn("unconfirmed", text)
+        self.assertIn("not judged", text)
+        self.assertIn(
+            "Unconfirmed limit min (not judging)", text
+        )
+        gauges = [
+            c for c in self._cards(config) if c["type"] == "gauge"
+        ]
+        self.assertEqual(
+            [g["name"] for g in gauges],
+            ["Slide countdown (assumed 30-day life)"],
+        )
+        # Banner pick off removes the note too.
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(dashboard_alert_banner="off"),
+        )
+        self.assertNotIn("not judged", str(config))
+        # Confirmed but no values supplied: no Reef fallback
+        # gauges are invented.
+        devices[0]["range_confirmed"] = True
+        del devices[0]["range_values"]
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(dashboard_gauges="on"),
+        )
+        self.assertNotIn("gauge", str(config))
+        # Slide axis widens past the assumed 30 when Seneye
+        # reports more days; one colour scheme: red 0,
+        # yellow 1-7, green 8+.
+        devices[0]["slide_days_left"] = 45
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1", devices,
+            self._settings(dashboard_slide_countdown="on"),
+        )
+        countdown = [
+            c for c in self._cards(config) if c["type"] == "gauge"
+        ][0]
+        self.assertEqual(countdown["max"], 45)
+        self.assertEqual(
+            [(seg["from"], seg["color"])
+             for seg in countdown["segments"]],
+            [(0, dashboard_mod._GAUGE_RED),
+             (1, dashboard_mod._GAUGE_YELLOW),
+             (8, dashboard_mod._GAUGE_GREEN)],
+        )
 
     def test_dashboard_long_term_stats(self):
         devices = self._full_devices()
@@ -2996,7 +3079,11 @@ class DashboardTests(unittest.TestCase):
         dashboards = {}
         collection = _FakeCollection(dashboards)
         hass = self._hass_with_lovelace(dashboards, collection)
-        entry = FakeEntry(options={"dashboard_gauges": "on"})
+        entry = FakeEntry(options={
+            "dashboard_gauges": "on",
+            "graph_ranges": "reef",
+            "graph_ranges_confirmed": True,
+        })
         coordinator = self._coordinator()
         coordinator.range_values = {("1", "temperature_safe_min"): 25.5}
         self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
@@ -3033,8 +3120,8 @@ class DashboardTests(unittest.TestCase):
         entity_ids = str(saved)
         self.assertIn("sensor.reef_6_foot_temperature", entity_ids)
         self.assertIn("binary_sensor.reef_6_foot_slide_expired", entity_ids)
-        # Graph ranges default to Reef: line entities resolved
-        # from the registry and referenced in the config.
+        # Unconfirmed suggestion lines still resolve from the
+        # registry and are referenced (grey, not judging).
         self.assertIn(
             "sensor.reef_6_foot_temperature_safe_min", entity_ids
         )
@@ -3181,7 +3268,7 @@ class DashboardTests(unittest.TestCase):
 
 
 class GraphRangeTests(unittest.TestCase):
-    """Safe-zone graph lines: presets, units, tweaks, dashboard."""
+    """User-limit graph lines: presets, units, tweaks, dashboard."""
 
     def _device(self, readings=None):
         keys = readings or (
@@ -3233,8 +3320,14 @@ class GraphRangeTests(unittest.TestCase):
         return {entity._line_key: entity for entity in added}
 
     def test_presets_and_validator(self):
-        self.assertEqual(const.validate_graph_ranges(None), "reef")
-        self.assertEqual(const.validate_graph_ranges("bad"), "reef")
+        # Group 6: missing/corrupt is unconfirmed, never a
+        # silently chosen Reef preset.
+        self.assertEqual(
+            const.validate_graph_ranges(None), "unconfirmed"
+        )
+        self.assertEqual(
+            const.validate_graph_ranges("bad"), "unconfirmed"
+        )
         self.assertEqual(const.validate_graph_ranges("off"), "off")
         self.assertEqual(
             const.validate_graph_ranges("freshwater"), "freshwater"
@@ -3264,10 +3357,19 @@ class GraphRangeTests(unittest.TestCase):
             flow.async_step_safety({"graph_ranges": "freshwater"})
         )
         self.assertEqual(created["data"]["graph_ranges"], "freshwater")
+        self.assertTrue(
+            created["data"]["graph_ranges_confirmed"]
+        )
+        # Corrupt pick: stays unconfirmed, never Reef.
         created = asyncio.run(flow.async_step_safety({"graph_ranges": "bad"}))
-        self.assertEqual(created["data"]["graph_ranges"], "reef")
+        self.assertEqual(
+            created["data"]["graph_ranges"], "unconfirmed"
+        )
+        self.assertFalse(
+            created["data"]["graph_ranges_confirmed"]
+        )
 
-    def test_line_sensors_default_reef_hidden_diagnostic(self):
+    def test_line_sensors_unconfirmed_suggestion_hidden_diagnostic(self):
         _entry, _coordinator, added = self._build_sensors({})
         lines = {
             entity.entity_description.key: entity
@@ -3285,13 +3387,19 @@ class GraphRangeTests(unittest.TestCase):
                 entity._attr_entity_category.value, "diagnostic"
             )
             self.assertFalse(entity._attr_entity_registry_visible_default)
-            # Regression v0.3.7: constant line drew nothing.
-            # force_update writes a point every poll.
-            self.assertTrue(entity._attr_force_update)
-            self.assertEqual(
-                entity.entity_description.state_class.value, "measurement"
-            )
+            # Group 6: a constant user limit is not a
+            # measurement and writes no fake per-poll history.
+            self.assertFalse(entity._attr_force_update)
+            self.assertIsNone(entity.entity_description.state_class)
             self.assertTrue(entity.available)
+            self.assertIn("(unconfirmed)", entity.entity_description.name)
+            self.assertIn("user limit", entity.entity_description.name)
+            attrs = entity.extra_state_attributes
+            self.assertFalse(attrs["confirmed"])
+            self.assertEqual(
+                attrs["judgement"],
+                "disabled until confirmed",
+            )
         # Units/device class mirror the reading so the graph
         # shares one axis.
         temp = lines["temperature_safe_min"].entity_description
@@ -3470,24 +3578,30 @@ class GraphRangeTests(unittest.TestCase):
                 )
             return graphs
 
-        # Seneye style: water graphs carry lines, light/NH4 do not.
+        # Seneye style: water graphs carry lines, light/NH4 do
+        # not. No confirmation flag here, so lines are grey
+        # unconfirmed suggestions that judge nothing.
         cards = {c["title"]: c for c in cards_for("seneye", with_lines)}
         temp_entities = cards["Temperature"]["entities"]
         self.assertEqual(
             [e["name"] for e in temp_entities],
-            ["Temperature", "Safe min", "Safe max"],
+            ["Temperature",
+             "Unconfirmed limit min (not judging)",
+             "Unconfirmed limit max (not judging)"],
         )
         self.assertTrue(all(
-            e["color"] == dashboard_mod._RANGE_LINE_COLOR
+            e["color"] == dashboard_mod._RANGE_LINE_UNCONFIRMED_COLOR
             for e in temp_entities[1:]
         ))
         self.assertEqual(
             [e["name"] for e in cards["Ammonia (NH3)"]["entities"]],
-            ["Ammonia (NH3)", "Safe max"],
+            ["Ammonia (NH3)",
+             "Unconfirmed limit max (not judging)"],
         )
         self.assertEqual(
             [e["name"] for e in cards["Oxygen (O2)"]["entities"]],
-            ["Oxygen (O2)", "Safe min"],
+            ["Oxygen (O2)",
+             "Unconfirmed limit min (not judging)"],
         )
         for title in ("Ammonium (NH4)", "PAR", "Lux", "Kelvin"):
             self.assertEqual(len(cards[title]["entities"]), 1, title)
@@ -3500,6 +3614,112 @@ class GraphRangeTests(unittest.TestCase):
         # Ranges off (no line entities resolved): plain graphs.
         for card in cards_for("seneye", base):
             self.assertEqual(len(card["entities"]), 1, card["title"])
+
+
+    def test_confirmation_gate_existing_entries(self):
+        # Stored preset without the confirmation flag (every
+        # pre-Group-6 entry) is unconfirmed, values retained.
+        self.assertFalse(const.graph_ranges_confirmed(
+            {"graph_ranges": "reef"}
+        ))
+        self.assertFalse(const.graph_ranges_confirmed({}))
+        self.assertFalse(const.graph_ranges_confirmed(
+            {"graph_ranges": "off",
+             "graph_ranges_confirmed": True}
+        ))
+        self.assertTrue(const.graph_ranges_confirmed(
+            {"graph_ranges": "freshwater",
+             "graph_ranges_confirmed": True}
+        ))
+        self.assertEqual(
+            const.graph_range_values_preset("freshwater"),
+            "freshwater",
+        )
+        self.assertEqual(
+            const.graph_range_values_preset(None), "reef"
+        )
+        self.assertIsNone(const.graph_range_values_preset("off"))
+        # Safety form shows Unconfirmed, never preselects the
+        # stored Reef, for an unconfirmed entry.
+        entry = FakeEntry(options={"graph_ranges": "reef"})
+        flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
+        form = asyncio.run(flow.async_step_safety())
+        raw = form["data_schema"]
+        raw = getattr(raw, "schema", raw)
+        defaults = {key.key: key.default for key in raw}
+        self.assertEqual(defaults["graph_ranges"], "unconfirmed")
+        # Saving Unconfirmed keeps stored freshwater values
+        # and stays unconfirmed; saving Freshwater confirms.
+        entry = FakeEntry(options={"graph_ranges": "freshwater"})
+        flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
+        created = asyncio.run(
+            flow.async_step_safety({"graph_ranges": "unconfirmed"})
+        )
+        self.assertEqual(
+            created["data"]["graph_ranges"], "freshwater"
+        )
+        self.assertFalse(
+            created["data"]["graph_ranges_confirmed"]
+        )
+        created = asyncio.run(
+            flow.async_step_safety({"graph_ranges": "freshwater"})
+        )
+        self.assertTrue(created["data"]["graph_ranges_confirmed"])
+        # Provenance: only NH3 preset value is Seneye-sourced.
+        nh3 = const.range_limit_attributes(
+            "reef", False, "nh3_safe_max"
+        )
+        self.assertIn("Seneye", nh3["preset_source"])
+        temp = const.range_limit_attributes(
+            "reef", True, "temperature_safe_min"
+        )
+        self.assertIn("no Seneye source", temp["preset_source"])
+        self.assertEqual(temp["judgement"], "enabled")
+
+    def test_limit_entities_availability_and_labels(self):
+        options = {
+            "graph_ranges": "reef",
+            "graph_ranges_confirmed": True,
+        }
+        device = self._device()
+        _entry, coordinator, added = self._build_sensors(
+            options, device
+        )
+        lines = {
+            entity.entity_description.key: entity
+            for entity in added
+            if isinstance(entity, sensor_mod.SeneyeRangeSensor)
+        }
+        numbers = self._build_numbers(options, coordinator, device)
+        for entity in lines.values():
+            self.assertIn(
+                "user limit", entity.entity_description.name
+            )
+            self.assertNotIn(
+                "unconfirmed", entity.entity_description.name
+            )
+            self.assertTrue(
+                entity.extra_state_attributes["confirmed"]
+            )
+            self.assertTrue(entity.available)
+        for entity in numbers.values():
+            self.assertIn("user limit", entity._attr_name)
+            self.assertIn("setting", entity._attr_name)
+            self.assertTrue(entity.available)
+        # Failed poll: limits unavailable like the readings.
+        coordinator.last_update_success = False
+        self.assertFalse(lines["temperature_safe_min"].available)
+        self.assertFalse(numbers["temperature_safe_min"].available)
+        coordinator.last_update_success = True
+        # Reading stops being reported: its limits go too.
+        del device.readings["temperature"]
+        self.assertFalse(lines["temperature_safe_min"].available)
+        self.assertFalse(numbers["temperature_safe_min"].available)
+        self.assertTrue(lines["ph_safe_min"].available)
+        # Tank deleted: nothing stays forever-available.
+        coordinator.data = {}
+        self.assertFalse(lines["ph_safe_min"].available)
+        self.assertFalse(numbers["ph_safe_min"].available)
 
 
 class SpectrumTests(unittest.TestCase):

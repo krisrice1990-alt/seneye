@@ -208,14 +208,41 @@ FULL_KEYS = [
 ]
 
 
+class _FakeStates:
+    """hass.states stand-in: confirmed attribute per entity."""
+
+    def __init__(self):
+        self.confirmed = {}
+
+    def get(self, entity_id):
+        if entity_id not in self.confirmed:
+            return None
+        return types.SimpleNamespace(
+            attributes={"confirmed": self.confirmed[entity_id]}
+        )
+
+
+class _FakeHass:
+    def __init__(self):
+        self.states = _FakeStates()
+
+
 class DeviceTriggerTests(unittest.TestCase):
     def setUp(self):
         pkg._attached.clear()
         pkg._registry_holder["registry"].entries = _entries(*FULL_KEYS)
+        # Confirmed user limits by default (Group 6): limit
+        # triggers only exist for a confirmed preset.
+        self.hass = _FakeHass()
+        for key in FULL_KEYS:
+            if key.endswith("_setting"):
+                self.hass.states.confirmed[
+                    f"number.reef_{key}"
+                ] = True
 
     def _types(self, device_id="dev-1"):
         triggers = asyncio.run(
-            device_trigger.async_get_triggers(object(), device_id)
+            device_trigger.async_get_triggers(self.hass, device_id)
         )
         for trigger in triggers:
             self.assertEqual(trigger["platform"], "device")
@@ -264,7 +291,7 @@ class DeviceTriggerTests(unittest.TestCase):
         }
         asyncio.run(
             device_trigger.async_attach_trigger(
-                object(), config, lambda *a: None, {}
+                self.hass, config, lambda *a: None, {}
             )
         )
         self.assertEqual(len(pkg._attached), 1)
@@ -314,6 +341,28 @@ class DeviceTriggerTests(unittest.TestCase):
         pkg._registry_holder["registry"].entries = _entries("temperature")
         with self.assertRaises(pkg._invalid):
             self._attach("temperature_safe_max_crossed")
+
+    def test_unconfirmed_limits_hide_and_block_range_triggers(self):
+        # Group 6: an unconfirmed suggestion never judges, so
+        # its triggers are neither offered nor attachable;
+        # problem/slide triggers are unaffected.
+        for entity_id in list(self.hass.states.confirmed):
+            self.hass.states.confirmed[entity_id] = False
+        types = self._types()
+        self.assertIn("disconnected", types)
+        self.assertIn("slide_days_low", types)
+        self.assertFalse(
+            [t for t in types if t.endswith("_crossed")], types
+        )
+        with self.assertRaises(pkg._invalid):
+            self._attach("temperature_safe_max_crossed")
+        # Missing state entirely: also not offered/blocked.
+        self.hass.states.confirmed.clear()
+        self.assertFalse(
+            [t for t in self._types() if t.endswith("_crossed")]
+        )
+        with self.assertRaises(pkg._invalid):
+            self._attach("o2_safe_min_crossed")
 
     def test_strings_cover_every_trigger_type(self):
         for name in ("strings.json", "translations/en.json"):

@@ -1,8 +1,10 @@
-"""Graph range line values, shared by sensor and number platforms.
+"""User-limit line values, shared by sensor and number platforms.
 
-The preset pick lives in the config entry options. The line
-values themselves start at the preset; the number entities on the
-device page let the user tweak them, and those tweaks are
+The preset pick and its confirmation flag live in the config
+entry options (see const.py: unconfirmed suggestions never
+judge). The line values themselves start at the preset; the
+number entities on the device page let the user tweak them,
+and those tweaks are
 persisted by Home Assistant's restore-state (the number entity
 stores its canonical value and preset name in its attributes, so
 a preset switch resets tweaks while a restart or unit change
@@ -18,7 +20,11 @@ the preset value.
 
 from __future__ import annotations
 
-from .const import RANGE_PRESET_VALUES, validate_range_value
+from .const import (
+    RANGE_PRESET_VALUES,
+    graph_range_values_preset,
+    validate_range_value,
+)
 
 
 def _values(coordinator) -> dict:
@@ -36,7 +42,10 @@ def range_value(coordinator, device_id: str, line_key: str, preset: str) -> floa
     )
     if stored is not None:
         return stored
-    return RANGE_PRESET_VALUES[preset][line_key]
+    values_preset = graph_range_values_preset(preset)
+    if values_preset is None:
+        raise ValueError("Graph ranges are off; no limit values")
+    return RANGE_PRESET_VALUES[values_preset][line_key]
 
 
 def set_range_value(

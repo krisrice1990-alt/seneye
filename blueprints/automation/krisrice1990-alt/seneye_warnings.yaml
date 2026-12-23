@@ -212,7 +212,7 @@ blueprint:
           description: >
             One message a day with current readings. Says all
             good only when no problem sensor is on and every
-            reading is present; it does not judge safe ranges
+            reading is present; it does not judge user limits
             (the safety blueprint does that).
           default: false
           selector:

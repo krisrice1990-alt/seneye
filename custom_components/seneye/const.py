@@ -127,22 +127,50 @@ def validate_dashboard_form(value: object) -> str:
     """Return a safe dashboard form from stored options."""
     return value if value in DASHBOARD_FORMS else DEFAULT_DASHBOARD_FORM
 
-# Graph ranges: safe-zone lines drawn across the dashboard graphs.
-# Home Assistant's history-graph card has no threshold or shaded
-# band option, so each line is a constant sensor overlaid on the
-# reading's graph (same unit, so they share one axis). Only water
-# readings get lines: NH4 safety depends on pH/temperature (NH3
-# already covers it) and PAR/LUX/Kelvin have no honest default.
-# Values are canonical: Celsius, pH, ppm. The number entities on
-# the device page let the user tweak each line; picking a
-# different preset resets the tweaks to that preset.
+# Graph ranges: user-limit lines drawn across the dashboard
+# graphs. Home Assistant's history-graph card has no threshold
+# or shaded band option, so each line is a constant sensor
+# overlaid on the reading's graph (same unit, so they share one
+# axis). Only water readings get lines: NH4 safety depends on
+# pH/temperature (NH3 already covers it) and PAR/LUX/Kelvin
+# have no honest default. Values are canonical: Celsius, pH,
+# ppm. The number entities on the device page let the user
+# tweak each line; picking a different preset resets the
+# tweaks to that preset.
+#
+# A preset is only a suggestion until the user confirms it in
+# Configure -> Safety ranges. There is no Reef default judging
+# every model: a new entry, an entry from before confirmation
+# existed, and corrupt/missing stored data are all
+# "unconfirmed". Unconfirmed lines/numbers still exist (so
+# nothing vanishes silently) with the suggestion values they
+# already showed, labelled unconfirmed in their names and
+# attributes, but nothing judges against them: no good/bad
+# colours, banner, gauges, device triggers or blueprint
+# alerts/cutoffs. Saving Reef/Freshwater/Off in Safety ranges
+# is the confirmation (CONF_GRAPH_RANGES_CONFIRMED).
 CONF_GRAPH_RANGES = "graph_ranges"
+CONF_GRAPH_RANGES_CONFIRMED = "graph_ranges_confirmed"
+GRAPH_RANGES_UNCONFIRMED = "unconfirmed"
+# Confirmable picks offered in Safety ranges, plus the
+# unconfirmed state itself so the form can show it honestly
+# instead of preselecting Reef.
 GRAPH_RANGE_PRESETS = ("reef", "freshwater", "off")
-DEFAULT_GRAPH_RANGES = "reef"
+GRAPH_RANGE_CHOICES = (GRAPH_RANGES_UNCONFIRMED, *GRAPH_RANGE_PRESETS)
+DEFAULT_GRAPH_RANGES = GRAPH_RANGES_UNCONFIRMED
+# Suggestion values shown while unconfirmed when no preset was
+# ever stored: the Reef preset numbers earlier versions
+# defaulted to, kept only so existing lines do not move or
+# vanish, and labelled an unconfirmed suggestion everywhere.
+SUGGESTED_GRAPH_RANGE_PRESET = "reef"
 GRAPH_RANGE_LABELS = {
-    "reef": "Reef",
-    "freshwater": "Freshwater",
-    "off": "Off (no range lines)",
+    "unconfirmed": (
+        "Unconfirmed suggestion (not judging — pick Reef, "
+        "Freshwater or Off and save to confirm)"
+    ),
+    "reef": "Reef (confirm these user limits)",
+    "freshwater": "Freshwater (confirm these user limits)",
+    "off": "Off (no user-limit lines)",
 }
 
 # Reading key -> range line keys for that reading, in draw order.
@@ -160,8 +188,11 @@ RANGE_LINE_READING = {
     line: reading for reading, lines in RANGE_LINES.items() for line in lines
 }
 
-# Preset line values, canonical units (Celsius / pH / ppm).
-# NH3 max 0.02 ppm is Seneye's own documented "safe" band edge.
+# Preset suggestion values, canonical units (Celsius / pH /
+# ppm). Only the NH3 max (0.02 ppm, Seneye's own documented
+# "safe" band edge) is sourced from Seneye; the temperature,
+# pH and O2 numbers are unsourced suggestions the user must
+# confirm or tweak for their own tank, never Seneye limits.
 RANGE_PRESET_VALUES = {
     "reef": {
         "temperature_safe_min": 24.0,
@@ -201,8 +232,76 @@ RANGE_LINE_PAIRS = (
 
 
 def validate_graph_ranges(value: object) -> str:
-    """Return a safe graph-ranges pick from stored options."""
-    return value if value in GRAPH_RANGE_PRESETS else DEFAULT_GRAPH_RANGES
+    """Stored preset pick, or "unconfirmed" if none/corrupt.
+
+    Never falls back to Reef as a chosen preset: missing or
+    corrupt data means nobody confirmed anything.
+    """
+    return value if value in GRAPH_RANGE_CHOICES else DEFAULT_GRAPH_RANGES
+
+
+def graph_range_values_preset(value: object) -> str | None:
+    """Preset whose values the lines show, or None when Off.
+
+    Unconfirmed shows the stored preset's values when one was
+    stored (existing lines keep their numbers), else the
+    labelled Reef suggestion values.
+    """
+    preset = validate_graph_ranges(value)
+    if preset == "off":
+        return None
+    if preset == GRAPH_RANGES_UNCONFIRMED:
+        return SUGGESTED_GRAPH_RANGE_PRESET
+    return preset
+
+
+def graph_ranges_confirmed(options: dict | None) -> bool:
+    """True only when the user confirmed a preset in options.
+
+    Entries from before confirmation existed have no flag, so
+    their stored preset is treated as unconfirmed until the
+    user saves Safety ranges again. Off never judges either
+    way, so it is not "confirmed" for judgement purposes.
+    """
+    options = options or {}
+    return (
+        validate_graph_ranges(options.get(CONF_GRAPH_RANGES))
+        in ("reef", "freshwater")
+        and options.get(CONF_GRAPH_RANGES_CONFIRMED) is True
+    )
+
+
+def range_limit_attributes(
+    preset: str, confirmed: bool, line_key: str
+) -> dict:
+    """Honest provenance attributes for a user-limit entity."""
+    attributes = {
+        "source": (
+            "user-set limit (confirmed in Safety ranges; "
+            "tweakable on the device page)"
+            if confirmed
+            else "unconfirmed preset suggestion — not chosen "
+            "by the user; confirm in Configure -> Safety "
+            "ranges before anything judges against it"
+        ),
+        "preset": preset,
+        "confirmed": confirmed,
+        "judgement": (
+            "enabled" if confirmed
+            else "disabled until confirmed"
+        ),
+    }
+    if line_key == "nh3_safe_max":
+        attributes["preset_source"] = (
+            "preset 0.02 ppm is Seneye's documented safe "
+            "band edge; the value shown is the user's limit "
+            "setting"
+        )
+    else:
+        attributes["preset_source"] = (
+            "no Seneye source; preset is a suggestion only"
+        )
+    return attributes
 
 
 def validate_range_value(line_key: str, value: object) -> float | None:
@@ -370,9 +469,9 @@ def validate_dashboard_header(value: object) -> str:
     )
 
 
-# Range-line overlay: which graphs draw the safe-zone lines.
-# Dashboard overlay only: the range line sensors and the
-# tweakable number entities are never deleted by this pick
+# Range-line overlay: which graphs draw the user-limit lines.
+# Dashboard overlay only: the limit line sensors and the
+# tweakable number settings are never deleted by this pick
 # (Graph ranges Off above is what removes those). Only water
 # readings have range lines today, so "all" and "water" draw
 # the same lines until a light line exists.
@@ -387,7 +486,7 @@ DASHBOARD_RANGE_LINE_LABELS = {
 
 
 def validate_dashboard_range_lines(value: object) -> str:
-    """Return a safe range-line overlay pick from stored options."""
+    """Return a safe limit-line overlay pick from stored options."""
     return (
         value
         if value in DASHBOARD_RANGE_LINE_CHOICES
@@ -396,10 +495,10 @@ def validate_dashboard_range_lines(value: object) -> str:
 
 
 # Dashboard extra cards (v0.4.0): on/off toggles so users make
-# the dashboard the way they want. The out-of-range banner
-# defaults ON: it is a conditional card, invisible while every
-# reading is inside its safe range, so the clean default
-# dashboard only changes when something is actually wrong.
+# the dashboard the way they want. The out-of-limits banner
+# defaults ON: with confirmed limits it is a conditional
+# card, invisible while every reading is inside them; while
+# limits are unconfirmed it shows the confirm note instead.
 # Every other extra defaults OFF, so the default dashboard is
 # otherwise exactly the v0.3.9 one.
 CONF_DASHBOARD_ALERT_BANNER = "dashboard_alert_banner"
@@ -410,7 +509,7 @@ CONF_DASHBOARD_TANK_COMPARE = "dashboard_tank_compare"
 CONF_DASHBOARD_BIG_SPECTRUM = "dashboard_big_spectrum"
 DASHBOARD_TOGGLE_CHOICES = ("on", "off")
 DASHBOARD_TOGGLE_LABELS = {"on": "On", "off": "Off"}
-# Toggle key -> default. Banner on (invisible in range), rest off.
+# Toggle key -> default. Banner on, rest off.
 DASHBOARD_TOGGLE_DEFAULTS = {
     CONF_DASHBOARD_ALERT_BANNER: "on",
     CONF_DASHBOARD_GAUGES: "off",
@@ -439,16 +538,16 @@ def validate_dashboard_toggle(key: str, value: object) -> str:
 # settings, not only in the card editor. These feed the
 # generated custom:seneye-card config; the card editor still
 # works for hand-made cards. Defaults are clean: English,
-# dark theme, reef preset, medium tiles, full layout, every
+# dark theme, no preset label, medium tiles, full layout, every
 # reading shown in seneye.me order, buttons on, no photo, no
 # feed shortcut. Spectrum on/off is the existing
 # dashboard_cards "spectrum" tick plus the spectrum fetch
 # option above.
 CONF_DASHBOARD_ACCENT = "dashboard_accent"
-# Reef preset teal, matching the card's reef accent. The
-# accent pick wins over the preset colour in the generated
-# dashboard (the preset still sets icon and label), so what
-# the colour picker shows is what the card draws.
+# Neutral default teal (a colour only, not a tank preset).
+# The accent pick wins over a chosen preset's colour in the
+# generated dashboard (the preset still sets icon and label),
+# so what the colour picker shows is what the card draws.
 DEFAULT_DASHBOARD_ACCENT = "#26a69a"
 
 
@@ -458,7 +557,7 @@ def validate_dashboard_accent(value: object) -> str:
     The options colour picker sends [r, g, b]; stored options
     keep the hex string the card config wants. A hex string
     (with or without #) is also accepted so hand-edited
-    storage works. Anything else falls back to reef teal.
+    storage works. Anything else falls back to the neutral teal.
     """
     if isinstance(value, (list, tuple)) and len(value) == 3:
         parts = []
@@ -498,9 +597,13 @@ def validate_dashboard_theme(value: object) -> str:
 
 
 CONF_DASHBOARD_PRESET = "dashboard_preset"
-DASHBOARD_PRESETS = ("reef", "freshwater", "pond")
-DEFAULT_DASHBOARD_PRESET = "reef"
+# Card appearance preset (icon/label/colour only). No Reef
+# default: absent/corrupt means no preset label is shown for
+# a tank nobody labelled. A stored pick is the user's choice.
+DASHBOARD_PRESETS = ("none", "reef", "freshwater", "pond")
+DEFAULT_DASHBOARD_PRESET = "none"
 DASHBOARD_PRESET_LABELS = {
+    "none": "None (no preset label)",
     "reef": "Reef",
     "freshwater": "Freshwater",
     "pond": "Pond",

@@ -919,20 +919,20 @@ out.alertUnknown = (() => {
     .shadowRoot.innerHTML;
   return {
     inRangeGood: inRange.includes('class="tile good"'),
-    inRangeNoUnknown: !inRange.includes("Safe range not checked"),
+    inRangeNoUnknown: !inRange.includes("user limits not checked"),
     rangeUnavailableUnknown:
       rangeUnavailable.includes('class="tile unknown"') &&
-      rangeUnavailable.includes("Safe range not checked") &&
+      rangeUnavailable.includes("user limits not checked") &&
       !rangeUnavailable.includes('class="tile good"'),
     readingUnavailableUnknown:
-      readingUnavailable.includes("Safe range not checked") &&
+      readingUnavailable.includes("user limits not checked") &&
       readingUnavailable.includes("unavailable"),
-    noRangeUnknown: noRange.includes("Safe range not checked") &&
+    noRangeUnknown: noRange.includes("user limits not checked") &&
       noRange.includes("entity not picked"),
     partialUnknown: partial.includes('class="tile unknown"') &&
       !partial.includes('class="tile good"'),
     outRangeBad: outRange.includes('class="tile bad"') &&
-      outRange.includes("Out of safe range"),
+      outRange.includes("Outside your user limits"),
     statusNoAlert: !statusAlert.includes('class="alert"'),
   };
 })();
@@ -1277,6 +1277,105 @@ out.feedFallback = (() => {
   };
 })();
 
+// ---- Group 6: user limits, no invented judgement ----
+out.group6 = (() => {
+  const rangeEntities = {
+    temperature: "sensor.t",
+    temperature_safe_min: "sensor.tmin",
+    temperature_safe_max: "sensor.tmax",
+  };
+  function tempHtml(value, confirmed, extra) {
+    return cardHtml("seneye-readings-card",
+      { entities: rangeEntities, readings: ["temperature"],
+        ...(extra || {}) },
+      { language: "en", states: {
+        "sensor.t": st(String(value),
+          { unit_of_measurement: "°C" }),
+        "sensor.tmin": st("24", { confirmed }),
+        "sensor.tmax": st("27", { confirmed }) } })
+      .shadowRoot.innerHTML;
+  }
+  const unconfirmedOut = tempHtml(30, false);
+  const unconfirmedIn = tempHtml(25, false);
+  const confirmedOut = tempHtml(30, true);
+  const nearBound = tempHtml(26.9, true);
+  // Dials: zero empty, no invented full-scales.
+  function dialFill(html, key) {
+    const chunk = html.split(`data-key="${key}"`)[1] || "";
+    const m = chunk.match(
+      /class="dial-value"[^>]*stroke-dasharray="([\d.]+)/);
+    return m ? parseFloat(m[1]) : null;
+  }
+  const dials = cardHtml("seneye-readings-card",
+    { look: "rings", model: "reef",
+      readings: ["temperature", "nh4", "par"],
+      entities: { ...rangeEntities,
+        nh4: "sensor.nh4", par: "sensor.par" } },
+    { language: "en", states: {
+      "sensor.t": st("25.5"),
+      "sensor.tmin": st("24", { confirmed: true }),
+      "sensor.tmax": st("27", { confirmed: true }),
+      "sensor.nh4": st("0"), "sensor.par": st("300") } })
+    .shadowRoot.innerHTML;
+  const lightDial = cardHtml("seneye-light-card",
+    { look: "rings", model: "home", readings: ["light"],
+      entities: { light: "sensor.light" } },
+    { language: "en", states: {
+      "sensor.light": st("50") } }).shadowRoot.innerHTML;
+  const unconfirmedDial = tempHtml(25.5, false, { look: "rings" });
+  // Preset: none by default, chosen label honoured.
+  const noPreset = cardHtml("seneye-card",
+    { entities: { temperature: "sensor.t" },
+      readings: ["temperature"] },
+    { language: "en", states: { "sensor.t": st("25") } })
+    .shadowRoot.innerHTML;
+  const pondPreset = cardHtml("seneye-card",
+    { preset: "pond", entities: { temperature: "sensor.t" },
+      readings: ["temperature"] },
+    { language: "en", states: { "sensor.t": st("25") } })
+    .shadowRoot.innerHTML;
+  // Slide bar classes at the scheme boundaries.
+  function slideBar(days) {
+    return cardHtml("seneye-status-card",
+      { entities: { slide_days_left: "sensor.days" } },
+      { language: "en", states: {
+        "sensor.days": st(String(days)) } })
+      .shadowRoot.innerHTML;
+  }
+  return {
+    unconfirmedOutUnknown:
+      unconfirmedOut.includes('class="tile unknown"') &&
+      !unconfirmedOut.includes('class="tile bad"') &&
+      !unconfirmedOut.includes('role="alert"') &&
+      unconfirmedOut.includes("unconfirmed"),
+    unconfirmedInNotGood:
+      !unconfirmedIn.includes('class="tile good"'),
+    confirmedOutBad:
+      confirmedOut.includes('class="tile bad"') &&
+      confirmedOut.includes('role="alert"'),
+    nearBoundGoodNoWarn:
+      nearBound.includes('class="tile good"') &&
+      !nearBound.includes("tile warn"),
+    tempDialFill: dialFill(dials, "temperature"),
+    nh4ZeroEmpty: dialFill(dials, "nh4") === 0,
+    parNoInventedFill: dialFill(dials, "par") === 0,
+    lightHalfFill: dialFill(lightDial, "light"),
+    unconfirmedDialEmpty:
+      dialFill(unconfirmedDial, "temperature") === 0 &&
+      unconfirmedDial.includes("ring not filled"),
+    noPresetLabel: !noPreset.includes('class="preset"') &&
+      noPreset.includes("💧"),
+    pondPresetLabel: pondPreset.includes('class="preset"'),
+    slide0: slideBar(0).includes('class="bar"') &&
+      /class="bad" style="width:0%/.test(slideBar(0)),
+    slide1Warn: /class="warn" style="width:/.test(slideBar(1)),
+    slide7Warn: /class="warn" style="width:/.test(slideBar(7)),
+    slide8Good: /class="good" style="width:/.test(slideBar(8)),
+    slideAssumedLabel:
+      slideBar(8).includes("assumes a 30-day slide life"),
+  };
+})();
+
 console.log(JSON.stringify(out));
 })();
 """
@@ -1441,10 +1540,22 @@ class CardEditorTests(unittest.TestCase):
         self.assertEqual(self.out["slide_23"], "good")
         self.assertEqual(self.out["slide_7"], "warn")
         self.assertEqual(self.out["slide_0"], "bad")
-        # aria-valuenow clamps to its 0-30 range.
-        self.assertEqual(self.out["slideAria_45"], "30")
+        # Group 6: 45 reported days widen the assumed-life
+        # scale instead of silently clamping at 30.
+        self.assertEqual(self.out["slideAria_45"], "45")
         self.assertEqual(self.out["slideAria_-3"], "0")
         self.assertTrue(self.out["lookEditor"])
+
+    def test_group6_user_limits_no_invented_judgement(self):
+        g = self.out["group6"]
+        for key, value in g.items():
+            if isinstance(value, bool):
+                self.assertTrue(value, key)
+        # Confirmed temp dial: halfway between 24 and 27 on
+        # a 213.6 circumference ring.
+        self.assertAlmostEqual(g["tempDialFill"], 106.8, delta=1)
+        # Light dial: real 50% of 100%.
+        self.assertAlmostEqual(g["lightHalfFill"], 106.8, delta=1)
 
     def test_device_picker_fills_entities_and_kills_demo(self):
         pick = self.out["devicePick"]

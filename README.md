@@ -94,6 +94,8 @@ One device per tank, with the readings your model reports:
 | Maintenance | Switch — turn maintenance mode on/off (alerts suppressed for 3 hours or until turned off), state shows unknown until Seneye reports it or the switch is used |
 | Activate slide | Text — type the code from a new slide packet to activate it on that tank |
 | Disconnected / Out of water / Wrong slide / Slide expired / Stale readings | Problem sensors — on means attention needed |
+| Temperature / pH user limit min/max, Ammonia (NH3) user limit max, Oxygen (O2) user limit min | Hidden diagnostic line sensors for the graphs — your set limits, not measurements (no statistics/history points are faked for them); labelled *(unconfirmed)* until you confirm a preset in Safety ranges, and unavailable with the tank/poll like the reading |
+| Temperature / pH user limit min/max setting, Ammonia (NH3) user limit max setting, Oxygen (O2) user limit min setting | Number settings on the device page (Configuration) — tweak your limits here; same unconfirmed labelling and availability |
 
 Reading sensors carry `last_experiment`, `reading_age_minutes`, and
 `stale` attributes (unknown when Seneye does not report the experiment
@@ -118,7 +120,11 @@ Good to know:
   Kelvin only come in one unit. If option names show as raw keys
   (like `nh4_unit`) after an update, restart Home Assistant once
   so it reloads the new labels.
-- **pH and NH3 need an active slide.** Slides last about 30 days.
+- **pH and NH3 need an active slide.** Slide life is shown
+  from Seneye's reported days left / expiry date; the bar,
+  ring and countdown dial scale assumes a 30-day slide life
+  (labelled as assumed — Seneye does not report a start
+  date to derive the real total from).
   When a slide expires or the wrong slide is fitted, pH and NH3 go
   *unavailable* instead of showing numbers you should not trust, and
   the Slide expired / Wrong slide problem sensor turns on. The same
@@ -230,7 +236,7 @@ hand. There are six, all sharing the same look settings:
 
 - **Seneye card** — everything in one card: tank name and
   status, out-of-range alert strip, big reading tiles coloured
-  green/red against your safe ranges, the light row
+  green/red against your confirmed user limits, the light row
   (PAR/Lux/Kelvin), PAR and Lux spectrum bars drawn in-card,
   slide life, problem pills, and buttons for Maintenance and
   Activate slide (activate asks first).
@@ -244,7 +250,7 @@ hand. There are six, all sharing the same look settings:
 - **Seneye compact card** — one-line strip: name, status and
   the key readings, good for a wall tablet.
 - **Seneye graph card** — 24-hour graph with a reading picker
-  and safe-range lines.
+  and user-limit lines.
 
 Missing or unavailable readings, problems and slide data
 show a placeholder with the real reason (entity not picked,
@@ -252,13 +258,14 @@ entity not found, unavailable, unknown) instead of silently
 vanishing or looking like an all-clear: the status pill is
 green only for an exact reported Connected with no known
 disconnected/stale flag, an unavailable problem sensor is
-shown as not checked, and a reading or safe range that
-cannot be checked is labelled not checked, never in range.
+shown as not checked, and a reading or user limit that
+cannot be checked — or limits you have not confirmed yet —
+is labelled not checked / unconfirmed, never in range.
 The graph card keeps a picked-but-missing reading as its own
 placeholder — it never substitutes a different reading.
 
-**Tap a tile** for its 24-hour graph in the card, safe-range
-lines included. The Dashboard form pick above chooses **Full
+**Tap a tile** for its 24-hour graph in the card, user-limit
+lines included (grey while unconfirmed). The Dashboard form pick above chooses **Full
 card** vs **Card set**; **Configure → Card look → Card set**
 has the same pick plus the **Compact strip card**.
 
@@ -304,14 +311,18 @@ covers the same options for hand-made cards:
   turned back into all readings.
 - **Tile size** — small, medium (default) or large.
 - **Look** — Tiles (default, unchanged), **Rings** (a coloured
-  ring per reading: green inside your safe range, orange near
-  an edge, red outside, with Seneye's trend arrow ↗ ↘ ≈ where
-  the sensor reports one; slide life becomes a ring that
-  empties and warns in the last 7 days) or **Gauges** (same
-  colours, value in the middle of a gauge arc). Readings with
-  no safe range to judge against — light, lux, PAR, Kelvin
-  and NH4 — draw in your accent colour instead, not
-  green/orange/red. Also in
+  ring per reading: green inside your confirmed user limits,
+  red outside, no orange warn zone, with Seneye's trend arrow
+  ↗ ↘ ≈ where the sensor reports one; slide life becomes a
+  ring on the assumed 30-day scale — red at 0/expired, yellow
+  1–7 days, green 8+, the same scheme as the slide bar and
+  the dashboard countdown dial) or **Gauges** (same colours,
+  value in the middle of a gauge arc). Ring fill is position
+  between your limit min/max (or fraction of a single limit),
+  Light as percent of 100%, and no fill at all where there is
+  no honest scale — NH4, lux, PAR and Kelvin draw in your
+  accent colour with an empty ring, not an invented
+  full-scale. Zero is an empty ring. Also in
   **Configure → Card look → Card look**. Tap a ring/gauge for
   its 24-hour graph, same as a tile. Compact strip and graph
   cards keep their own look.
@@ -320,9 +331,10 @@ covers the same options for hand-made cards:
   (MIT licence), used with his permission — thank you. The
   code here is our own; his card also reads this integration
   directly if you want his full card set.
-- **Preset** — Reef (default), Freshwater or Pond: accent colour
-  and icon.
-- **Accent colour** — overrides the preset colour.
+- **Preset** — None (default, no preset label), Reef,
+  Freshwater or Pond: accent colour and icon. A tank is
+  never labelled Reef unless you pick it.
+- **Accent colour** — overrides a chosen preset's colour.
 - **Theme** — Dark (default in Configure), Light, or Auto (your
   Home Assistant theme).
 - **Tank photo URL** — photo header behind the tank name.
@@ -383,14 +395,15 @@ touched.
 
 | Section | Settings |
 | --- | --- |
-| **Dashboard** | Layout form, cards shown (status, spectrum, each reading), card order, header reading, extra cards: out-of-range warning, gauges, slide countdown, 30-day trends, tank compare, big spectrum |
+| **Dashboard** | Layout form, cards shown (status, spectrum, each reading), card order, header reading, extra cards: out-of-limits warning, gauges, slide countdown, 30-day trends, tank compare, big spectrum |
 | **Card look** | Card set (full card / card set / compact strip), accent colour (colour picker), theme, preset, language, tile size, look (tiles / rings / gauges), layout, tank photo, buttons, feed shortcut entity |
 | **Readings** | Poll interval, NH3/O2 unit, temperature unit, NH4 unit and rounding, light spectrum fetch, card reading tiles shown and their order |
-| **Graphs** | Graph hours, safe-line overlay |
-| **Safety ranges** | Reef / Freshwater / Off preset (numbers tweaked on the tank's device page) |
+| **Graphs** | Graph hours, user-limit line overlay |
+| **Safety ranges** | Confirm your user limits: Reef / Freshwater / Off (numbers tweaked on the tank's device page; unconfirmed until you save a pick here) |
 
 Card look defaults are clean: full card, English, dark theme,
-reef preset with reef-teal accent, medium tiles, full layout,
+no preset label with a neutral teal accent, medium tiles,
+full layout,
 every reading shown, buttons on, no photo, no feed shortcut.
 Spectrum bars on/off is the Light spectrum card tick in
 **Dashboard** (the website fetch itself is the Light spectrum
@@ -416,31 +429,42 @@ More detail on the Dashboard and Graphs picks:
 - **Dashboard header reading** — current reading over each
   graph (default), or plain graph titles. Compact tiles always
   show current values; this only affects the graph header.
-- **Dashboard range lines** — safe-zone lines on all graphs
+- **Dashboard range lines** — user-limit lines on all graphs
   (default), water graphs only, or none. This hides lines on
-  the dashboard only: your range preset and tweaked numbers
+  the dashboard only: your limit preset and tweaked numbers
   stay, and turning lines back on brings them straight back.
-  Only water readings have lines today, so All and Water draw
+  Unconfirmed limits draw grey, named unconfirmed. Only
+  water readings have lines today, so All and Water draw
   the same lines for now.
 
 Extra cards, each its own on/off pick, so you can make the
 dashboard the way you want:
 
-- **Dashboard out-of-range warning** — on by default. A warning
-  card at the top of each tank that only appears while
-  temperature, pH, NH3 or O2 is outside its safe range; while
-  everything is fine it is invisible. It follows your tweaked
-  range numbers, and hiding a reading's graph never hides its
-  warning. Needs **Graph ranges** on: with ranges Off there is
-  nothing to judge against, so no warning shows.
+- **Dashboard out-of-limits warning** — on by default. A
+  warning card at the top of each tank that only appears
+  while temperature, pH, NH3 or O2 is outside your confirmed
+  user limits; while everything is inside them it is
+  invisible. It follows your tweaked limit numbers, and
+  hiding a reading's graph never hides its warning. While
+  limits are unconfirmed it shows a note saying so instead
+  of judging; with ranges Off there is nothing to judge
+  against, so no warning shows.
 - **Dashboard gauges** — off by default. Dial gauges for
-  temperature, pH, NH3 and O2, green inside the safe range and
-  red outside. The colours follow your range numbers —
-  changing a number rebuilds the dashboard. Needs **Graph
-  ranges** on. There is no NH4 gauge: NH4 safety depends on pH
-  and temperature, which the NH3 gauge already covers.
+  temperature, pH, NH3 and O2, green inside your confirmed
+  user limits and red outside — no yellow warn zone. The
+  colours follow your limit numbers; changing a number
+  rebuilds the dashboard. The gauge axis extends past your
+  limits (temperature/pH: 60% of the limit span each side;
+  NH3: 0 to twice your max; O2: 0 to 1.6× your min) as a
+  display scale only so an out-of-limits needle still
+  moves. Needs confirmed limits. There is no NH4 gauge:
+  NH4 safety depends on pH and temperature, which the NH3
+  gauge already covers.
 - **Dashboard slide countdown** — off by default. A big slide
-  days-left dial at the top of each tank, red under 7 days.
+  days-left dial at the top of each tank: red at 0/expired,
+  yellow 1–7 days, green 8+ — the same scheme as the card
+  slide bar/ring. Its 30-day full scale is an assumed slide
+  life, labelled on the dial.
 - **Dashboard 30-day trends** — off by default. 30-day trend
   graphs under the readings. In Grouped they replace the 7-day
   trends instead of duplicating them.
@@ -454,44 +478,68 @@ dashboard the way you want:
   spectrum into the Compact layout too (Compact normally has
   no spectrum cards).
 
-### Graph ranges (safe-zone lines)
+### Graph ranges (your user limits)
 
-The water graphs can show safe-zone lines across them, so you can
-see at a glance whether a reading is inside its safe range. Pick
-the preset in **Settings → Devices & services → Seneye →
-Configure → Safety ranges**:
+The water graphs can show your user-limit lines across them,
+so you can see at a glance whether a reading is inside the
+limits **you** set. These are your limits, not Seneye
+measurements and not a Seneye safe zone.
 
-- **Reef** (default) — temperature 24–27 °C, pH 7.8–8.5,
+**Confirm first.** There is no default preset judging every
+tank. Until you pick a preset in **Settings → Devices &
+services → Seneye → Configure → Safety ranges** and save,
+the limits are an *unconfirmed suggestion*: the line and
+setting entities exist with *(unconfirmed)* in their names
+(so nothing vanishes), the lines draw grey, and **nothing
+judges against them** — no green/red colours, no warning
+banner or alert strip, no gauges, no device triggers, and
+the safety blueprint ignores them. That includes tanks set
+up before this confirmation existed: open Safety ranges,
+pick your preset, save, and judging turns on. Tweaking a
+number on the device page alone does not confirm the preset.
+
+The preset suggestions you can confirm:
+
+- **Reef** — temperature 24–27 °C, pH 7.8–8.5,
   ammonia (NH3) under 0.02 ppm, oxygen (O2) over 6.5 ppm.
 - **Freshwater** — temperature 23–26 °C, pH 6.5–7.5,
   ammonia (NH3) under 0.02 ppm, oxygen (O2) over 6 ppm.
-- **Off** — no lines.
+- **Off** — no lines, no judging.
+
+Only the NH3 number (0.02 ppm) comes from Seneye — it is
+Seneye's documented safe band edge. The temperature, pH and
+O2 preset numbers have no Seneye source; they are starting
+suggestions to confirm or change for your own tank and
+livestock, whatever model you have.
 
 Lines appear on the temperature, pH, NH3 and O2 graphs in the
 Seneye style and Grouped layouts (and on the Compact temperature
 graph). There are no lines for NH4, PAR, lux or Kelvin: NH4
 safety depends on pH and temperature (the NH3 line covers it),
-and light has no one safe range — it depends on your corals or
+and light has no one limit — it depends on your corals or
 plants and where the monitor sits.
 
 Want different numbers? Each line is a setting on the tank's
-device page (**Temperature safe min**, **pH safe max**, and so
-on, under Configuration). Change it there and the graph line
-moves. Your tweaks survive restarts; picking a different preset
-in the options resets every line to that preset.
+device page (**Temperature user limit min setting**, **pH
+user limit max setting**, and so on, under Configuration).
+Change it there and the graph line moves. Your tweaks survive
+restarts and confirming the same preset; picking a different
+preset in the options resets every line to that preset.
 
 Good to know:
 
 - Home Assistant's built-in graph card cannot draw shaded bands,
-  so the safe zone is shown as lines (Safe min / Safe max), not
-  a shaded gradient. The bundled Seneye cards show the same
-  safe-range lines on their in-card graphs; they do not draw
-  shaded bands either.
-- Lines start from when graph ranges were first enabled (or the
-  line was last changed) and grow across the graph from there.
-  There is no backfill: the part of a graph from before the
-  lines existed has no line on it. Give a new line a few polls
-  (about 15 minutes) before expecting to see it.
+  so your limits are shown as lines (Your limit min / max;
+  grey Unconfirmed limit lines while unconfirmed), not a
+  shaded gradient. The bundled Seneye cards show the same
+  lines on their in-card graphs; they do not draw shaded
+  bands either.
+- The limit line sensors are settings, not measurements:
+  they carry no statistics state class and do not write a
+  fake history point every poll, so a history graph may show
+  the line only from when the value last changed. They go
+  unavailable with the tank and the cloud poll, exactly like
+  the reading they belong to.
 - Each graph has the current reading in its header.
 
 Good to know:
@@ -590,18 +638,21 @@ Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
 `https://raw.githubusercontent.com/krisrice1990-alt/seneye/main/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
-Pick the tank's temperature, pH, NH3 and O2 sensors, the safe-zone
-numbers from its device page (**Temperature safe min** and so on —
-the same numbers that draw the graph lines, so alerts and graphs
-always agree; needs **Graph ranges** on), the problem sensors
+Pick the tank's temperature, pH, NH3 and O2 sensors, the
+user-limit number settings from its device page (**Temperature
+user limit min setting** and so on — the same numbers that draw
+the graph lines, so alerts and graphs always agree; needs a
+preset confirmed in **Safety ranges**, unconfirmed limits are
+ignored), the problem sensors
 (stale readings, disconnected, out of water), and the slide
 days-left sensor. One automation per tank.
 
 What it does:
 
-- **Out of range** — temperature, pH, NH3 or O2 outside its safe
-  range sends an alert naming the reading, its value and the safe
-  limit. Problem sensors turning on and a slide running low
+- **Outside your limits** — temperature, pH, NH3 or O2 outside
+  your confirmed user limits sends an alert naming the
+  reading, its value and your limit. Problem sensors turning
+  on and a slide running low
   (7 days by default) alert too.
 - **Heater cutoff** — pick a heater switch and a cutoff
   temperature, and passing the cutoff turns the heater off and
@@ -610,9 +661,9 @@ What it does:
   empty for alerts only.
 - **Extra safety actions (all off by default)** — turn on only
   the ones you want:
-  - **CO2 cutoff** — pH below the safe min turns the CO2
+  - **CO2 cutoff** — pH below your confirmed limit min turns the CO2
     solenoid off. Never back on automatically.
-  - **Dosing pause** — NH3 above the safe max turns the dosing
+  - **Dosing pause** — NH3 above your confirmed limit max turns the dosing
     switch off. Never back on automatically.
   - **Fan / chiller** — on at the start temperature, off at the
     stop temperature (hysteresis; stop must be below start).
@@ -641,8 +692,11 @@ What it does:
 - **Maintenance aware** — while Seneye maintenance mode is on,
   normal alerts pause. The heater cutoff never pauses.
 - **Fail safe** — a reading that is unavailable or unknown never
-  triggers an alert and never cuts the heater. Missing data is
-  not treated as zero.
+  triggers an alert and never cuts the heater, and neither
+  does an unconfirmed user limit. Missing data is not
+  treated as zero. (The heater cutoff and fan thresholds are
+  numbers you type into the blueprint yourself, so they work
+  whether or not limits are confirmed.)
 
 In the notify action, use `{{ title }}` and `{{ message }}`
 for the alert text (for example in a `notify.mobile_app` action).
@@ -672,8 +726,9 @@ It never touches any switch, and unavailable readings never
 trigger a warning.
 
 Honest catch: the blueprints are structure-tested, not yet proven
-live on a real tank. Test it once with a safe range you can cross
-on purpose (for example set Temperature safe max below the
+live on a real tank. Test it once with a confirmed user limit
+you can cross on purpose (for example set Temperature user
+limit max setting below the
 current temperature, watch the alert arrive, then put it back)
 before trusting the heater cutoff with livestock.
 
@@ -682,13 +737,13 @@ before trusting the heater cutoff with livestock.
 In the automation editor, pick the tank as a device trigger and
 Home Assistant offers ready-made ones: disconnected, out of
 water, wrong slide, slide expired, readings gone stale, slide
-days left below 7, and each water reading crossing its safe
-range (temperature/pH below min or above max, ammonia above
-max, oxygen below min). Range triggers judge against the same
-tweakable range numbers as the dashboard lines, so changing a
-number moves the trigger too. They need Graph ranges on (that
-is what creates the numbers) and only appear for readings the
-tank reports.
+days left below 7, and each water reading crossing your user
+limit (temperature/pH below min or above max, ammonia above
+max, oxygen below min). Limit triggers judge against the same
+tweakable limit settings as the dashboard lines, so changing a
+number moves the trigger too. They only appear once a preset
+is confirmed in Safety ranges (that is what creates the
+settings) and only for readings the tank reports.
 
 ## Coming from the YAML package?
 

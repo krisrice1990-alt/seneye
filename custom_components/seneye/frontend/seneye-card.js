@@ -28,11 +28,12 @@
  *     light_red / light_green / light_blue        (spectrum;
  *                               titled by its source widget)
  *     lux_light_red / lux_light_green / lux_light_blue
- *   show_alert: true           (out-of-range strip, default on;
+ *   show_alert: true           (out-of-limits strip, default on;
  *                               full/readings/compact only —
  *                               the status card never duplicates
- *                               it. A reading/range that cannot
- *                               be checked says so, never an
+ *                               it. A reading/limit that cannot
+ *                               be checked, or limits that are
+ *                               unconfirmed, say so, never an
  *                               implied in-range all-clear)
  *   show_status: true          (status pill / slide / problems,
  *                               default on; full/status/compact.
@@ -68,9 +69,12 @@
  *                                     by Elwinmage's ha-reef-card
  *                                     (MIT), used with permission;
  *                                     this code is our own)
- *   accent: "#26a69a"                (default: preset colour)
+ *   accent: "#26a69a"                (default: neutral teal, or
+ *                                     a chosen preset colour)
  *   theme: auto|dark|light           (default auto = HA theme)
- *   preset: reef|freshwater|pond     (default reef)
+ *   preset: none|reef|freshwater|pond (default none: no
+ *                                     preset label is shown for
+ *                                     a tank nobody labelled)
  *   photo: https://.../tank.jpg      (header photo URL)
  *   layout: full|compact             (default full)
  *   feed_entity: button.feeder       (optional shortcut button;
@@ -94,7 +98,8 @@
  *                               shows its own placeholder, a
  *                               different reading is never
  *                               substituted for it)
- *   Tap a tile for its 24h graph in-card (safe-range lines).
+ *   Tap a tile for its 24h graph in-card (user-limit lines;
+ *   unconfirmed suggestions draw grey and judge nothing).
  *
  * Spectrum bars are drawn in-card from the R/G/B entities:
  * three bars at exactly Seneye's reported percentages.
@@ -122,7 +127,7 @@ const PROBLEMS = [
   ["slide_expired", "Slide expired"],
   ["stale_readings", "Stale readings"],
 ];
-// Reading -> [safe-min key, safe-max key] in the entities map.
+// Reading -> [user-limit-min key, user-limit-max key].
 const RANGES = {
   temperature: ["temperature_safe_min", "temperature_safe_max"],
   ph: ["ph_safe_min", "ph_safe_max"],
@@ -135,6 +140,10 @@ const PRESETS = {
   freshwater: { label: "Freshwater", icon: "🐟", accent: "#66bb6a" },
   pond: { label: "Pond", icon: "🦆", accent: "#42a5f5" },
 };
+// No preset picked: neutral icon/accent, no preset label.
+// Never a Reef fallback on a tank nobody labelled. (Demo is
+// a labelled Reef sample and keeps its Reef label.)
+const NO_PRESET = { label: null, icon: "💧", accent: "#26a69a" };
 const TITLES = Object.fromEntries(
   [...WATER, ...LIGHT].map(([key, title]) => [key, title])
 );
@@ -164,12 +173,12 @@ const ENTITY_FIELDS = {
     ["lux_light_blue", "Lux spectrum blue entity", ["sensor"], ["lux_light_blue"]],
   ],
   ranges: [
-    ["temperature_safe_min", "Temperature safe min entity", ["sensor", "number"], ["temperature_safe_min", "temperature_safe_min_setting"]],
-    ["temperature_safe_max", "Temperature safe max entity", ["sensor", "number"], ["temperature_safe_max", "temperature_safe_max_setting"]],
-    ["ph_safe_min", "pH safe min entity", ["sensor", "number"], ["ph_safe_min", "ph_safe_min_setting"]],
-    ["ph_safe_max", "pH safe max entity", ["sensor", "number"], ["ph_safe_max", "ph_safe_max_setting"]],
-    ["nh3_safe_max", "NH3 safe max entity", ["sensor", "number"], ["nh3_safe_max", "nh3_safe_max_setting"]],
-    ["o2_safe_min", "O2 safe min entity", ["sensor", "number"], ["o2_safe_min", "o2_safe_min_setting"]],
+    ["temperature_safe_min", "Temperature user limit min entity", ["sensor", "number"], ["temperature_safe_min", "temperature_safe_min_setting"]],
+    ["temperature_safe_max", "Temperature user limit max entity", ["sensor", "number"], ["temperature_safe_max", "temperature_safe_max_setting"]],
+    ["ph_safe_min", "pH user limit min entity", ["sensor", "number"], ["ph_safe_min", "ph_safe_min_setting"]],
+    ["ph_safe_max", "pH user limit max entity", ["sensor", "number"], ["ph_safe_max", "ph_safe_max_setting"]],
+    ["nh3_safe_max", "NH3 user limit max entity", ["sensor", "number"], ["nh3_safe_max", "nh3_safe_max_setting"]],
+    ["o2_safe_min", "O2 user limit min entity", ["sensor", "number"], ["o2_safe_min", "o2_safe_min_setting"]],
   ],
   status: [
     ["status", "Status entity", ["sensor"], ["status"]],
@@ -422,8 +431,8 @@ const I18N = {
     nh4: "Ammonium NH4", o2: "Oxygen O2", par: "PAR", lux: "Lux",
     kelvin: "Kelvin", light: "Light", reef: "Reef",
     freshwater: "Freshwater", pond: "Pond",
-    out_of_range: "Out of safe range", low: "low", high: "high",
-    safe_min: "safe min", safe_max: "safe max",
+    out_of_range: "Outside your user limits", low: "low", high: "high",
+    safe_min: "your limit min", safe_max: "your limit max",
     par_spectrum: "PAR spectrum", lux_spectrum: "Lux spectrum",
     light_spectrum: "Light spectrum",
     no_spectrum_data: "No spectrum data yet",
@@ -442,8 +451,8 @@ const I18N = {
   es: { temperature: "Temperatura", nh3: "Amoníaco NH3",
     nh4: "Amonio NH4", o2: "Oxígeno O2", light: "Luz",
     reef: "Arrecife", freshwater: "Agua dulce", pond: "Estanque",
-    out_of_range: "Fuera del rango seguro", low: "bajo", high: "alto",
-    safe_min: "mín. seguro", safe_max: "máx. seguro",
+    out_of_range: "Fuera de tus límites", low: "bajo", high: "alto",
+    safe_min: "tu límite mín.", safe_max: "tu límite máx.",
     par_spectrum: "Espectro PAR", lux_spectrum: "Espectro Lux",
     slide_life: "Vida de la lámina", days_left: "días restantes",
     day_left: "día restante", maintenance: "Mantenimiento",
@@ -460,8 +469,8 @@ const I18N = {
   fr: { temperature: "Température", nh3: "Ammoniac NH3",
     nh4: "Ammonium NH4", o2: "Oxygène O2", light: "Lumière",
     reef: "Récifal", freshwater: "Eau douce", pond: "Bassin",
-    out_of_range: "Hors plage de sécurité", low: "bas", high: "haut",
-    safe_min: "min sûr", safe_max: "max sûr",
+    out_of_range: "Hors de vos limites", low: "bas", high: "haut",
+    safe_min: "votre limite min", safe_max: "votre limite max",
     par_spectrum: "Spectre PAR", lux_spectrum: "Spectre Lux",
     slide_life: "Durée de la lame", days_left: "jours restants",
     day_left: "jour restant", maintenance: "Maintenance",
@@ -478,9 +487,9 @@ const I18N = {
   de: { temperature: "Temperatur", nh3: "Ammoniak NH3",
     nh4: "Ammonium NH4", o2: "Sauerstoff O2", light: "Licht",
     reef: "Riff", freshwater: "Süßwasser", pond: "Teich",
-    out_of_range: "Außerhalb des sicheren Bereichs",
+    out_of_range: "Außerhalb Ihrer Limits",
     low: "niedrig", high: "hoch",
-    safe_min: "sicheres Min.", safe_max: "sicheres Max.",
+    safe_min: "Ihr Limit Min.", safe_max: "Ihr Limit Max.",
     par_spectrum: "PAR-Spektrum", lux_spectrum: "Lux-Spektrum",
     slide_life: "Slide-Lebensdauer", days_left: "Tage übrig",
     day_left: "Tag übrig", maintenance: "Wartung",
@@ -497,9 +506,9 @@ const I18N = {
   it: { temperature: "Temperatura", nh3: "Ammoniaca NH3",
     nh4: "Ammonio NH4", o2: "Ossigeno O2", light: "Luce",
     reef: "Barriera", freshwater: "Acqua dolce", pond: "Laghetto",
-    out_of_range: "Fuori dall'intervallo sicuro",
+    out_of_range: "Fuori dai tuoi limiti",
     low: "basso", high: "alto",
-    safe_min: "min sicuro", safe_max: "max sicuro",
+    safe_min: "tuo limite min", safe_max: "tuo limite max",
     par_spectrum: "Spettro PAR", lux_spectrum: "Spettro Lux",
     slide_life: "Durata lamina", days_left: "giorni rimasti",
     day_left: "giorno rimasto", maintenance: "Manutenzione",
@@ -516,8 +525,8 @@ const I18N = {
   pt: { temperature: "Temperatura", nh3: "Amônia NH3",
     nh4: "Amônio NH4", o2: "Oxigênio O2", light: "Luz",
     reef: "Recife", freshwater: "Água doce", pond: "Lago",
-    out_of_range: "Fora da faixa segura", low: "baixo", high: "alto",
-    safe_min: "mín. seguro", safe_max: "máx. seguro",
+    out_of_range: "Fora dos seus limites", low: "baixo", high: "alto",
+    safe_min: "seu limite mín.", safe_max: "seu limite máx.",
     par_spectrum: "Espectro PAR", lux_spectrum: "Espectro Lux",
     slide_life: "Vida da lâmina", days_left: "dias restantes",
     day_left: "dia restante", maintenance: "Manutenção",
@@ -534,8 +543,8 @@ const I18N = {
   nl: { temperature: "Temperatuur", nh3: "Ammoniak NH3",
     nh4: "Ammonium NH4", o2: "Zuurstof O2", light: "Licht",
     reef: "Rif", freshwater: "Zoetwater", pond: "Vijver",
-    out_of_range: "Buiten veilig bereik", low: "laag", high: "hoog",
-    safe_min: "veilig min.", safe_max: "veilig max.",
+    out_of_range: "Buiten uw limieten", low: "laag", high: "hoog",
+    safe_min: "uw limiet min.", safe_max: "uw limiet max.",
     par_spectrum: "PAR-spectrum", lux_spectrum: "Lux-spectrum",
     slide_life: "Slide-levensduur", days_left: "dagen over",
     day_left: "dag over", maintenance: "Onderhoud",
@@ -552,9 +561,9 @@ const I18N = {
   pl: { temperature: "Temperatura", nh3: "Amoniak NH3",
     nh4: "Amon NH4", o2: "Tlen O2", light: "Światło",
     reef: "Rafa", freshwater: "Słodkowodne", pond: "Staw",
-    out_of_range: "Poza bezpiecznym zakresem",
+    out_of_range: "Poza Twoimi limitami",
     low: "niski", high: "wysoki",
-    safe_min: "bezp. min.", safe_max: "bezp. maks.",
+    safe_min: "Twój limit min.", safe_max: "Twój limit maks.",
     par_spectrum: "Widmo PAR", lux_spectrum: "Widmo Lux",
     slide_life: "Żywotność płytki", days_left: "dni pozostało",
     day_left: "dzień pozostał", maintenance: "Konserwacja",
@@ -571,8 +580,8 @@ const I18N = {
   ja: { temperature: "水温", nh3: "アンモニア NH3",
     nh4: "アンモニウム NH4", o2: "酸素 O2", light: "ライト",
     reef: "リーフ", freshwater: "淡水", pond: "池",
-    out_of_range: "安全範囲外", low: "低い", high: "高い",
-    safe_min: "安全最小", safe_max: "安全最大",
+    out_of_range: "ユーザーリミット外", low: "低い", high: "高い",
+    safe_min: "リミット最小", safe_max: "リミット最大",
     par_spectrum: "PARスペクトル", lux_spectrum: "Luxスペクトル",
     slide_life: "スライド寿命", days_left: "日残り",
     day_left: "日残り", maintenance: "メンテナンス",
@@ -589,8 +598,8 @@ const I18N = {
   zh: { temperature: "温度", nh3: "氨 NH3",
     nh4: "铵 NH4", o2: "氧气 O2", light: "光照",
     reef: "珊瑚礁", freshwater: "淡水", pond: "池塘",
-    out_of_range: "超出安全范围", low: "过低", high: "过高",
-    safe_min: "安全最小", safe_max: "安全最大",
+    out_of_range: "超出用户限值", low: "过低", high: "过高",
+    safe_min: "限值最小", safe_max: "限值最大",
     par_spectrum: "PAR 光谱", lux_spectrum: "Lux 光谱",
     slide_life: "测试片寿命", days_left: "天剩余",
     day_left: "天剩余", maintenance: "维护",
@@ -608,8 +617,8 @@ const I18N = {
 const LANGUAGES = ["auto", ...Object.keys(I18N)];
 
 // Picker-preview sample data only. It models a Reef tank
-// (PAR/Lux/Kelvin, no Light), values sit inside the safe
-// ranges, and only the PAR spectrum is sampled — no fake
+// (PAR/Lux/Kelvin, no Light), values sit inside the sample
+// user limits, and only the PAR spectrum is sampled — no fake
 // alert, no Lux spectrum duplicated from PAR. Every demo
 // render is badged DEMO and demo never alerts, buttons or
 // graphs (see _render/_buttons/_loadHistory).
@@ -690,7 +699,7 @@ function spectrumBarsSvg(rgb, title, note, labels) {
       "As reported by Seneye (R/G/B % only)")}</p>
     </figure>`;
 }
-function historySvg(points, min, max, accent) {
+function historySvg(points, min, max, accent, confirmed = true) {
   // Clear to read at card width: taller plot, gridlines with
   // value labels (low/mid/high), thicker line with a soft
   // fill, latest point dotted and labelled, 12h tick.
@@ -714,11 +723,16 @@ function historySvg(points, min, max, accent) {
     `<line x1="${left}" y1="${py(v)}" x2="${w - right}" y2="${py(v)}" class="grid"/>
      <text x="${left - 6}" y="${py(v) + 5}" class="tick" text-anchor="end">${fmt(v)}</text>`
   ).join("");
+  // Confirmed user limits draw green; an unconfirmed
+  // suggestion draws grey and says so — never a safe zone.
+  const lineColour = confirmed ? "#43a047" : "#9e9e9e";
+  const lineText = confirmed ? "#66bb6a" : "#bdbdbd";
   const rangeLine = (v, label) => v === null ? "" :
     `<line x1="${left}" y1="${py(v)}" x2="${w - right}" y2="${py(v)}"
-       stroke="#43a047" stroke-width="2" stroke-dasharray="7 5"/>
-     <text x="${w - right}" y="${py(v) - 5}" fill="#66bb6a" font-size="13"
-       font-weight="700" text-anchor="end">Safe ${label} ${v}</text>`;
+       stroke="${lineColour}" stroke-width="2" stroke-dasharray="7 5"/>
+     <text x="${w - right}" y="${py(v) - 5}" fill="${lineText}" font-size="13"
+       font-weight="700" text-anchor="end">${confirmed
+         ? `Your limit ${label}` : `Unconfirmed limit ${label}`} ${v}</text>`;
   const last = points[points.length - 1];
   return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="24 hour history graph">
     ${grid}
@@ -907,43 +921,67 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   _rangeState(key) {
-    // Range judgement needs a real number; unavailable range
+    // Limit judgement needs a real number; unavailable limit
     // entities mean "no judgement", never a false alarm.
     const state = this._state(key);
     return state && state.value !== null ? state.value : null;
   }
 
-  // Safe-range bounds for a reading: which bounds the range
-  // definition has, their real values, and why any bound
-  // cannot be judged (not picked / not found / unavailable).
+  // User-limit bounds for a reading: which bounds the limit
+  // definition has, their real values, whether each bound is
+  // confirmed (the integration's limit entities carry
+  // confirmed=false until the user confirms a preset in
+  // Safety ranges; an entity with no such attribute is the
+  // user's own pick and counts as their limit), and why any
+  // bound cannot be judged.
   _rangeInfo(key) {
     const [minKey, maxKey] = RANGES[key] || [null, null];
     const bound = (boundKey) => {
-      if (!boundKey) return { defined: false, value: null };
-      const value = this._rangeState(boundKey);
-      return { defined: true, value,
+      if (!boundKey) return { defined: false, value: null,
+        confirmed: true };
+      const state = this._state(boundKey);
+      const value = state && state.value !== null
+        ? state.value : null;
+      const confirmed = this._demo() ||
+        state?.attributes?.confirmed !== false;
+      return { defined: true, value, confirmed,
         reason: value === null
           ? (this._missingReason(boundKey) || "not a number")
-          : null };
+          : !confirmed
+            ? "user limits unconfirmed — not judged; " +
+              "confirm in Configure → Safety ranges"
+            : null };
     };
     const min = bound(minKey);
     const max = bound(maxKey);
+    const bounds = [min, max].filter((b) => b.defined);
     return { min, max,
-      complete: (!min.defined || min.value !== null) &&
-        (!max.defined || max.value !== null) &&
-        (min.defined || max.defined) };
+      unconfirmed: bounds.some(
+        (b) => b.value !== null && !b.confirmed),
+      complete: bounds.length > 0 &&
+        bounds.every((b) => b.value !== null && b.confirmed) };
   }
 
-  // "bad" only on a real bound crossed; "good" only when
-  // every defined bound is real and the value is inside;
-  // anything else is "unknown" — never an implied in-range.
+  // "bad" only on a real confirmed bound crossed; "good"
+  // only when every defined bound is real, confirmed and
+  // the value is inside; anything else is "unknown" — never
+  // an implied in-range, and never judged against an
+  // unconfirmed preset suggestion.
   _judge(key, value) {
     if (this._demo() || !RANGES[key]) return "";
     if (value === null || value === undefined) return "unknown";
     const { min, max, complete } = this._rangeInfo(key);
-    if ((min.value !== null && value < min.value) ||
-        (max.value !== null && value > max.value)) return "bad";
+    if ((min.confirmed && min.value !== null &&
+          value < min.value) ||
+        (max.confirmed && max.value !== null &&
+          value > max.value)) return "bad";
     return complete ? "good" : "unknown";
+  }
+
+  _judgeReason(key) {
+    return this._rangeInfo(key).unconfirmed
+      ? "limits unconfirmed — not judged"
+      : "user limits not checked";
   }
 
   // Readings the alert strip is responsible for on this card:
@@ -966,29 +1004,39 @@ class SeneyeBaseCard extends HTMLElement {
     if (this._demo()) return { alerts, unknown };
     for (const key of this._alertKeys()) {
       const state = this._state(key);
-      const { min, max, complete } = this._rangeInfo(key);
+      const { min, max, complete, unconfirmed } =
+        this._rangeInfo(key);
       if (!state || state.value === null) {
         unknown.push(`${this._title(key)}: ` +
           `${this._missingReason(key) || "not a number"}` +
-          " — safe range not checked");
+          " — user limits not checked");
         continue;
       }
       let alerted = false;
-      if (min.value !== null && state.value < min.value) {
+      if (min.confirmed && min.value !== null &&
+          state.value < min.value) {
         alerts.push(`${this._title(key)} ${this._t("low")}: ${state.raw} ${state.unit} (${this._t("safe_min")} ${min.value})`);
         alerted = true;
-      } else if (max.value !== null && state.value > max.value) {
+      } else if (max.confirmed && max.value !== null &&
+          state.value > max.value) {
         alerts.push(`${this._title(key)} ${this._t("high")}: ${state.raw} ${state.unit} (${this._t("safe_max")} ${max.value})`);
         alerted = true;
       }
       if (!complete) {
-        const reasons = [min, max]
-          .filter((bound) => bound.defined && bound.value === null)
-          .map((bound) => bound.reason);
-        unknown.push(`${this._title(key)}: safe range ` +
-          `${reasons.length ? reasons.join(", ") : "not set up"}` +
-          (alerted ? " (other bound not checked)"
-            : " — not checked, not shown as in range"));
+        if (unconfirmed) {
+          unknown.push(`${this._title(key)}: user limits ` +
+            "unconfirmed — not judged; confirm in " +
+            "Configure → Safety ranges");
+        } else {
+          const reasons = [min, max]
+            .filter((bound) => bound.defined &&
+              bound.value === null)
+            .map((bound) => bound.reason);
+          unknown.push(`${this._title(key)}: user limits ` +
+            `${reasons.length ? reasons.join(", ") : "not set up"}` +
+            (alerted ? " (other bound not checked)"
+              : " — not checked, not shown as in range"));
+        }
       }
     }
     return { alerts, unknown };
@@ -1030,7 +1078,7 @@ class SeneyeBaseCard extends HTMLElement {
       <span class="tile-title">${esc(this._title(key))}</span>
       ${reason ? `<span class="tile-reason">${esc(reason)}</span>` : ""}
       ${!reason && judgement === "unknown"
-        ? `<span class="tile-reason">safe range not checked</span>` : ""}
+        ? `<span class="tile-reason">${esc(this._judgeReason(key))}</span>` : ""}
     </${tag}>`;
   }
 
@@ -1039,46 +1087,46 @@ class SeneyeBaseCard extends HTMLElement {
       ? this._config.look : "tiles";
   }
 
-  // Three-step judgement for rings/gauges: red outside the
-  // safe range, orange near an edge, green safely inside.
-  // No range entities = no judgement (accent colour).
-  _judge3(key, value) {
-    if (this._demo() || !RANGES[key]) return "";
-    if (value === null || value === undefined) return "unknown";
-    const { min, max, complete } = this._rangeInfo(key);
-    if ((min.value !== null && value < min.value) ||
-        (max.value !== null && value > max.value)) return "bad";
-    if (!complete) return "unknown";
-    if (min.value !== null && max.value !== null) {
-      const edge = (max.value - min.value) * 0.12;
-      if (value < min.value + edge ||
-          value > max.value - edge) return "warn";
-    } else if (max.value !== null && value > max.value * 0.8) {
-      return "warn";
-    } else if (min.value !== null && value < min.value * 1.12) {
-      return "warn";
+  // Ring/gauge fill, 0..1, on a disclosed scale only:
+  // confirmed user limits (position between min/max, or
+  // fraction of a single limit), Light's real 0-100%, or
+  // no fill at all. No invented full-scales (NH4/PAR/Lux/
+  // Kelvin have no honest scale here) and no warn zone:
+  // colour is green/red from the user's bounds only, via
+  // _judge. Zero is empty.
+  _dialFraction(key, value) {
+    if (value === null || value === undefined) return 0;
+    const clamp = (f) => Math.max(0, Math.min(1, f));
+    if (key === "light") return clamp(value / 100);
+    if (!RANGES[key]) return 0;
+    const { min, max } = this._rangeInfo(key);
+    const minOk = min.confirmed && min.value !== null;
+    const maxOk = max.confirmed && max.value !== null;
+    if (minOk && maxOk && max.value > min.value) {
+      return clamp((value - min.value) /
+        (max.value - min.value));
     }
-    return "good";
+    if (maxOk && max.value > 0) return clamp(value / max.value);
+    if (minOk && min.value > 0) return clamp(value / min.value);
+    return 0;
   }
 
-  // How full the ring/gauge draws, 0..1. Safe range sits in
-  // the middle stretch so out-of-range still shows movement;
-  // readings with no range use a plain display scale.
-  _dialFraction(key, value) {
-    if (value === null) return 0;
-    const clamp = (f) => Math.max(0.02, Math.min(1, f));
-    const [minKey, maxKey] = RANGES[key] || [null, null];
-    const min = minKey ? this._rangeState(minKey) : null;
-    const max = maxKey ? this._rangeState(maxKey) : null;
-    if (min !== null && max !== null && max > min) {
-      const span = max - min;
-      return clamp((value - (min - span * 0.6)) / (span * 2.2));
+  _dialScaleLabel(key) {
+    if (key === "light") return "ring fill: percent of 100%";
+    if (!RANGES[key]) {
+      return "ring has no fill scale for this reading";
     }
-    if (max !== null && max > 0) return clamp(value / (max * 1.6));
-    if (min !== null && min > 0) return clamp(value / (min * 1.6));
-    const scale = { nh4: 200, o2: 12, par: 600, lux: 30000,
-      kelvin: 20000, light: 100 }[key] || 100;
-    return clamp(value / scale);
+    const { min, max, unconfirmed } = this._rangeInfo(key);
+    if (unconfirmed) {
+      return "limits unconfirmed — not judged, ring not filled";
+    }
+    if (min.defined && max.defined) {
+      return "ring fill: position between your limit " +
+        "min and max";
+    }
+    return max.defined
+      ? "ring fill: fraction of your limit max"
+      : "ring fill: fraction of your limit min";
   }
 
   _trendArrow(state) {
@@ -1094,14 +1142,15 @@ class SeneyeBaseCard extends HTMLElement {
     if (!this._supported(key)) return "";
     const state = this._state(key);
     if (!state) return this._placeholderTile([key, title, icon], look);
-    const judgement = this._judge3(key, state.value);
+    const judgement = this._judge(key, state.value);
     const fraction = this._dialFraction(key, state.value);
     const r = 34, c = 2 * Math.PI * r;
     const arc = look === "gauges" ? 0.75 : 1;
     const shown = esc(state.raw);
     const tag = this._demo() ? "div" : "button";
     return `<${tag} class="tile dial ${look} ${judgement}" data-key="${key}"
-        aria-label="${esc(this._title(key))} ${shown} ${esc(state.unit)}">
+        title="${esc(this._dialScaleLabel(key))}"
+        aria-label="${esc(this._title(key))} ${shown} ${esc(state.unit)}; ${esc(this._dialScaleLabel(key))}">
       <svg viewBox="0 0 84 84" aria-hidden="true">
         <circle class="dial-track" cx="42" cy="42" r="${r}"
           stroke-dasharray="${(c * arc).toFixed(1)} ${c.toFixed(1)}"
@@ -1116,27 +1165,37 @@ class SeneyeBaseCard extends HTMLElement {
         ${state.value === null
           ? `<span class="tile-reason">${esc(this._missingReason(key) || "not a number")}</span>`
           : judgement === "unknown"
-            ? `<span class="tile-reason">safe range not checked</span>` : ""}
+            ? `<span class="tile-reason">${esc(this._judgeReason(key))}</span>` : ""}
       </span>
     </${tag}>`;
   }
 
-  // Slide life as a ring that empties over 30 days; orange
-  // warning in the last 7 days, red at 0/expired.
+  // Slide life ring/bar colour, one scheme everywhere
+  // (card ring, card bar, dashboard countdown gauge):
+  // red at 0/expired, yellow 1-7 days, green 8+. The
+  // 30-day full scale is an assumed slide life — Seneye
+  // reports days left/expiry, not a start date — and is
+  // labelled as assumed wherever the fill shows.
+  _slideClass(slideDays) {
+    if (this._demo()) return "demo";
+    if (slideDays === null || slideDays === undefined) return "";
+    return slideDays <= 0 ? "bad"
+      : slideDays <= 7 ? "warn" : "good";
+  }
+
   _slideRing(slideDays) {
     const fraction = Math.max(0, Math.min(1, slideDays / 30));
-    const cls = this._demo() ? "demo"
-      : slideDays <= 0 ? "bad"
-      : slideDays <= 7 ? "warn" : "good";
+    const cls = this._slideClass(slideDays);
     const r = 34, c = 2 * Math.PI * r;
-    const ariaNow = Math.max(0, Math.min(30, slideDays));
+    const ariaMax = Math.max(30, slideDays);
+    const ariaNow = Math.max(0, slideDays);
     const ariaText = slideDays < 0
       ? `expired by ${Math.abs(slideDays)} ${Math.abs(slideDays) === 1 ? "day" : "days"}`
       : `${slideDays} ${this._t(slideDays === 1 ? "day_left" : "days_left")}`;
     return `<div class="slide-ring ${cls}" role="progressbar"
         aria-valuenow="${ariaNow}" aria-valuemin="0"
-        aria-valuemax="30"
-        aria-label="${esc(this._t("slide_life"))}: ${esc(ariaText)}">
+        aria-valuemax="${ariaMax}"
+        aria-label="${esc(this._t("slide_life"))}: ${esc(ariaText)}; ring scale assumes a 30-day slide life">
       <svg viewBox="0 0 84 84" aria-hidden="true">
         <circle class="dial-track" cx="42" cy="42" r="${r}"/>
         <circle class="dial-value" cx="42" cy="42" r="${r}"
@@ -1470,8 +1529,15 @@ class SeneyeBaseCard extends HTMLElement {
     return this._t(key) !== key ? this._t(key) : (TITLES[key] || key);
   }
 
+  _presetKey() {
+    if (this._demo()) return "reef";
+    return this._config.preset in PRESETS
+      ? this._config.preset : null;
+  }
+
   _preset() {
-    return PRESETS[this._config.preset] || PRESETS.reef;
+    const key = this._presetKey();
+    return key ? PRESETS[key] : NO_PRESET;
   }
 
   _accent() {
@@ -1557,19 +1623,27 @@ class SeneyeBaseCard extends HTMLElement {
     if (this._history?.loading) body = `<p>${esc(this._t("loading"))}</p>`;
     else if (this._history?.error) body = `<p>${esc(this._history.error)}</p>`;
     else if (this._history?.points) {
-      body = historySvg(this._history.points, min, max, this._accent());
+      body = historySvg(this._history.points, min, max,
+        this._accent(), !this._rangeInfo(key).unconfirmed);
     } else body = "";
     const entityId = this._config.entities?.[key];
     const rangeNote = RANGES[key] && this._history?.points
       ? (() => {
-          const { complete, min, max } = this._rangeInfo(key);
+          const { complete, min, max, unconfirmed } =
+            this._rangeInfo(key);
           if (complete) return "";
+          if (unconfirmed) {
+            return `<p class="history-note">User limits ` +
+              `unconfirmed — grey suggestion lines only, ` +
+              `graph is not judged. Confirm in Configure ` +
+              `→ Safety ranges.</p>`;
+          }
           const reasons = [min, max]
             .filter((b) => b.defined && b.value === null)
             .map((b) => b.reason);
-          return `<p class="history-note">Safe range ` +
+          return `<p class="history-note">User limits ` +
             `${esc(reasons.join(", ") || "not set up")} — ` +
-            `range lines not shown, graph is not judged ` +
+            `limit lines not shown, graph is not judged ` +
             `in range.</p>`;
         })()
       : "";
@@ -1713,12 +1787,11 @@ class SeneyeBaseCard extends HTMLElement {
     const alertUnknown = alertInfo.unknown;
     const slideInfo = this._slideInfo();
     const slideDays = slideInfo.days;
+    // Assumed 30-day slide life scale (labelled in the
+    // slide note); same colour scheme as the ring/gauge.
     const slidePct = slideDays === null ? 0
       : Math.max(0, Math.min(100, (slideDays / 30) * 100));
-    const slideClass = demo ? "demo"
-      : slideDays === null ? ""
-      : slideDays <= 0 ? "bad" : slideDays < 7 ? "bad"
-      : slideDays < 14 ? "warn" : "good";
+    const slideClass = this._slideClass(slideDays);
     // Picked readings + order. Defaults per card: full = water
     // tiles then light row, readings = water, light = light
     // row, compact = temp/pH/NH3/O2 strip. Status/graph show
@@ -1786,7 +1859,7 @@ class SeneyeBaseCard extends HTMLElement {
         <span class="strip-value">${esc(state.raw)}<small>${esc(state.unit)}</small></span>
         ${reason ? `<span class="strip-reason">${esc(reason)}</span>`
           : judgement === "unknown"
-            ? `<span class="strip-reason">safe range not checked</span>` : ""}
+            ? `<span class="strip-reason">${esc(this._judgeReason(key))}</span>` : ""}
       </${tag}>`;
     }).join("") : "";
     const graphKey = kind === "graph" && !demo
@@ -1836,15 +1909,16 @@ class SeneyeBaseCard extends HTMLElement {
             <span>${esc(slideInfo.reason)}</span></div></div>`
       : look !== "tiles"
         ? `<div class="slide slide-dial">${slideDays !== null ? this._slideRing(slideDays) : ""}
-            <div class="slide-note">${esc(this._slideText(slideInfo))}${slideInfo.note ? `<br>${esc(slideInfo.note)}` : ""}</div></div>`
+            <div class="slide-note">${esc(this._slideText(slideInfo))}<br>Ring scale assumes a 30-day slide life; Seneye reports days/expiry, not a start date.${slideInfo.note ? `<br>${esc(slideInfo.note)}` : ""}</div></div>`
         : `<div class="slide">
             <div class="slide-row"><span>${esc(this._t("slide_life"))}</span>
               <span>${esc(this._slideText(slideInfo))}</span></div>
-            ${slideDays !== null ? `<div class="bar" role="progressbar" aria-valuenow="${Math.max(0, Math.min(30, slideDays))}"
-              aria-valuemin="0" aria-valuemax="30"
-              aria-label="${esc(this._t("slide_life"))}: ${esc(this._slideText(slideInfo))}">
+            ${slideDays !== null ? `<div class="bar" role="progressbar" aria-valuenow="${Math.max(0, slideDays)}"
+              aria-valuemin="0" aria-valuemax="${Math.max(30, slideDays)}"
+              aria-label="${esc(this._t("slide_life"))}: ${esc(this._slideText(slideInfo))}; bar scale assumes a 30-day slide life">
               <div class="${slideClass}" style="width:${slidePct}%"></div>
-            </div>` : ""}
+            </div>
+            <div class="slide-note">Bar scale assumes a 30-day slide life; Seneye reports days/expiry, not a start date.</div>` : ""}
             ${slideInfo.note ? `<div class="slide-note">${esc(slideInfo.note)}</div>` : ""}
           </div>`;
 
@@ -1904,8 +1978,8 @@ class SeneyeBaseCard extends HTMLElement {
         max-width: 22rem; line-height: 1.4; }
       .action:disabled { opacity: .55; cursor: not-allowed; }
       .tile.unavailable { opacity: .65; border-style: dashed; }
-      .tile.unknown { border-color: rgba(244,180,0,.7);
-        box-shadow: inset 0 -4px 0 rgba(244,180,0,.8); }
+      .tile.unknown { border-color: rgba(158,158,158,.7);
+        box-shadow: inset 0 -4px 0 rgba(158,158,158,.8); }
       .tile-reason, .strip-reason { font-size: .74rem; opacity: .8;
         font-weight: 650; line-height: 1.3; }
       .unavailable-value { font-size: .95rem !important; }
@@ -1991,7 +2065,7 @@ class SeneyeBaseCard extends HTMLElement {
         padding: 8px 14px; min-height: 48px; display: flex;
         flex-direction: column; align-items: center; gap: 1px; }
       .strip-item.good { border-color: rgba(102,187,106,.65); }
-      .strip-item.unknown { border-color: rgba(244,180,0,.7); }
+      .strip-item.unknown { border-color: rgba(158,158,158,.7); }
       .strip-item.bad { border-color: rgba(239,83,80,.8);
         background: rgba(219,68,55,.13); }
       .strip-item.selected { outline: 3px solid var(--accent); }
@@ -2025,9 +2099,9 @@ class SeneyeBaseCard extends HTMLElement {
         stroke-width: 9; stroke-linecap: round;
         transition: stroke-dasharray .4s; }
       .dial.good .dial-value, .slide-ring.good .dial-value { stroke: #43a047; }
-      .dial.warn .dial-value, .slide-ring.warn .dial-value { stroke: #fb8c00; }
+      .slide-ring.warn .dial-value { stroke: #fb8c00; }
       .dial.bad .dial-value, .slide-ring.bad .dial-value { stroke: #e53935; }
-      .dial.unknown .dial-value { stroke: #f4b400;
+      .dial.unknown .dial-value { stroke: #9e9e9e;
         stroke-dasharray: 6 6; }
       .dial-centre { position: absolute; inset: 0; display: flex;
         flex-direction: column; align-items: center;
@@ -2046,12 +2120,12 @@ class SeneyeBaseCard extends HTMLElement {
     <div class="card ${theme} ${layout} kind-${kind}">
       ${photo ? `<div class="photo"><header>
           <h2>${preset.icon} ${esc(name)}</h2>
-          <span class="preset">${esc(this._t(this._config.preset in PRESETS ? this._config.preset : "reef"))}</span>
+          ${this._presetKey() ? `<span class="preset">${esc(this._t(this._presetKey()))}</span>` : ""}
           ${statusPill}
         </header></div>`
       : `<header>
           <h2>${preset.icon} ${esc(name)}</h2>
-          <span class="preset">${esc(this._t(this._config.preset in PRESETS ? this._config.preset : "reef"))}</span>
+          ${this._presetKey() ? `<span class="preset">${esc(this._t(this._presetKey()))}</span>` : ""}
           ${statusPill}
         </header>`}
       ${demo ? `<div class="demo-badge" role="note">DEMO — sample
@@ -2063,7 +2137,7 @@ class SeneyeBaseCard extends HTMLElement {
         edit this card and pick your Seneye device.</div>` : ""}
       ${alerts.length ? `<div class="alert" role="alert">⚠️ ${esc(this._t("out_of_range"))}<br>
         ${alerts.map(esc).join("<br>")}</div>` : ""}
-      ${alertUnknown.length ? `<div class="alert unknown" role="note">? Safe range not checked<br>
+      ${alertUnknown.length ? `<div class="alert unknown" role="note">? User limits not checked<br>
         ${alertUnknown.map(esc).join("<br>")}</div>` : ""}
       ${pickedTiles ? `<div class="grid ${tileSize}">${pickedTiles}</div>` : ""}
       ${waterTiles ? `<div class="grid ${tileSize}">${waterTiles}</div>` : ""}
@@ -2442,7 +2516,7 @@ class SeneyeCardEditor extends HTMLElement {
     // Clean defaults: drop keys back at their default so the
     // saved config stays small.
     const defaults = {
-      tile_size: "medium", look: "tiles", theme: "auto", preset: "reef",
+      tile_size: "medium", look: "tiles", theme: "auto", preset: "none",
       layout: "full", show_alert: true, show_buttons: true,
       show_spectrum: true, show_status: true,
       language: "en", reading: "temperature",
@@ -2660,8 +2734,9 @@ class SeneyeCardEditor extends HTMLElement {
       <input id="photo" type="text" placeholder="https://…/tank.jpg"
         value="${esc(c.photo || "")}">` : ""}
       ${select("preset", "Preset", [
+        ["none", "None (no preset label)"],
         ["reef", "Reef"], ["freshwater", "Freshwater"], ["pond", "Pond"],
-      ], c.preset || "reef")}
+      ], c.preset in PRESETS ? c.preset : "none")}
       ${select("language", "Language", [
         ["en", "English (default)"],
         ["auto", "Auto (Home Assistant language)"],
@@ -2697,7 +2772,7 @@ class SeneyeCardEditor extends HTMLElement {
       <div class="row">
         <input id="accent" type="color"
           value="${esc(/^#[0-9a-f]{6}$/i.test(c.accent || "")
-            ? c.accent : PRESETS[c.preset]?.accent || PRESETS.reef.accent)}">
+            ? c.accent : PRESETS[c.preset]?.accent || NO_PRESET.accent)}">
         <button id="accent-reset">Use preset colour</button>
       </div>
       ${showReadings ? `<label>Readings shown (tick + arrows set order; unticking every reading shows no tiles)</label>
@@ -2717,9 +2792,9 @@ class SeneyeCardEditor extends HTMLElement {
         value="${esc(c.feed_label || "")}">` : ""}
       ${showAlert ? `<label><input id="show_alert" type="checkbox"
         ${c.show_alert !== false ? "checked" : ""}>
-        Out-of-range alert strip (a reading or safe range that
-        cannot be checked is shown as not checked, never as
-        in range)</label>` : ""}
+        Out-of-limits alert strip (a reading or user limit
+        that cannot be checked, or unconfirmed limits, are
+        shown as not checked, never as in range)</label>` : ""}
       ${showStatus ? `<label><input id="show_status" type="checkbox"
         ${c.show_status !== false ? "checked" : ""}>
         ${kind === "compact" ? "Status pill"
@@ -2890,9 +2965,9 @@ function seneyeEditorClass(kind) {
 
 const SENEYE_CARDS = [
   ["seneye-card", "full", "Seneye card",
-    "Everything: readings, safe ranges, spectrum bars, slide life and buttons."],
+    "Everything: readings, user limits, spectrum bars, slide life and buttons."],
   ["seneye-readings-card", "readings", "Seneye readings card",
-    "Reading tiles only, coloured against your safe ranges. Tap a tile for its 24h graph."],
+    "Reading tiles only, coloured against your confirmed user limits. Tap a tile for its 24h graph."],
   ["seneye-light-card", "light", "Seneye light card",
     "Light tiles for your model (PAR/Lux/Kelvin on Reef, " +
     "Light on Home/Pond) with spectrum bars."],
@@ -2901,7 +2976,7 @@ const SENEYE_CARDS = [
   ["seneye-compact-card", "compact", "Seneye compact card",
     "One-line strip: tank name, status and the key readings."],
   ["seneye-graph-card", "graph", "Seneye graph card",
-    "24-hour graph with a reading picker and safe-range lines.",
+    "24-hour graph with a reading picker and user-limit lines.",
     { reading: "temperature" }],
 ];
 

@@ -80,6 +80,7 @@ from .const import (
     CONF_DASHBOARD_RANGE_LINES,
     CONF_DASHBOARD_READINGS,
     CONF_GRAPH_RANGES,
+    CONF_GRAPH_RANGES_CONFIRMED,
     CONF_SPECTRUM,
     DASHBOARD_CARD_KEYS,
     DASHBOARD_CARD_LABELS,
@@ -107,8 +108,9 @@ from .const import (
     DASHBOARD_CARD_LOOKS,
     DASHBOARD_CARD_LOOK_LABELS,
     DASHBOARD_TILE_SIZES,
+    GRAPH_RANGE_CHOICES,
     GRAPH_RANGE_LABELS,
-    GRAPH_RANGE_PRESETS,
+    GRAPH_RANGES_UNCONFIRMED,
     CONF_EMAIL,
     CONF_NH4_DECIMALS,
     CONF_NH4_UNIT,
@@ -123,6 +125,7 @@ from .const import (
     MIN_POLL_INTERVAL_MINUTES,
     REQUEST_TIMEOUT,
     dashboard_accent_rgb,
+    graph_ranges_confirmed,
     validate_concentration_unit,
     validate_dashboard_accent,
     validate_dashboard_buttons,
@@ -1048,22 +1051,49 @@ class SeneyeOptionsFlow(OptionsFlow):
     async def async_step_safety(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Safe-range preset; numbers tweaked on the device page."""
+        """User-limit preset confirmation.
+
+        Saving Reef/Freshwater/Off here is the confirmation:
+        only then may anything judge readings against the
+        limits. Until then the preset is an unconfirmed
+        suggestion (existing entries included) and the form
+        shows that state instead of preselecting Reef.
+        Numbers are tweaked on the device page; picking a
+        different preset resets the tweaks.
+        """
         if user_input is not None:
+            picked = validate_graph_ranges(
+                user_input.get(CONF_GRAPH_RANGES)
+            )
+            if picked == GRAPH_RANGES_UNCONFIRMED:
+                # Stay unconfirmed, keeping any stored preset
+                # values the lines already show.
+                return self._save({
+                    CONF_GRAPH_RANGES: validate_graph_ranges(
+                        self._options.get(CONF_GRAPH_RANGES)
+                    ),
+                    CONF_GRAPH_RANGES_CONFIRMED: False,
+                })
             return self._save({
-                CONF_GRAPH_RANGES: validate_graph_ranges(
-                    user_input.get(CONF_GRAPH_RANGES)
-                ),
+                CONF_GRAPH_RANGES: picked,
+                CONF_GRAPH_RANGES_CONFIRMED: True,
             })
         options = self._options
+        current = (
+            validate_graph_ranges(options.get(CONF_GRAPH_RANGES))
+            if graph_ranges_confirmed(options)
+            or validate_graph_ranges(
+                options.get(CONF_GRAPH_RANGES)
+            )
+            == "off"
+            else GRAPH_RANGES_UNCONFIRMED
+        )
         return self.async_show_form(
             step_id="safety",
             data_schema=vol.Schema({
                 vol.Required(
                     CONF_GRAPH_RANGES,
-                    default=validate_graph_ranges(
-                        options.get(CONF_GRAPH_RANGES)
-                    ),
-                ): _select(GRAPH_RANGE_PRESETS, GRAPH_RANGE_LABELS),
+                    default=current,
+                ): _select(GRAPH_RANGE_CHOICES, GRAPH_RANGE_LABELS),
             }),
         )

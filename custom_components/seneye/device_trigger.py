@@ -6,13 +6,15 @@ ready-made triggers — no entity names to hunt:
 - problem sensors turning on (disconnected, out of water, wrong
   slide, slide expired, stale readings),
 - slide days left dropping below 7,
-- a water reading crossing its safe range. The threshold is the
-  tank's own range number entity (the same tweakable number that
-  moves the dashboard graph lines), passed to Home Assistant's
-  numeric_state trigger as an entity threshold, so tweaking the
-  number moves the trigger too. Range triggers only exist while
-  Graph ranges is on (that is what creates the number entities),
-  and only for readings the tank actually reports.
+- a water reading crossing its user limit. The threshold is
+  the tank's own limit number setting (the same tweakable
+  number that moves the dashboard graph lines), passed to
+  Home Assistant's numeric_state trigger as an entity
+  threshold, so tweaking the number moves the trigger too.
+  Limit triggers only exist while Graph ranges is on, the
+  preset is confirmed in Configure -> Safety ranges (an
+  unconfirmed suggestion never judges), and only for
+  readings the tank actually reports.
 
 Entities are resolved from the entity registry at attach time by
 device + unique-id suffix, so renames never break a trigger.
@@ -67,8 +69,8 @@ SLIDE_DAYS_LOW_TYPE = "slide_days_low"
 # ready-made one.
 SLIDE_DAYS_LOW_BELOW = 7
 
-# Range triggers: type -> (reading key, "above"/"below", line key).
-# The threshold entity is the line's number entity
+# Limit triggers: type -> (reading key, "above"/"below", line
+# key). The threshold entity is the line's number setting
 # ("<line_key>_setting"), in the same unit as the reading.
 RANGE_TRIGGER_TYPES: dict[str, tuple[str, str, str]] = {}
 for _reading, _lines in RANGE_LINES.items():
@@ -121,6 +123,23 @@ def _device_entities(hass: HomeAssistant, device_id: str) -> dict[str, str]:
     return found
 
 
+def _limit_confirmed(hass: HomeAssistant, entity_id: str) -> bool:
+    """True only for a confirmed user-limit setting entity.
+
+    The number setting carries confirmed=True only after the
+    user confirms a preset in Safety ranges. Missing state or
+    attribute means confirmation cannot be proven, so the
+    trigger is not offered/attached — an unconfirmed preset
+    suggestion must never become an automation threshold.
+    """
+    states = getattr(hass, "states", None)
+    state = states.get(entity_id) if states is not None else None
+    if state is None:
+        return False
+    attributes = getattr(state, "attributes", None) or {}
+    return attributes.get("confirmed") is True
+
+
 async def async_get_triggers(
     hass: HomeAssistant, device_id: str
 ) -> list[dict[str, Any]]:
@@ -146,10 +165,16 @@ async def async_get_triggers(
     for trigger_type, (reading, _direction, line) in (
         RANGE_TRIGGER_TYPES.items()
     ):
-        # Both the reading and its range number must exist:
-        # ranges off (or a reading this tank does not report)
-        # means no honest threshold to cross.
-        if reading in entities and f"{line}_setting" in entities:
+        # Reading, limit setting and confirmation must all
+        # exist: ranges off, a reading this tank does not
+        # report, or an unconfirmed preset means no honest
+        # threshold to cross.
+        setting = entities.get(f"{line}_setting")
+        if (
+            reading in entities
+            and setting is not None
+            and _limit_confirmed(hass, setting)
+        ):
             add(trigger_type)
     return triggers
 
@@ -197,11 +222,18 @@ async def async_attach_trigger(
     elif trigger_type in RANGE_TRIGGER_TYPES:
         reading, direction, line = RANGE_TRIGGER_TYPES[trigger_type]
         numeric_config[CONF_ENTITY_ID] = require(reading)
-        # Entity threshold: the range number itself, so the
-        # trigger follows tweaks and unit picks exactly like the
-        # dashboard lines and the safety blueprint.
+        setting = require(f"{line}_setting")
+        if not _limit_confirmed(hass, setting):
+            raise InvalidDeviceAutomationConfig(
+                f"Seneye trigger {trigger_type}: user limits "
+                "are unconfirmed; confirm a preset in "
+                "Configure -> Safety ranges first"
+            )
+        # Entity threshold: the limit setting itself, so the
+        # trigger follows tweaks and unit picks exactly like
+        # the dashboard lines and the safety blueprint.
         numeric_config[CONF_ABOVE if direction == "above" else CONF_BELOW] = (
-            require(f"{line}_setting")
+            setting
         )
     else:  # pragma: no cover - schema already restricts types
         raise InvalidDeviceAutomationConfig(

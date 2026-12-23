@@ -70,7 +70,7 @@ from .const import (
     DEFAULT_DASHBOARD_TILE_SIZE,
     DOMAIN,
     RANGE_LINES,
-    RANGE_PRESET_VALUES,
+    graph_ranges_confirmed,
     validate_dashboard_accent,
     validate_dashboard_buttons,
     validate_dashboard_card_look,
@@ -245,8 +245,8 @@ class DashboardSettings:
     # Card appearance picks (v0.5.0): every card editor option
     # is also an integration setting, so the generated
     # dashboard can be changed without editing the card.
-    # Defaults: English, dark, reef, medium tiles, full
-    # layout, all readings, buttons on, no photo/feed.
+    # Defaults: English, dark, no preset label, medium tiles,
+    # full layout, all readings, buttons on, no photo/feed.
     accent: str = DEFAULT_DASHBOARD_ACCENT
     theme: str = DEFAULT_DASHBOARD_THEME
     preset: str = DEFAULT_DASHBOARD_PRESET
@@ -368,8 +368,11 @@ def dashboard_url_path(entry_id: str) -> str:
     return f"seneye-{str(entry_id)[:8].lower()}"
 
 
-# Safe-zone line colour on the graphs.
+# User-limit line colours on the graphs: green only for
+# confirmed user limits; an unconfirmed suggestion draws grey
+# and is named as such, never as a safe zone.
 _RANGE_LINE_COLOR = "#43a047"
+_RANGE_LINE_UNCONFIRMED_COLOR = "#9e9e9e"
 
 
 def _history_card(
@@ -377,21 +380,32 @@ def _history_card(
     entity_id: str,
     hours: int = 24,
     range_entities: tuple[tuple[str, str], ...] = (),
+    range_confirmed: bool = False,
 ) -> dict:
-    """24h graph, with safe-zone lines overlaid when present.
+    """24h graph, with user-limit lines overlaid when present.
 
     The history-graph card has no threshold/shaded-band option,
-    so each range line is a constant sensor entity in the same
-    unit, drawn flat across the graph. ``range_entities`` is
-    (line_key, entity_id) pairs already resolved from the
-    registry; empty when graph ranges are off.
+    so each limit line is a constant sensor entity in the same
+    unit. ``range_entities`` is (line_key, entity_id) pairs
+    already resolved from the registry; empty when graph
+    ranges are off. Unconfirmed suggestions are named and
+    coloured as unconfirmed, never as a safe zone.
     """
     entities = [{"entity": entity_id, "name": title}]
     entities.extend(
         {
             "entity": line_entity_id,
-            "name": f"Safe {line_key.rsplit('_', 1)[1]}",
-            "color": _RANGE_LINE_COLOR,
+            "name": (
+                f"Your limit {line_key.rsplit('_', 1)[1]}"
+                if range_confirmed
+                else f"Unconfirmed limit "
+                f"{line_key.rsplit('_', 1)[1]} (not judging)"
+            ),
+            "color": (
+                _RANGE_LINE_COLOR
+                if range_confirmed
+                else _RANGE_LINE_UNCONFIRMED_COLOR
+            ),
         }
         for line_key, line_entity_id in range_entities
     )
@@ -449,6 +463,7 @@ def _reading_card(
         _range_entities(device, key)
         if settings.overlays_lines(key)
         else (),
+        range_confirmed=bool(device.get("range_confirmed")),
     )
     if settings.header != "on":
         return graph
@@ -651,57 +666,90 @@ def _spectrum_cards(
 
 # --- Extra cards (v0.4.0 toggles) ---------------------------------
 #
-# Banner and gauges judge readings against the safe ranges, so
-# both need the range line entities: Graph ranges Off means no
-# banner and no gauges (nothing honest to judge against), and
-# the options text says so. The banner compares live against
-# the line sensor entities, so tweaking a range number moves
-# the banner threshold with no rebuild. Gauge segments are
-# static card config, so a range tweak rebuilds the dashboard
-# (range values are part of the sync signature below).
+# Banner and gauges judge readings against the user's limits,
+# so both need confirmed limits: Graph ranges Off or an
+# unconfirmed preset means no judgement (nothing honest to
+# judge against), and the options text says so. Unconfirmed
+# still shows a plain note card (when the banner pick is on)
+# so the missing judgement is never silent. The banner
+# compares live against the line sensor entities, so tweaking
+# a limit number moves the banner threshold with no rebuild.
+# Gauge segments are static card config, so a limit tweak
+# rebuilds the dashboard (limit values are part of the sync
+# signature below). Gauge colours are green/red only, from
+# the user's own bounds — no invented yellow warn zone. The
+# gauge axis padding beyond the bounds is a display scale
+# only, disclosed in the README; it judges nothing.
 
 _GAUGE_RED = "#db4437"
 _GAUGE_YELLOW = "#f4b400"
 _GAUGE_GREEN = "#43a047"
-# Water readings with a safe range to gauge against. NH4 has
+# Water readings with user limits to gauge against. NH4 has
 # no gauge: its safety depends on pH/temperature (NH3 covers
 # it) and its scale changes with the ppb/ppm pick.
 GAUGE_KEYS = ("temperature", "ph", "nh3", "o2")
 
 
 def _range_display_values(device: dict) -> dict:
-    """Range line values in display units for gauge segments.
+    """Limit values in display units for gauge segments.
 
-    Real sync supplies them (preset + user tweaks, converted
-    to the picked temperature unit). The reef preset is the
-    fallback for a device dict built without them.
+    Real sync supplies them (confirmed preset + user tweaks,
+    converted to the picked temperature unit). No fallback:
+    a device dict built without them gets no gauges, never
+    Reef preset segments.
     """
     values = device.get("range_values")
     if isinstance(values, dict) and values:
         return values
-    return RANGE_PRESET_VALUES["reef"]
+    return {}
 
 
 def _banner_card(device: dict, settings: DashboardSettings):
-    """Out-of-range warning, only visible when a reading is out.
+    """Out-of-limits warning, only visible when a reading is out.
 
     One conditional card: an OR of numeric_state conditions,
-    each comparing a reading against its safe-line entity
+    each comparing a reading against its user-limit entity
     (HA conditions accept a sensor entity as the threshold),
     over a markdown card whose template lists whichever
-    readings are out, with live values and units. In range,
-    the card renders nothing. Independent of the cards-shown
-    and range-lines picks: hiding a graph never hides the
-    warning for it.
+    readings are out, with live values and units. Inside the
+    limits, the card renders nothing. Independent of the
+    cards-shown and range-lines picks: hiding a graph never
+    hides the warning for it.
+
+    Unconfirmed limits judge nothing: instead of a warning
+    that could fire (or stay silent) against a preset nobody
+    chose, a plain note says the limits are unconfirmed and
+    where to confirm them.
     """
     if not settings.banner:
         return None
     entities = device["entities"]
+    if not device.get("range_confirmed"):
+        if not any(
+            line_key in entities
+            for line_keys in RANGE_LINES.values()
+            for line_key in line_keys
+        ):
+            return None
+        return {
+            "type": "markdown",
+            "content": (
+                "## ? "
+                + device["name"]
+                + " user limits unconfirmed\n\n"
+                "The limit lines are an unconfirmed preset "
+                "suggestion, so readings are **not judged** "
+                "against them — no out-of-limits warning "
+                "will show. Confirm Reef, Freshwater or Off "
+                "in **Settings → Devices & services → "
+                "Seneye → Configure → Safety ranges**."
+            ),
+        }
     conditions = []
     lines = [
         "## ⚠️ "
         + device["name"]
-        + " out of safe range"
+        + " outside your user limits"
     ]
     for key, line_keys in RANGE_LINES.items():
         if key not in entities:
@@ -720,7 +768,7 @@ def _banner_card(device: dict, settings: DashboardSettings):
                 }
             )
             word = "low" if is_min else "high"
-            bound = "safe min" if is_min else "safe max"
+            bound = "your limit min" if is_min else "your limit max"
             sign = "<" if is_min else ">"
             lines.append(
                 "{% set v = states('" + reading + "') | float(none) %}"
@@ -747,13 +795,18 @@ def _banner_card(device: dict, settings: DashboardSettings):
 
 
 def _gauge_card(device: dict, key: str):
-    """Dial for one water reading, green inside the safe range.
+    """Dial for one water reading, green inside your limits.
 
-    Segments are static config built from the current range
-    values (preset + tweaks); a tweak rebuilds the dashboard
-    so the colours follow. Needs the line entities present:
-    Graph ranges Off, no gauges.
+    Segments are static config built from the current limit
+    values (confirmed preset + tweaks); a tweak rebuilds the
+    dashboard so the colours follow. Needs confirmed limits
+    and the line entities present: Off or unconfirmed, no
+    gauges. Green/red only, at the user's bounds; the axis
+    extends past the bounds as a disclosed display scale so
+    an out-of-limits needle still moves.
     """
+    if not device.get("range_confirmed"):
+        return None
     entities = device["entities"]
     line_keys = RANGE_LINES[key]
     if key not in entities or any(
@@ -779,27 +832,25 @@ def _gauge_card(device: dict, key: str):
     elif key == "nh3":
         high = max(float(values[line_keys[0]]), 0.0)
         axis_min = 0
-        # safe max tweaked to 0 must not make min == max == 0.
+        # Limit max tweaked to 0 must not make min == max == 0.
         axis_max = round(max(high * 2, 0.01), 4)
         segments = [
             {"from": 0, "color": _GAUGE_GREEN},
-            {"from": round(high * 0.75, 4), "color": _GAUGE_YELLOW},
             {"from": high, "color": _GAUGE_RED},
         ]
-    else:  # o2: safe above the minimum
+    else:  # o2: inside the limit above the minimum
         low = max(float(values[line_keys[0]]), 0.0)
         axis_min = 0
-        # safe min tweaked to 0 must not make min == max == 0.
+        # Limit min tweaked to 0 must not make min == max == 0.
         axis_max = round(max(low * 1.6, 1.0), 3)
         segments = [
             {"from": 0, "color": _GAUGE_RED},
-            {"from": round(low * 0.85, 3), "color": _GAUGE_YELLOW},
             {"from": low, "color": _GAUGE_GREEN},
         ]
     return {
         "type": "gauge",
         "entity": entities[key],
-        "name": READING_TITLES[key],
+        "name": f"{READING_TITLES[key]} (your limits)",
         "min": axis_min,
         "max": axis_max,
         "needle": True,
@@ -820,23 +871,34 @@ def _gauge_cards(device: dict, settings: DashboardSettings) -> list[dict]:
 
 
 def _slide_countdown_card(device: dict, settings: DashboardSettings):
-    """Big slide days-left dial: red under 7 days, green 14+."""
+    """Big slide days-left dial, one colour scheme everywhere.
+
+    Same scheme as the card bar/ring: red at 0/expired,
+    yellow 1-7 days, green 8+. The 30-day full scale is an
+    assumed slide life (Seneye reports days left/expiry, not
+    a start date), labelled in the name; a slide reporting
+    more days widens the axis instead of pegging silently.
+    """
     if not settings.slide_countdown:
         return None
     entities = device["entities"]
     if "slide_days_left" not in entities:
         return None
+    days = device.get("slide_days_left")
+    axis_max = 30
+    if isinstance(days, (int, float)) and not isinstance(days, bool):
+        axis_max = max(30, int(days))
     return {
         "type": "gauge",
         "entity": entities["slide_days_left"],
-        "name": "Slide countdown",
+        "name": "Slide countdown (assumed 30-day life)",
         "min": 0,
-        "max": 30,
+        "max": axis_max,
         "needle": True,
         "segments": [
             {"from": 0, "color": _GAUGE_RED},
-            {"from": 7, "color": _GAUGE_YELLOW},
-            {"from": 14, "color": _GAUGE_GREEN},
+            {"from": 1, "color": _GAUGE_YELLOW},
+            {"from": 8, "color": _GAUGE_GREEN},
         ],
     }
 
@@ -1161,7 +1223,7 @@ def _custom_card(
     button/problem/slide entities; status: no readings or
     ranges), the out-of-range strip follows the banner pick
     on full/readings/compact only (the status card never
-    duplicates it), and safe-range lines are only handed
+    duplicates it), and user-limit lines are only handed
     over when the banner or the graph overlay wants them.
     ``readings`` narrows the tile pick per card (water for
     readings, light for light), ``extra`` carries
@@ -1218,7 +1280,6 @@ def _custom_card(
         "name": device["name"],
         "language": settings.language,
         "theme": settings.theme,
-        "preset": settings.preset,
         "accent": settings.accent,
         "tile_size": settings.tile_size,
         "layout": layout or settings.layout,
@@ -1231,6 +1292,10 @@ def _custom_card(
             else False
         ),
     }
+    # No preset label unless the user picked one: never a
+    # Reef label on a tank nobody labelled.
+    if settings.preset != "none":
+        card["preset"] = settings.preset
     if kind in ("full", "status"):
         card["show_buttons"] = settings.buttons
     if kind in ("full", "status", "compact") and not settings.shows(
@@ -1414,6 +1479,9 @@ def _card_views(
                     _range_entities(device, key)
                     if settings.overlays_lines(key)
                     else (),
+                    range_confirmed=bool(
+                        device.get("range_confirmed")
+                    ),
                 )
                 for key in keys
                 if key in entities and settings.shows(key)
@@ -1639,7 +1707,7 @@ def _devices_with_entities(
         # reading entity is not registered yet, wait and retry
         # rather than saving a dashboard with holes in it.
         # Needed = shown, or used by an extra card (banner and
-        # gauges judge water readings even when their graph is
+        # gauges judge confirmed limits even when their graph is
         # hidden; compare overlays temperature/pH). A hidden,
         # unused reading never blocks the dashboard.
         def _needed(key: str) -> bool:
@@ -1673,7 +1741,7 @@ def _devices_with_entities(
                     return None
                 continue
             entities[key] = entity_id
-        # Safe-zone line entities, when graph ranges are on.
+        # User-limit line entities, when graph ranges are on.
         # Same retry rule as readings: a line entity not
         # registered yet means wait, not a dashboard with the
         # lines missing. Ranges off: never referenced, even if
@@ -1701,7 +1769,8 @@ def _devices_with_entities(
                 )
                 for line_key in line_keys:
                     # Current values (preset + tweaks) in display
-                    # units, for static gauge segments.
+                    # units, for static gauge segments. Gauges
+                    # only draw them when confirmed (below).
                     range_values[line_key] = to_display(
                         line_key,
                         range_value(
@@ -1874,6 +1943,13 @@ def _devices_with_entities(
                 **device_dict,
                 "entities": entities,
                 "range_values": range_values,
+                # Judgement gate for banner/gauges/history
+                # line colours: only a preset the user
+                # confirmed in Safety ranges may judge.
+                "range_confirmed": graph_ranges_confirmed(
+                    entry.options
+                ),
+                "slide_days_left": device.slide_days_left(),
             }
         )
     return devices
@@ -2103,6 +2179,19 @@ def _device_signature(coordinator) -> tuple:
                 for (device_id, line_key), value in range_values.items()
                 if isinstance(value, (int, float))
                 and not isinstance(value, bool)
+            )
+        ),
+        # Slide countdown axis widens past the assumed 30-day
+        # life when Seneye reports more days; that static axis
+        # must rebuild when the bucket changes.
+        tuple(
+            sorted(
+                (
+                    str(device_id),
+                    max(30, device.slide_days_left() or 0),
+                )
+                for device_id, device in data.items()
+                if hasattr(device, "slide_days_left")
             )
         ),
     )

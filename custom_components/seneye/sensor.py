@@ -34,6 +34,8 @@ from .const import (
     CONF_NH4_UNIT,
     CONF_TEMPERATURE_UNIT,
     RANGE_LINES,
+    graph_ranges_confirmed,
+    range_limit_attributes,
     validate_concentration_unit,
     validate_graph_ranges,
     validate_nh4_decimals,
@@ -228,6 +230,7 @@ async def async_setup_entry(
     graph_ranges = validate_graph_ranges(
         entry.options.get(CONF_GRAPH_RANGES)
     )
+    ranges_confirmed = graph_ranges_confirmed(entry.options)
     spectrum_enabled = (
         validate_spectrum(entry.options.get(CONF_SPECTRUM)) == "on"
     )
@@ -286,10 +289,13 @@ async def async_setup_entry(
             if description.key in device.readings
             and model_allows(description.key)
         )
-        # Safe-zone lines for the dashboard graphs: constant
-        # sensors the history-graph overlays on the reading. Only
-        # for water readings this device actually reports, so a
-        # light-only device gets no water lines.
+        # User-limit lines for the dashboard graphs: constant
+        # sensors the history-graph overlays on the reading.
+        # Only for water readings this device actually reports,
+        # so a light-only device gets no water lines. While the
+        # preset is unconfirmed the lines still exist, named
+        # and attributed as an unconfirmed suggestion, but
+        # nothing judges against them.
         if graph_ranges != "off":
             for reading_key, line_keys in RANGE_LINES.items():
                 if reading_key not in device.readings:
@@ -309,12 +315,25 @@ async def async_setup_entry(
                         replace(
                             reading_description,
                             key=line_key,
+                            # A user-set limit is not a
+                            # measurement: no state_class, so
+                            # no long-term statistics pretend
+                            # Seneye measured this constant.
+                            state_class=None,
                             name=(
-                                f"{reading_description.name} safe "
+                                f"{reading_description.name} "
+                                f"user limit "
                                 f"{line_key.rsplit('_', 1)[1]}"
+                                + (
+                                    ""
+                                    if ranges_confirmed
+                                    else " (unconfirmed)"
+                                )
                             ),
                         ),
                         preset=graph_ranges,
+                        confirmed=ranges_confirmed,
+                        reading_key=reading_key,
                         temperature_unit=temperature_unit,
                     )
                     for line_key in line_keys
@@ -696,29 +715,29 @@ class SeneyeSpectrumSensor(SeneyeEntity, SensorEntity):
 
 
 class SeneyeRangeSensor(SeneyeEntity, SensorEntity):
-    """One safe-zone line for a dashboard graph.
+    """One user-limit line for a dashboard graph.
 
-    A constant value in the same unit and device class as its
-    reading, so the history-graph card draws it as a flat line
-    across the reading's graph (the card has no threshold option
-    of its own). Hidden diagnostic: it exists for the graph, not
-    for dashboards/voice to pick up. state_class measurement so
-    long-term statistics keep the line on graphs older than
-    recorder retention; a constant writes almost no rows.
+    A constant setting value in the same unit and device class
+    as its reading, so the history-graph card can overlay it
+    on the reading's graph (the card has no threshold option
+    of its own). Hidden diagnostic: it exists for the graph,
+    not for dashboards/voice to pick up.
+
+    It is not a measurement: no state_class (no long-term
+    statistics for a constant nobody measured) and no
+    force_update (no fake history point written every poll;
+    the recorder only sees the value when it actually
+    changes). Availability follows the tank and the poll,
+    exactly like the reading it belongs to: a deleted tank or
+    a failed cloud poll makes the line unavailable too, never
+    a forever-available constant. Unconfirmed presets are
+    labelled in the name and attributes and judge nothing.
     """
 
     entity_description: SeneyeReadingDescription
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_entity_registry_visible_default = False
-    # A constant writes one state at creation and then never
-    # changes; a history-graph line needs at least two points,
-    # so the v0.3.7 lines showed in the legend but drew nothing
-    # (tester screenshot, 2026-12-22). force_update makes every
-    # coordinator poll write the same value again, giving the
-    # recorder a point per poll and the graph a segment to draw.
-    # Hidden/diagnostic does not exclude an entity from the
-    # recorder; only disabling it does.
-    _attr_force_update = True
+    _attr_force_update = False
 
     def __init__(
         self,
@@ -728,11 +747,15 @@ class SeneyeRangeSensor(SeneyeEntity, SensorEntity):
         description: SeneyeReadingDescription,
         *,
         preset: str,
+        confirmed: bool = False,
+        reading_key: str | None = None,
         temperature_unit: str,
     ) -> None:
         super().__init__(coordinator, entry, device_id, description.key)
         self.entity_description = description
         self._preset = preset
+        self._confirmed = confirmed
+        self._reading_key = reading_key
         self._temperature_unit = temperature_unit
         if description.precision is not None:
             self._attr_suggested_display_precision = (
@@ -741,9 +764,13 @@ class SeneyeRangeSensor(SeneyeEntity, SensorEntity):
 
     @property
     def available(self) -> bool:
-        # A local constant: the line stays even when the cloud
-        # poll fails and the reading itself goes unavailable.
-        return True
+        device = self.device
+        if not super().available or device is None:
+            return False
+        return (
+            self._reading_key is None
+            or self._reading_key in device.readings
+        )
 
     @property
     def native_value(self) -> float:
@@ -755,6 +782,14 @@ class SeneyeRangeSensor(SeneyeEntity, SensorEntity):
         )
         return to_display(
             self.entity_description.key, canonical, self._temperature_unit
+        )
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return range_limit_attributes(
+            self._preset,
+            self._confirmed,
+            self.entity_description.key,
         )
 
 
