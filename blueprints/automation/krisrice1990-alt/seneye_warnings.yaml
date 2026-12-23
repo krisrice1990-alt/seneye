@@ -9,7 +9,9 @@ blueprint:
     Warnings: fast temperature/pH change between readings, monitor
     offline for hours, light on too long, PAR too high for a while,
     slide expiry forecast below 14/7/3 days, a daily report, and a
-    weekly water-change reminder.
+    weekly water-change reminder. The light/PAR warnings only
+    fire when the picked PAR sensor's unit is µmol/s·m²; a Lux
+    sensor (or any other unit) never fires them.
 
     The daily report only says "all good" when every reading is
     present, every picked problem sensor is known to be off
@@ -75,8 +77,10 @@ blueprint:
             Needed for the light warnings. If your model has no
             PAR, pick any Seneye sensor and leave those warnings
             off; leaving them on with a sensor whose unit is not
-            µmol/s·m² is listed as not checked in the daily
-            report instead of warning on the wrong reading.
+            µmol/s·m² (for example a Lux sensor) never fires the
+            light/PAR warnings, and is listed as not checked in
+            the daily report instead of warning on the wrong
+            reading.
           selector:
             entity:
               filter:
@@ -418,6 +422,13 @@ variables:
     {% elif temperature_change_unit == '°F'
          and sensor_unit == '°C' %}{{ raw * 5 / 9 }}
     {% else %}none{% endif %}
+  # One PAR unit check for every PAR judgement: the light-on
+  # and PAR-too-high branches and the daily report's
+  # not-checked list all use this, so they can never disagree.
+  # A Lux sensor (lx) or any non-µmol unit is false, so its
+  # numeric_state triggers can never fire a PAR warning.
+  par_unit_is_umol: >
+    {{ (state_attr(par_sensor, 'unit_of_measurement') or '')[:4] == 'µmol' }}
 
 triggers:
   - trigger: state
@@ -528,7 +539,7 @@ actions:
           - condition: trigger
             id: light_too_long
           - condition: template
-            value_template: "{{ enable_light_too_long }}"
+            value_template: "{{ enable_light_too_long and par_unit_is_umol }}"
         sequence:
           - variables:
               title: "{{ tank_name }} light on too long"
@@ -541,7 +552,7 @@ actions:
           - condition: trigger
             id: par_too_high
           - condition: template
-            value_template: "{{ enable_par_too_high }}"
+            value_template: "{{ enable_par_too_high and par_unit_is_umol }}"
         sequence:
           - variables:
               title: "{{ tank_name }} PAR too high"
@@ -653,7 +664,7 @@ actions:
                   {% set ns.items = ns.items + ['slide days left (unavailable)'] %}
                 {% endif %}
                 {% if (enable_light_too_long or enable_par_too_high)
-                     and (state_attr(par_sensor, 'unit_of_measurement') or '')[:4] != 'µmol' %}
+                     and not par_unit_is_umol %}
                   {% set ns.items = ns.items + ['PAR warnings (picked PAR sensor unit is not µmol/s·m²)'] %}
                 {% endif %}
                 {{ ns.items | join('; ') }}

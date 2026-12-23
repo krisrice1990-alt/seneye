@@ -40,11 +40,17 @@ blueprint:
     disconnected/stale/out-of-water are not checked (said in
     every alert), and an enabled cutoff with no switch picked
     alerts when its condition is met. A picked maintenance
-    sensor, problem sensor or heater switch that is unknown
-    or unavailable is likewise named as not checked in the
-    alert text, never silently treated as off/checked; a
-    heater switch in that state while temperature is past
-    the cutoff alerts on its own.
+    sensor or problem sensor that is unknown or unavailable
+    is likewise named as not checked in the alert text,
+    never silently treated as off/checked. A heater, CO2,
+    dosing or fan/chiller switch in that state while its
+    cutoff or start/stop condition is met is named as not
+    checked before any action and alerts on its own. A
+    cutoff or fan/chiller action is only said to have
+    turned switches off or on when every picked target
+    switch is confirmed in that state after the wait; a
+    target still unknown or unavailable then is named as
+    sent, not confirmed.
 
     In your notify action, use {{ title }} and {{ message }} for
     the alert text. The default action creates a persistent
@@ -545,11 +551,10 @@ variables:
       {% set ns.items = ns.items + ['Temperature ' ~ temp_now ~ ' passed the heater cutoff ' ~ heater_cutoff ~ ' ' ~ threshold_unit_label ~ ' but no heater switch is picked, so nothing was turned off'] %}
     {% endif %}
     {% if heater_switch | length > 0 and temp_now is not none
-      and cutoff_now is not none and temp_now > cutoff_now
-      and expand(heater_switch) | selectattr('state', 'eq', 'on') | list | length == 0 %}
+      and cutoff_now is not none and temp_now > cutoff_now %}
       {% for entity in heater_switch %}
         {% if states(entity) in ['unknown', 'unavailable'] %}
-          {% set ns.items = ns.items + ['Temperature ' ~ temp_now ~ ' passed the heater cutoff but the heater switch ' ~ (state_attr(entity, 'friendly_name') or entity) ~ ' is ' ~ states(entity) ~ ', so the heater cutoff was not checked and nothing was confirmed off'] %}
+          {% set ns.items = ns.items + ['Temperature ' ~ temp_now ~ ' passed the heater cutoff but the heater switch ' ~ (state_attr(entity, 'friendly_name') or entity) ~ ' is ' ~ states(entity) ~ ' before any cutoff action, so the heater cutoff was not checked for it and it was not confirmed off'] %}
         {% endif %}
       {% endfor %}
     {% endif %}
@@ -560,12 +565,30 @@ variables:
          and ph_now < ph_min_now %}
       {% set ns.items = ns.items + ['CO2 cutoff is on and pH is below your limit min, but no CO2 switch is picked, so nothing was turned off'] %}
     {% endif %}
+    {% if enable_co2_cutoff and co2_switch | length > 0
+         and ph_now is not none and ph_min_now is not none
+         and ph_now < ph_min_now %}
+      {% for entity in co2_switch %}
+        {% if states(entity) in ['unknown', 'unavailable'] %}
+          {% set ns.items = ns.items + ['pH ' ~ ph_now ~ ' is below your limit min but the CO2 switch ' ~ (state_attr(entity, 'friendly_name') or entity) ~ ' is ' ~ states(entity) ~ ' before any cutoff action, so the CO2 cutoff was not checked for it and it was not confirmed off'] %}
+        {% endif %}
+      {% endfor %}
+    {% endif %}
     {% set nh3_now = states(nh3_sensor) | float(none) %}
     {% set nh3_max_now = (states(nh3_safe_max) | float(none)) if state_attr(nh3_safe_max, 'confirmed') == true else none %}
     {% if enable_dosing_pause and dosing_switch | length == 0
          and nh3_now is not none and nh3_max_now is not none
          and nh3_now > nh3_max_now %}
       {% set ns.items = ns.items + ['Dosing pause is on and NH3 is above your limit max, but no dosing switch is picked, so nothing was turned off'] %}
+    {% endif %}
+    {% if enable_dosing_pause and dosing_switch | length > 0
+         and nh3_now is not none and nh3_max_now is not none
+         and nh3_now > nh3_max_now %}
+      {% for entity in dosing_switch %}
+        {% if states(entity) in ['unknown', 'unavailable'] %}
+          {% set ns.items = ns.items + ['NH3 ' ~ nh3_now ~ ' is above your limit max but the dosing switch ' ~ (state_attr(entity, 'friendly_name') or entity) ~ ' is ' ~ states(entity) ~ ' before any cutoff action, so the dosing pause was not checked for it and it was not confirmed off'] %}
+        {% endif %}
+      {% endfor %}
     {% endif %}
     {% set fan_start_now = fan_start_value | float(none) %}
     {% set fan_stop_now = fan_stop_value | float(none) %}
@@ -574,6 +597,16 @@ variables:
          and fan_stop_now is not none and fan_stop_now < fan_start_now
          and (temp_now >= fan_start_now or temp_now <= fan_stop_now) %}
       {% set ns.items = ns.items + ['Fan/chiller is on and temperature reached its start/stop point, but no fan/chiller switch is picked, so nothing was switched'] %}
+    {% endif %}
+    {% if enable_fan_chiller and fan_chiller_switch | length > 0
+         and temp_now is not none and fan_start_now is not none
+         and fan_stop_now is not none and fan_stop_now < fan_start_now
+         and (temp_now >= fan_start_now or temp_now <= fan_stop_now) %}
+      {% for entity in fan_chiller_switch %}
+        {% if states(entity) in ['unknown', 'unavailable'] %}
+          {% set ns.items = ns.items + ['Temperature ' ~ temp_now ~ ' reached the fan/chiller start/stop point but the fan/chiller switch ' ~ (state_attr(entity, 'friendly_name') or entity) ~ ' is ' ~ states(entity) ~ ' before any fan/chiller action, so the fan/chiller was not checked for it and it was not confirmed ' ~ ('on' if temp_now >= fan_start_now else 'off')] %}
+        {% endif %}
+      {% endfor %}
     {% endif %}
     {{ ns.items | join('; ') }}
   temperature_value: "{{ states(temperature_sensor) | float(none) }}"
@@ -729,11 +762,10 @@ actions:
                 {% set ns.items = ns.items + ['Temperature ' ~ temp_now ~ ' passed the heater cutoff ' ~ heater_cutoff ~ ' ' ~ threshold_unit_label ~ ' but no heater switch is picked, so nothing was turned off'] %}
               {% endif %}
               {% if heater_switch | length > 0 and temp_now is not none
-                and cutoff_now is not none and temp_now > cutoff_now
-                and expand(heater_switch) | selectattr('state', 'eq', 'on') | list | length == 0 %}
+                and cutoff_now is not none and temp_now > cutoff_now %}
                 {% for entity in heater_switch %}
                   {% if states(entity) in ['unknown', 'unavailable'] %}
-                    {% set ns.items = ns.items + ['Temperature ' ~ temp_now ~ ' passed the heater cutoff but the heater switch ' ~ (state_attr(entity, 'friendly_name') or entity) ~ ' is ' ~ states(entity) ~ ', so the heater cutoff was not checked and nothing was confirmed off'] %}
+                    {% set ns.items = ns.items + ['Temperature ' ~ temp_now ~ ' passed the heater cutoff but the heater switch ' ~ (state_attr(entity, 'friendly_name') or entity) ~ ' is ' ~ states(entity) ~ ' before any cutoff action, so the heater cutoff was not checked for it and it was not confirmed off'] %}
                   {% endif %}
                 {% endfor %}
               {% endif %}
@@ -744,12 +776,30 @@ actions:
                    and ph_now < ph_min_now %}
                 {% set ns.items = ns.items + ['CO2 cutoff is on and pH is below your limit min, but no CO2 switch is picked, so nothing was turned off'] %}
               {% endif %}
+              {% if enable_co2_cutoff and co2_switch | length > 0
+                   and ph_now is not none and ph_min_now is not none
+                   and ph_now < ph_min_now %}
+                {% for entity in co2_switch %}
+                  {% if states(entity) in ['unknown', 'unavailable'] %}
+                    {% set ns.items = ns.items + ['pH ' ~ ph_now ~ ' is below your limit min but the CO2 switch ' ~ (state_attr(entity, 'friendly_name') or entity) ~ ' is ' ~ states(entity) ~ ' before any cutoff action, so the CO2 cutoff was not checked for it and it was not confirmed off'] %}
+                  {% endif %}
+                {% endfor %}
+              {% endif %}
               {% set nh3_now = states(nh3_sensor) | float(none) %}
               {% set nh3_max_now = (states(nh3_safe_max) | float(none)) if state_attr(nh3_safe_max, 'confirmed') == true else none %}
               {% if enable_dosing_pause and dosing_switch | length == 0
                    and nh3_now is not none and nh3_max_now is not none
                    and nh3_now > nh3_max_now %}
                 {% set ns.items = ns.items + ['Dosing pause is on and NH3 is above your limit max, but no dosing switch is picked, so nothing was turned off'] %}
+              {% endif %}
+              {% if enable_dosing_pause and dosing_switch | length > 0
+                   and nh3_now is not none and nh3_max_now is not none
+                   and nh3_now > nh3_max_now %}
+                {% for entity in dosing_switch %}
+                  {% if states(entity) in ['unknown', 'unavailable'] %}
+                    {% set ns.items = ns.items + ['NH3 ' ~ nh3_now ~ ' is above your limit max but the dosing switch ' ~ (state_attr(entity, 'friendly_name') or entity) ~ ' is ' ~ states(entity) ~ ' before any cutoff action, so the dosing pause was not checked for it and it was not confirmed off'] %}
+                  {% endif %}
+                {% endfor %}
               {% endif %}
               {% set fan_start_now = fan_start_value | float(none) %}
               {% set fan_stop_now = fan_stop_value | float(none) %}
@@ -758,6 +808,16 @@ actions:
                    and fan_stop_now is not none and fan_stop_now < fan_start_now
                    and (temp_now >= fan_start_now or temp_now <= fan_stop_now) %}
                 {% set ns.items = ns.items + ['Fan/chiller is on and temperature reached its start/stop point, but no fan/chiller switch is picked, so nothing was switched'] %}
+              {% endif %}
+              {% if enable_fan_chiller and fan_chiller_switch | length > 0
+                   and temp_now is not none and fan_start_now is not none
+                   and fan_stop_now is not none and fan_stop_now < fan_start_now
+                   and (temp_now >= fan_start_now or temp_now <= fan_stop_now) %}
+                {% for entity in fan_chiller_switch %}
+                  {% if states(entity) in ['unknown', 'unavailable'] %}
+                    {% set ns.items = ns.items + ['Temperature ' ~ temp_now ~ ' reached the fan/chiller start/stop point but the fan/chiller switch ' ~ (state_attr(entity, 'friendly_name') or entity) ~ ' is ' ~ states(entity) ~ ' before any fan/chiller action, so the fan/chiller was not checked for it and it was not confirmed ' ~ ('on' if temp_now >= fan_start_now else 'off')] %}
+                  {% endif %}
+                {% endfor %}
               {% endif %}
               {{ ns.items | join('; ') }}
             temperature_value: "{{ states(temperature_sensor) | float(none) }}"
@@ -900,10 +960,15 @@ actions:
             - action: homeassistant.turn_off
               target:
                 entity_id: "{{ fan_chiller_switch }}"
-        # Bounded wait for the switches to reach the safe
-        # state: a lagging switch gets 30 s, a stuck switch
-        # cannot spin the loop — after the timeout the pass
-        # reports it as stuck and the cooldown paces retries.
+        # Bounded wait for EVERY target switch of an action
+        # sent this pass to reach the wanted state: a lagging
+        # or unknown/unavailable switch gets 30 s to report
+        # it, a stuck switch cannot spin the loop — after the
+        # timeout the pass reports still-opposite switches as
+        # stuck and unknown/unavailable ones as sent, not
+        # confirmed, and the cooldown paces retries. Success
+        # wording below needs every target in the wanted
+        # state, never merely none left in the opposite one.
         - if:
             - condition: template
               value_template: >
@@ -916,46 +981,108 @@ actions:
                 {% set nh3 = states(nh3_sensor) | float(none) %}
                 {% set ph_min = (states(ph_safe_min) | float(none)) if state_attr(ph_safe_min, 'confirmed') == true else none %}
                 {% set nh3_max = (states(nh3_safe_max) | float(none)) if state_attr(nh3_safe_max, 'confirmed') == true else none %}
-                {{ (heater_switch | length == 0 or temp is none
+                {{ (not heater_cutoff_needed or temp is none
                     or heater_cutoff_value | float(none) is none or temp <= heater_cutoff_value | float
-                    or expand(heater_switch) | selectattr('state', 'eq', 'on') | list | length == 0)
-                   and (not enable_co2_cutoff or co2_switch | length == 0
-                    or ph is none or ph_min is none or ph >= ph_min
-                    or expand(co2_switch) | selectattr('state', 'eq', 'on') | list | length == 0)
-                   and (not enable_dosing_pause or dosing_switch | length == 0
-                    or nh3 is none or nh3_max is none or nh3 <= nh3_max
-                    or expand(dosing_switch) | selectattr('state', 'eq', 'on') | list | length == 0)
-                   and (not enable_fan_chiller or fan_chiller_switch | length == 0
-                    or temp is none
-                    or fan_stop_value | float(none) is none or fan_start_value | float(none) is none or fan_stop_value | float >= fan_start_value | float
-                    or (temp >= fan_start_value | float
-                        and expand(fan_chiller_switch) | selectattr('state', 'eq', 'off') | list | length == 0)
-                    or (temp <= fan_stop_value | float
-                        and expand(fan_chiller_switch) | selectattr('state', 'eq', 'on') | list | length == 0)
-                    or (temp > fan_stop_value | float
-                        and temp < fan_start_value | float)) }}
+                    or expand(heater_switch) | selectattr('state', 'eq', 'off') | list | length == heater_switch | unique | list | length)
+                   and (not co2_cutoff_needed or ph is none
+                    or ph_min is none or ph >= ph_min
+                    or expand(co2_switch) | selectattr('state', 'eq', 'off') | list | length == co2_switch | unique | list | length)
+                   and (not dosing_pause_needed or nh3 is none
+                    or nh3_max is none or nh3 <= nh3_max
+                    or expand(dosing_switch) | selectattr('state', 'eq', 'off') | list | length == dosing_switch | unique | list | length)
+                   and (not fan_turn_on_needed or temp is none
+                    or fan_start_value | float(none) is none or temp < fan_start_value | float
+                    or expand(fan_chiller_switch) | selectattr('state', 'eq', 'on') | list | length == fan_chiller_switch | unique | list | length)
+                   and (not fan_turn_off_needed or temp is none
+                    or fan_stop_value | float(none) is none or temp > fan_stop_value | float
+                    or expand(fan_chiller_switch) | selectattr('state', 'eq', 'off') | list | length == fan_chiller_switch | unique | list | length) }}
               timeout:
                 seconds: 30
               continue_on_timeout: true
         # Re-read switch states after the bounded wait so the
-        # message and episode flags tell the truth: off, or
-        # still on and stuck.
+        # message and episode flags tell the truth, per group:
+        # every target in the wanted state (success wording),
+        # a target still in the opposite state (stuck), and/or
+        # a target unknown/unavailable (sent, not confirmed,
+        # named). Unknown is never counted as the wanted
+        # state. Each variable here is computed on its own
+        # from live states; none reads a sibling from this
+        # same step.
         - variables:
             heater_stuck: >
               {{ heater_cutoff_needed and heater_switch | length > 0
                  and expand(heater_switch) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+            heater_all_off: >
+              {{ heater_cutoff_needed and heater_switch | length > 0
+                 and expand(heater_switch) | selectattr('state', 'eq', 'off') | list | length == heater_switch | unique | list | length }}
+            heater_unconfirmed: >
+              {{ heater_cutoff_needed and heater_switch | length > 0
+                 and expand(heater_switch) | selectattr('state', 'in', ['unknown', 'unavailable']) | list | length > 0 }}
+            heater_unconfirmed_names: >
+              {% set ns = namespace(items=[]) %}
+              {% for entity in heater_switch %}
+                {% if states(entity) in ['unknown', 'unavailable'] %}
+                  {% set ns.items = ns.items + [(state_attr(entity, 'friendly_name') or entity) ~ ' (' ~ states(entity) ~ ')'] %}
+                {% endif %}
+              {% endfor %}
+              {{ ns.items | join(', ') }}
             co2_stuck: >
               {{ co2_cutoff_needed and co2_switch | length > 0
                  and expand(co2_switch) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+            co2_all_off: >
+              {{ co2_cutoff_needed and co2_switch | length > 0
+                 and expand(co2_switch) | selectattr('state', 'eq', 'off') | list | length == co2_switch | unique | list | length }}
+            co2_unconfirmed: >
+              {{ co2_cutoff_needed and co2_switch | length > 0
+                 and expand(co2_switch) | selectattr('state', 'in', ['unknown', 'unavailable']) | list | length > 0 }}
+            co2_unconfirmed_names: >
+              {% set ns = namespace(items=[]) %}
+              {% for entity in co2_switch %}
+                {% if states(entity) in ['unknown', 'unavailable'] %}
+                  {% set ns.items = ns.items + [(state_attr(entity, 'friendly_name') or entity) ~ ' (' ~ states(entity) ~ ')'] %}
+                {% endif %}
+              {% endfor %}
+              {{ ns.items | join(', ') }}
             dosing_stuck: >
               {{ dosing_pause_needed and dosing_switch | length > 0
                  and expand(dosing_switch) | selectattr('state', 'eq', 'on') | list | length > 0 }}
+            dosing_all_off: >
+              {{ dosing_pause_needed and dosing_switch | length > 0
+                 and expand(dosing_switch) | selectattr('state', 'eq', 'off') | list | length == dosing_switch | unique | list | length }}
+            dosing_unconfirmed: >
+              {{ dosing_pause_needed and dosing_switch | length > 0
+                 and expand(dosing_switch) | selectattr('state', 'in', ['unknown', 'unavailable']) | list | length > 0 }}
+            dosing_unconfirmed_names: >
+              {% set ns = namespace(items=[]) %}
+              {% for entity in dosing_switch %}
+                {% if states(entity) in ['unknown', 'unavailable'] %}
+                  {% set ns.items = ns.items + [(state_attr(entity, 'friendly_name') or entity) ~ ' (' ~ states(entity) ~ ')'] %}
+                {% endif %}
+              {% endfor %}
+              {{ ns.items | join(', ') }}
             fan_stuck: >
               {{ fan_action_needed and fan_chiller_switch | length > 0
                  and ((fan_turn_on_needed
                        and expand(fan_chiller_switch) | selectattr('state', 'eq', 'off') | list | length > 0)
                       or (fan_turn_off_needed
                        and expand(fan_chiller_switch) | selectattr('state', 'eq', 'on') | list | length > 0)) }}
+            fan_all_desired: >
+              {{ fan_chiller_switch | length > 0
+                 and ((fan_turn_on_needed
+                       and expand(fan_chiller_switch) | selectattr('state', 'eq', 'on') | list | length == fan_chiller_switch | unique | list | length)
+                      or (fan_turn_off_needed
+                       and expand(fan_chiller_switch) | selectattr('state', 'eq', 'off') | list | length == fan_chiller_switch | unique | list | length)) }}
+            fan_unconfirmed: >
+              {{ fan_action_needed and fan_chiller_switch | length > 0
+                 and expand(fan_chiller_switch) | selectattr('state', 'in', ['unknown', 'unavailable']) | list | length > 0 }}
+            fan_unconfirmed_names: >
+              {% set ns = namespace(items=[]) %}
+              {% for entity in fan_chiller_switch %}
+                {% if states(entity) in ['unknown', 'unavailable'] %}
+                  {% set ns.items = ns.items + [(state_attr(entity, 'friendly_name') or entity) ~ ' (' ~ states(entity) ~ ')'] %}
+                {% endif %}
+              {% endfor %}
+              {{ ns.items | join(', ') }}
         - variables:
             title: >
               {% if urgent_needed %}
@@ -967,25 +1094,49 @@ actions:
               {% set ns = namespace(items=[]) %}
               {% if heater_stuck %}
                 {% set ns.items = ns.items + ['Temperature ' ~ temperature_value ~ ' passed the heater cutoff ' ~ heater_cutoff ~ ' ' ~ threshold_unit_label ~ ' and the heater switch is STILL ON after being turned off — check it now'] %}
-              {% elif heater_cutoff_needed %}
+              {% endif %}
+              {% if heater_unconfirmed %}
+                {% set ns.items = ns.items + ['Temperature ' ~ temperature_value ~ ' passed the heater cutoff ' ~ heater_cutoff ~ ' ' ~ threshold_unit_label ~ '. Heater switch turn-off sent, not confirmed for ' ~ (heater_unconfirmed_names | trim) ~ ' — check it now; it will not turn back on by itself'] %}
+              {% endif %}
+              {% if heater_cutoff_needed and heater_all_off %}
                 {% set ns.items = ns.items + ['Temperature ' ~ temperature_value ~ ' passed the heater cutoff ' ~ heater_cutoff ~ ' ' ~ threshold_unit_label ~ '. Heater switch turned off; it will not turn back on by itself'] %}
+              {% elif heater_cutoff_needed and not heater_stuck and not heater_unconfirmed %}
+                {% set ns.items = ns.items + ['Temperature ' ~ temperature_value ~ ' passed the heater cutoff ' ~ heater_cutoff ~ ' ' ~ threshold_unit_label ~ '. Heater switch turn-off sent, not confirmed — check it now; it will not turn back on by itself'] %}
               {% endif %}
               {% if co2_stuck %}
                 {% set ns.items = ns.items + ['pH ' ~ ph_value ~ ' below your limit min ' ~ ph_safe_min_value ~ ' and the CO2 switch is STILL ON after being turned off — check it now'] %}
-              {% elif co2_cutoff_needed %}
+              {% endif %}
+              {% if co2_unconfirmed %}
+                {% set ns.items = ns.items + ['pH ' ~ ph_value ~ ' below your limit min ' ~ ph_safe_min_value ~ '. CO2 turn-off sent, not confirmed for ' ~ (co2_unconfirmed_names | trim) ~ ' — check it now; it will not turn back on by itself'] %}
+              {% endif %}
+              {% if co2_cutoff_needed and co2_all_off %}
                 {% set ns.items = ns.items + ['pH ' ~ ph_value ~ ' below your limit min ' ~ ph_safe_min_value ~ '. CO2 turned off; it will not turn back on by itself'] %}
+              {% elif co2_cutoff_needed and not co2_stuck and not co2_unconfirmed %}
+                {% set ns.items = ns.items + ['pH ' ~ ph_value ~ ' below your limit min ' ~ ph_safe_min_value ~ '. CO2 turn-off sent, not confirmed — check it now; it will not turn back on by itself'] %}
               {% endif %}
               {% if dosing_stuck %}
                 {% set ns.items = ns.items + ['NH3 ' ~ nh3_value ~ ' above your limit max ' ~ nh3_safe_max_value ~ ' and the dosing switch is STILL ON after being turned off — check it now'] %}
-              {% elif dosing_pause_needed %}
+              {% endif %}
+              {% if dosing_unconfirmed %}
+                {% set ns.items = ns.items + ['NH3 ' ~ nh3_value ~ ' above your limit max ' ~ nh3_safe_max_value ~ '. Dosing turn-off sent, not confirmed for ' ~ (dosing_unconfirmed_names | trim) ~ ' — check it now; it will not turn back on by itself'] %}
+              {% endif %}
+              {% if dosing_pause_needed and dosing_all_off %}
                 {% set ns.items = ns.items + ['NH3 ' ~ nh3_value ~ ' above your limit max ' ~ nh3_safe_max_value ~ '. Dosing paused; it will not turn back on by itself'] %}
+              {% elif dosing_pause_needed and not dosing_stuck and not dosing_unconfirmed %}
+                {% set ns.items = ns.items + ['NH3 ' ~ nh3_value ~ ' above your limit max ' ~ nh3_safe_max_value ~ '. Dosing turn-off sent, not confirmed — check it now; it will not turn back on by itself'] %}
               {% endif %}
               {% if fan_stuck %}
                 {% set ns.items = ns.items + ['Fan/chiller did not reach the wanted state at temperature ' ~ temperature_value] %}
-              {% elif fan_turn_on_needed %}
+              {% endif %}
+              {% if fan_unconfirmed %}
+                {% set ns.items = ns.items + ['Fan/chiller turn-' ~ ('on' if fan_turn_on_needed else 'off') ~ ' sent, not confirmed for ' ~ (fan_unconfirmed_names | trim) ~ ' at temperature ' ~ temperature_value ~ ' — check it now'] %}
+              {% endif %}
+              {% if fan_turn_on_needed and fan_all_desired %}
                 {% set ns.items = ns.items + ['Fan/chiller turned on at temperature ' ~ temperature_value] %}
-              {% elif fan_turn_off_needed %}
+              {% elif fan_turn_off_needed and fan_all_desired %}
                 {% set ns.items = ns.items + ['Fan/chiller turned off at temperature ' ~ temperature_value] %}
+              {% elif fan_action_needed and not fan_stuck and not fan_unconfirmed %}
+                {% set ns.items = ns.items + ['Fan/chiller turn-' ~ ('on' if fan_turn_on_needed else 'off') ~ ' sent, not confirmed at temperature ' ~ temperature_value ~ ' — check it now'] %}
               {% endif %}
               {% if maintenance_sensor | length == 0 %}
                 {% set ns.items = ns.items + ['Maintenance sensor not picked, so this alert was not paused for Seneye maintenance'] %}
@@ -1058,6 +1209,11 @@ actions:
         # flagged (stuck escalation at cooldown pacing). A
         # switch that turned off clears the flag, so turning
         # it back on while still unsafe is a new first trip.
+        # An unknown/unavailable target is not flagged here:
+        # its pre-action not-checked problem keeps alerting
+        # at cooldown pacing while the condition lasts, and
+        # flagging it would wake the cooldown wait at once
+        # (it is not on, so the wait would read it as cleared).
         - variables:
             heater_alerted: "{{ heater_stuck }}"
             co2_alerted: "{{ co2_stuck }}"

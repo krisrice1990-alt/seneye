@@ -915,10 +915,14 @@ What it does:
   cooldown (30 minutes by default) while a problem lasts. A
   first heater / CO2 / dosing trip never waits for the
   cooldown: crossing during the wait cuts the switch at once.
-  After a cutoff the blueprint waits up to 30 seconds for the
-  switch to actually turn off; a switch that stays on is
-  reported as still on and re-cut / re-alerted once per
-  cooldown, never in a tight loop.
+  After a cutoff the blueprint waits up to 30 seconds for
+  every target switch to actually reach the wanted state; a
+  switch that stays on is reported as still on and re-cut /
+  re-alerted once per cooldown, never in a tight loop, and a
+  target still unknown/unavailable after the wait is named
+  as **sent, not confirmed** — it is only said to have turned
+  off (or the fan/chiller on/off) when every picked target
+  switch is confirmed in that state.
 - **Maintenance aware** — while Seneye maintenance mode is on,
   normal alerts pause. The heater cutoff never pauses. Pick
   the **Maintenance active** sensor for this: leave it empty
@@ -928,11 +932,12 @@ What it does:
   disconnected/stale/out-of-water were not checked, and an
   enabled CO2/dosing/fan/voice action with nothing picked
   warns instead of silently doing nothing. A picked
-  maintenance sensor, problem sensor or heater switch that
-  is unknown/unavailable is likewise named as not checked
-  in the alert text — never silently treated as off — and
-  a heater switch in that state past the cutoff alerts on
-  its own.
+  maintenance sensor or problem sensor that is
+  unknown/unavailable is likewise named as not checked in
+  the alert text — never silently treated as off — and a
+  heater, CO2, dosing or fan/chiller switch in that state
+  while its cutoff or start/stop condition is met is named
+  as not checked before any action and alerts on its own.
 - **Fail safe** — a reading that is unavailable or unknown never
   triggers an alert and never cuts the heater, and neither
   does an unconfirmed user limit. Missing data is not
@@ -960,7 +965,9 @@ Or import by hand, paste
   converted to the sensor's unit).
 - Monitor offline: readings stale for hours.
 - Light on too long, and PAR too high for a while (needs PAR;
-  models without PAR leave these off).
+  models without PAR leave these off). These only fire when
+  the picked sensor's unit is µmol/s·m² — a Lux sensor never
+  fires a PAR warning.
 - Slide expiry forecast below 14, 7 and 3 days left.
 - Daily report with current readings. It says **all good**
   only when every reading is present, every picked problem

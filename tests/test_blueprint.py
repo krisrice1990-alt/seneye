@@ -540,9 +540,254 @@ class ReauditGroupCBlueprintTest(unittest.TestCase):
             "heater cutoff was not checked",
             # Heater unknown past cutoff alerts on its own,
             # in both problems_text copies.
-            "nothing was confirmed off",
+            "before any cutoff action, so the heater cutoff "
+            "was not checked for it",
         ):
             self.assertIn(text, self.safety)
         self.assertEqual(
-            self.safety.count("nothing was confirmed off"), 2
+            self.safety.count(
+                "before any cutoff action, so the heater cutoff "
+                "was not checked for it"
+            ),
+            2,
         )
+
+
+class Reaudit3BlueprintTest(unittest.TestCase):
+    """Success only when ALL targets confirmed; PAR unit gate.
+
+    Simulated/structure only: no HA runtime, so these pin the
+    template gates that decide the wording, in both
+    problems_text copies where the blueprint duplicates them.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.safety = BLUEPRINT.read_text()
+        cls.safety_doc = yaml.load(cls.safety, Loader=_Loader)
+        cls.sequence = cls.safety_doc["actions"][1]["repeat"]["sequence"]
+        cls.post_wait = next(
+            step["variables"] for step in cls.sequence
+            if "variables" in step
+            and "heater_all_off" in step["variables"]
+        )
+        cls.message = next(
+            step["variables"]["message"] for step in cls.sequence
+            if "variables" in step
+            and "message" in step["variables"]
+            and "sent, not confirmed" in step["variables"]["message"]
+        )
+        cls.bounded_wait = next(
+            step["then"][0]["wait_template"] for step in cls.sequence
+            if "wait_template" in str(step)
+            and "'seconds': 30" in str(step)
+        )
+        cls.problems_copies = [
+            cls.safety_doc["variables"]["problems_text"],
+            cls.sequence[0]["variables"]["problems_text"],
+        ]
+        cls.warnings = WARNINGS.read_text()
+        cls.warnings_doc = yaml.load(cls.warnings, Loader=_Loader)
+        cls.branches = {}
+        for branch in cls.warnings_doc["actions"][0]["choose"]:
+            for condition in branch["conditions"]:
+                if condition.get("condition") == "trigger":
+                    ids = condition["id"]
+                    for trigger_id in (
+                        ids if isinstance(ids, list) else [ids]
+                    ):
+                        cls.branches[trigger_id] = branch
+
+    def test_success_wording_needs_every_target_desired(self):
+        # All-desired means every picked target, counted
+        # against the picked list -- unknown/unavailable and
+        # opposite states both fail it.
+        for key, group in (
+            ("heater_all_off", "heater_switch"),
+            ("co2_all_off", "co2_switch"),
+            ("dosing_all_off", "dosing_switch"),
+        ):
+            tpl = self.post_wait[key]
+            self.assertIn(
+                f"expand({group}) | selectattr('state', 'eq', 'off')"
+                f" | list | length == {group} | unique | list | length",
+                tpl, key,
+            )
+        fan = self.post_wait["fan_all_desired"]
+        for state in ("on", "off"):
+            self.assertIn(
+                "expand(fan_chiller_switch)"
+                f" | selectattr('state', 'eq', '{state}')"
+                " | list | length"
+                " == fan_chiller_switch | unique | list | length",
+                fan,
+            )
+        # Each success sentence sits behind its all-desired
+        # gate, and appears nowhere else.
+        for gate, success in (
+            ("heater_cutoff_needed and heater_all_off",
+             "Heater switch turned off"),
+            ("co2_cutoff_needed and co2_all_off",
+             "CO2 turned off"),
+            ("dosing_pause_needed and dosing_all_off",
+             "Dosing paused"),
+            ("fan_turn_on_needed and fan_all_desired",
+             "Fan/chiller turned on"),
+            ("fan_turn_off_needed and fan_all_desired",
+             "Fan/chiller turned off"),
+        ):
+            self.assertEqual(self.message.count(success), 1, success)
+            gate_at = self.message.index(gate)
+            success_at = self.message.index(success)
+            self.assertLess(gate_at, success_at, success)
+            self.assertLess(success_at - gate_at, 400, success)
+        # The old "none left opposite, so it worked" test is
+        # gone from the whole blueprint.
+        for group in (
+            "heater_switch", "co2_switch", "dosing_switch",
+            "fan_chiller_switch",
+        ):
+            self.assertNotIn(
+                f"expand({group}) | selectattr('state', 'eq', 'on')"
+                " | list | length == 0",
+                self.safety, group,
+            )
+            self.assertNotIn(
+                f"expand({group}) | selectattr('state', 'eq', 'off')"
+                " | list | length == 0",
+                self.safety, group,
+            )
+
+    def test_unknown_after_wait_sent_not_confirmed_named(self):
+        for prefix, group in (
+            ("heater", "heater_switch"),
+            ("co2", "co2_switch"),
+            ("dosing", "dosing_switch"),
+            ("fan", "fan_chiller_switch"),
+        ):
+            flag = self.post_wait[f"{prefix}_unconfirmed"]
+            self.assertIn(
+                f"expand({group}) | selectattr('state', 'in',"
+                " ['unknown', 'unavailable'])",
+                flag, prefix,
+            )
+            names = self.post_wait[f"{prefix}_unconfirmed_names"]
+            self.assertIn(f"for entity in {group}", names, prefix)
+            self.assertIn(
+                "states(entity) in ['unknown', 'unavailable']",
+                names, prefix,
+            )
+            self.assertIn("friendly_name", names, prefix)
+            self.assertIn("join(', ')", names, prefix)
+            # Independent if, not elif behind stuck: a group
+            # with one stuck and one unknown switch reports
+            # both, naming the unknown one.
+            self.assertIn(
+                f"{{% if {prefix}_unconfirmed %}}", self.message
+            )
+            self.assertIn(
+                "sent, not confirmed for ' ~ "
+                f"({prefix}_unconfirmed_names | trim)",
+                self.message, prefix,
+            )
+        # Fan wording names the direction that was sent.
+        self.assertIn(
+            "'on' if fan_turn_on_needed else 'off'", self.message
+        )
+        # The bounded wait waits for all-desired (unknown
+        # keeps waiting to the 30 s timeout), gated on the
+        # actions actually sent this pass.
+        for snippet in (
+            "not heater_cutoff_needed",
+            "not co2_cutoff_needed",
+            "not dosing_pause_needed",
+            "not fan_turn_on_needed",
+            "not fan_turn_off_needed",
+            "heater_switch | unique | list | length",
+            "co2_switch | unique | list | length",
+            "dosing_switch | unique | list | length",
+            "fan_chiller_switch | unique | list | length",
+        ):
+            self.assertIn(snippet, self.bounded_wait)
+
+    def test_pre_action_unknown_not_checked_all_groups(self):
+        # Condition met + a target unknown/unavailable before
+        # any action: a named not-checked note in BOTH
+        # problems_text copies, so it alerts on its own even
+        # when no switch is in the opposite state to act on,
+        # and alongside the action when another switch is.
+        notes = (
+            "before any cutoff action, so the heater cutoff "
+            "was not checked for it",
+            "before any cutoff action, so the CO2 cutoff "
+            "was not checked for it",
+            "before any cutoff action, so the dosing pause "
+            "was not checked for it",
+            "before any fan/chiller action, so the fan/chiller "
+            "was not checked for it",
+        )
+        conditions = (
+            "temp_now > cutoff_now",
+            "enable_co2_cutoff and co2_switch | length > 0",
+            "ph_now < ph_min_now",
+            "enable_dosing_pause and dosing_switch | length > 0",
+            "nh3_now > nh3_max_now",
+            "enable_fan_chiller"
+            " and fan_chiller_switch | length > 0",
+            "temp_now >= fan_start_now"
+            " or temp_now <= fan_stop_now",
+        )
+        for copy in self.problems_copies:
+            for note in notes:
+                self.assertIn(note, copy)
+            for condition in conditions:
+                self.assertIn(condition, copy)
+            # Fan note says which state was not confirmed.
+            self.assertIn(
+                "'on' if temp_now >= fan_start_now else 'off'",
+                copy,
+            )
+        for note in notes:
+            self.assertEqual(self.safety.count(note), 2, note)
+
+    def test_par_branches_gate_on_umol_unit_like_daily(self):
+        # One shared unit check, defined once: the branches
+        # and the daily not-checked list cannot disagree.
+        check = self.warnings_doc["variables"]["par_unit_is_umol"]
+        self.assertIn(
+            "(state_attr(par_sensor, 'unit_of_measurement')"
+            " or '')[:4] == 'µmol'",
+            check,
+        )
+        self.assertEqual(self.warnings.count("[:4]"), 1)
+        for trigger_id, toggle in (
+            ("light_too_long", "enable_light_too_long"),
+            ("par_too_high", "enable_par_too_high"),
+        ):
+            conditions = str(
+                self.branches[trigger_id]["conditions"]
+            )
+            self.assertIn(
+                f"{toggle} and par_unit_is_umol", conditions
+            )
+        daily = self.branches["daily_report"]["sequence"]
+        not_checked = daily[0]["variables"]["not_checked"]
+        self.assertIn("not par_unit_is_umol", not_checked)
+        self.assertIn(
+            "PAR warnings (picked PAR sensor unit is not"
+            " µmol/s·m²)",
+            not_checked,
+        )
+        # Simulated slice check: a real PAR unit passes, a
+        # Lux unit (and missing/empty) never does.
+        for unit, expected in (
+            ("µmol/s·m²", True),
+            ("lx", False),
+            ("", False),
+            (None, False),
+        ):
+            self.assertEqual(
+                (unit or "")[:4] == "µmol", expected, unit
+            )
+        self.assertIn("Lux", self.warnings)
+        self.assertIn("never fires", self.warnings)
