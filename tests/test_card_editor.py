@@ -289,6 +289,48 @@ pickEditor.shadowRoot
     stopPropagation() {} });
 out.demoPick = pickEditor.events[pickEditor.events.length - 1]
   .detail.config;
+// Spectrum graphs: real RGB draws curves, unavailable RGB
+// says so in place, no RGB entities stays clean, and the
+// show_spectrum tick hides them. Editor offers the tick.
+function spectrumCard(config, rgbState) {
+  const c = document.createElement("seneye-light-card");
+  c.setConfig({ type: "custom:seneye-light-card", ...config });
+  const st = {};
+  for (const key of ["par", "lux", "kelvin", "light"]) {
+    st[`sensor.reef_${key}`] = { state: "1", attributes: {} };
+  }
+  if (rgbState !== null) {
+    for (const key of ["light_red", "light_green", "light_blue"]) {
+      st[`sensor.reef_${key}`] = { state: rgbState, attributes: {} };
+    }
+  }
+  c.hass = { language: "en", states: st };
+  return c.shadowRoot.innerHTML;
+}
+const rgbEntities = { par: "sensor.reef_par", lux: "sensor.reef_lux",
+  kelvin: "sensor.reef_kelvin", light: "sensor.reef_light",
+  light_red: "sensor.reef_light_red",
+  light_green: "sensor.reef_light_green",
+  light_blue: "sensor.reef_light_blue" };
+out.spectrum = {
+  real: spectrumCard({ entities: rgbEntities }, "50")
+    .includes("PAR spectrum"),
+  realCurve: spectrumCard({ entities: rgbEntities }, "50")
+    .includes("spectrum curve"),
+  unavailable: spectrumCard({ entities: rgbEntities }, "unavailable")
+    .includes("No spectrum data yet"),
+  none: spectrumCard({ entities: { par: "sensor.reef_par" } }, null)
+    .includes("spectrum"),
+  hidden: spectrumCard(
+    { entities: rgbEntities, show_spectrum: false }, "50")
+    .includes("PAR spectrum"),
+  editorTick: (() => {
+    const e = document.createElement("seneye-light-card-editor");
+    e.hass = hass;
+    e.setConfig({ type: "custom:seneye-light-card" });
+    return e.shadowRoot.innerHTML.includes('id="show_spectrum"');
+  })(),
+};
 // No ha-entity-picker loaded: native selects still offer a
 // place to enter every entity, and picking saves + demo off.
 registry.delete("ha-entity-picker");
@@ -505,7 +547,16 @@ class CardEditorTests(unittest.TestCase):
         )
         self.assertEqual(
             self.out["existing"]["ph"], "sensor.reef_ph")
+    def test_spectrum_graphs(self):
+        spec = self.out["spectrum"]
+        self.assertTrue(spec["real"])
+        self.assertTrue(spec["realCurve"])
+        self.assertTrue(spec["unavailable"])
+        self.assertFalse(spec["none"])
+        self.assertFalse(spec["hidden"])
+        self.assertTrue(spec["editorTick"])
 
 
 if __name__ == "__main__":
     unittest.main()
+

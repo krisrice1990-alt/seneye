@@ -418,9 +418,15 @@ def _reading_cards(
 
 
 def _spectrum_cards(
-    device: dict, settings: DashboardSettings
+    device: dict,
+    settings: DashboardSettings,
+    include_history: bool = True,
 ) -> list[dict]:
     """Spectrum curve picture + R/G/B history, when present.
+
+    ``include_history=False`` returns just the curve picture
+    cards (the card dashboard form already adds the R/G/B
+    history graphs itself, so it must not get them twice).
 
     The curve is an image entity (HA's markdown card strips
     inline SVG and history-graph cannot draw a wavelength
@@ -498,7 +504,7 @@ def _spectrum_cards(
             }
         )
     rgb = [key for key in SPECTRUM_KEYS if key in entities]
-    if rgb:
+    if rgb and include_history:
         cards.append(
             {
                 "type": "history-graph",
@@ -530,7 +536,7 @@ def _spectrum_cards(
             }
         )
     lux_rgb = [key for key in LUX_SPECTRUM_KEYS if key in entities]
-    if lux_rgb:
+    if lux_rgb and include_history:
         cards.append(
             {
                 "type": "history-graph",
@@ -1213,7 +1219,11 @@ def _card_views(
     or the compact strip. Built-in history graphs stay below for the shown
     readings (plain titled graphs — the card already shows the
     current values, so no header tile) plus the spectrum RGB
-    history. Gauges/countdown extras still sit on top when
+    history. The spectrum curve picture cards sit right after
+    the top cards too (tester report 2026-12-22: in-card
+    curves alone read as "missing spectrum graphs" — they sit
+    below the light tiles, off the first screen). Gauges/
+    countdown extras still sit on top when
     picked; the conditional banner card is not duplicated, the
     card has its own alert strip. Card order picks the graph
     order below the card.
@@ -1272,9 +1282,21 @@ def _card_views(
         countdown = _slide_countdown_card(device, settings)
         if countdown is not None:
             extras.append(countdown)
+        # Compact strip stays spectrum-free unless Big
+        # spectrum is picked (same rule as the Compact form).
+        spectrum_curves = (
+            _spectrum_cards(device, settings, include_history=False)
+            if settings.shows("spectrum")
+            and not (
+                settings.card_set == "compact"
+                and not settings.big_spectrum
+            )
+            else []
+        )
         cards = (
             extras
             + _card_set_cards(device, settings)
+            + spectrum_curves
             + below
             + _long_term_stats_cards(device, READING_TITLES, settings)
         )

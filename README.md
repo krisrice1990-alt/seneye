@@ -477,7 +477,13 @@ posts your login anywhere except Seneye's own hosts. You get:
 
 - **Light red / Light green / Light blue** sensors (%)
 - A **Light spectrum** curve picture near the top of the
-  dashboard (400–700 nm), plus a 24-hour RGB history graph.
+  dashboard (400–700 nm) in every dashboard form, plus a
+  24-hour RGB history graph. The full and light cards also
+  draw the curves in-card; if spectrum data has not landed
+  yet the card says "No spectrum data yet" in place of the
+  curve instead of hiding it. Hand-made cards can turn the
+  in-card curves off with the editor's **Spectrum graphs**
+  tick (or `show_spectrum: false` in YAML).
   seneye.me draws the same colour percentages two ways, and
   so does this: the PAR curve is the two-peak photosynthesis
   shape (blue and red peaks, green dip), the Lux curve is

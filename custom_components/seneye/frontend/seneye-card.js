@@ -28,6 +28,8 @@
  *     light_red / light_green / light_blue        (PAR spectrum)
  *     lux_light_red / lux_light_green / lux_light_blue
  *   show_alert: true           (out-of-range strip, default on)
+ *   show_spectrum: true        (spectrum curves, default on;
+ *                               full + light cards)
  *   demo: true                 (sample data, no entities needed)
  *   Customization (all optional, defaults clean):
  *   readings: [temperature, ph, o2]  pick + order of tiles
@@ -277,6 +279,7 @@ const I18N = {
     out_of_range: "Out of safe range", low: "low", high: "high",
     safe_min: "safe min", safe_max: "safe max",
     par_spectrum: "PAR spectrum", lux_spectrum: "Lux spectrum",
+    no_spectrum_data: "No spectrum data yet",
     slide_life: "Slide life", days_left: "days left",
     day_left: "day left", maintenance: "Maintenance", on: "on",
     off: "off", activate_slide: "Activate slide",
@@ -807,9 +810,22 @@ class SeneyeBaseCard extends HTMLElement {
 
   _spectrum(prefix, kind, title) {
     const rgb = {};
+    const configured = !!this._config.demo ||
+      ["red", "green", "blue"].some(
+        (channel) => this._config.entities?.[`${prefix}${channel}`]);
     for (const channel of ["red", "green", "blue"]) {
       const state = this._state(`${prefix}${channel}`);
-      if (!state || state.value === null) return "";
+      if (!state || state.value === null) {
+        // Spectrum entities are set up but have no data yet
+        // (website fetch pending/unavailable): say so in place
+        // instead of the graph silently vanishing. No entities
+        // configured at all stays clean — nothing was asked for.
+        return configured
+          ? `<figure class="curve"><figcaption>${esc(title)}</figcaption>
+             <p class="curve-empty">${esc(this._t("no_spectrum_data"))}</p>
+             </figure>`
+          : "";
+      }
       rgb[channel] = state.value;
     }
     return curveSvg(rgb, kind, title);
@@ -1002,8 +1018,9 @@ class SeneyeBaseCard extends HTMLElement {
         ? tileRows.map(cell).join("") : "";
     const lightTiles = (kind === "full" || kind === "light") && !picked
       ? LIGHT.map(cell).join("") : "";
-    const curves = kind === "light" ||
-        (kind === "full" && layout !== "compact")
+    const curves = config.show_spectrum !== false &&
+        (kind === "light" ||
+        (kind === "full" && layout !== "compact"))
       ? this._spectrum("light_", "par", this._t("par_spectrum")) +
         this._spectrum("lux_light_", "lux", this._t("lux_spectrum"))
       : "";
@@ -1100,6 +1117,7 @@ class SeneyeBaseCard extends HTMLElement {
         border: 1px solid var(--accent); background: rgba(127,127,127,.07); }
       .history-head { display: flex; justify-content: space-between;
         align-items: center; gap: 10px; flex-wrap: wrap; }
+      .curve-empty { opacity: .75; margin: 8px 0 4px; }
       .curves { display: grid; gap: 12px; margin-top: 10px;
         grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
       figure.curve { margin: 0; padding: 10px 8px 2px; border-radius: 16px;
@@ -1430,6 +1448,7 @@ class SeneyeCardEditor extends HTMLElement {
     const defaults = {
       tile_size: "medium", look: "tiles", theme: "auto", preset: "reef",
       layout: "full", show_alert: true, show_buttons: true,
+      show_spectrum: true,
       language: "en", reading: "temperature",
       demo: false,
     };
@@ -1491,6 +1510,7 @@ class SeneyeCardEditor extends HTMLElement {
     const showFeed = ["full", "status"].includes(kind);
     const showAlert = ["full", "readings", "status", "compact"]
       .includes(kind);
+    const showSpectrum = ["full", "light"].includes(kind);
     const select = (id, label, options, value) => `
       <label for="${id}">${label}</label>
       <select id="${id}">${options.map(([v, text]) =>
@@ -1625,6 +1645,9 @@ class SeneyeCardEditor extends HTMLElement {
       ${showAlert ? `<label><input id="show_alert" type="checkbox"
         ${c.show_alert !== false ? "checked" : ""}>
         Out-of-range alert strip</label>` : ""}
+      ${showSpectrum ? `<label><input id="show_spectrum" type="checkbox"
+        ${c.show_spectrum !== false ? "checked" : ""}>
+        Spectrum graphs (PAR / Lux curves)</label>` : ""}
       ${showFeed ? `<label><input id="show_buttons" type="checkbox"
         ${c.show_buttons !== false ? "checked" : ""}>
         Maintenance / activate slide / feed buttons</label>` : ""}
@@ -1660,6 +1683,8 @@ class SeneyeCardEditor extends HTMLElement {
       this._changed({ show_alert: e.target.checked }));
     on("show_buttons", "change", (e) =>
       this._changed({ show_buttons: e.target.checked }));
+    on("show_spectrum", "change", (e) =>
+      this._changed({ show_spectrum: e.target.checked }));
     on("demo", "change", (e) => {
       this._changed({ demo: e.target.checked });
       // Leaving demo: fill real entities straight away.

@@ -1446,8 +1446,11 @@ class DashboardTests(unittest.TestCase):
         ):
             self.assertIn(key, entities)
         self.assertNotIn("spectrum_curve", entities)
-        # History graphs stay below the card, plain titled.
-        graphs = cards[1:]
+        # Spectrum curve picture right after the card, then
+        # history graphs below, plain titled.
+        self.assertEqual(cards[1]["type"], "picture-entity")
+        self.assertEqual(cards[1]["name"], "Light spectrum")
+        graphs = cards[2:]
         self.assertTrue(
             all(c["type"] == "history-graph" for c in graphs)
         )
@@ -2537,6 +2540,51 @@ class DashboardTests(unittest.TestCase):
             self._settings(dashboard_big_spectrum="on"),
         )
         self.assertEqual(len(self._cards(config)), 9)
+
+    def test_dashboard_card_form_spectrum_graphs(self):
+        # Tester 2026-12-22: "missing the spectrum graphs" on
+        # the default card dashboard — curve picture cards were
+        # only in the other forms, RGB history alone here.
+        devices = self._full_devices()[:1]
+        entities = devices[0]["entities"]
+        for key in dashboard_mod.LUX_SPECTRUM_KEYS:
+            entities[key] = f"sensor.reef_{key}"
+        entities["lux_spectrum_curve"] = "image.reef_lux_spectrum_curve"
+        entities["spectrum_curve"] = "image.reef_spectrum_curve"
+        for form in ("card", "card_set"):
+            config = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices,
+                self._settings(dashboard_form=form),
+            )
+            cards = config["views"][0]["cards"]
+            pictures = [
+                c for c in cards if c["type"] == "picture-entity"
+            ]
+            self.assertEqual(
+                [c["name"] for c in pictures],
+                ["Light spectrum", "Lux spectrum"], form,
+            )
+            # RGB history once each, never duplicated by the
+            # curve cards.
+            titles = [
+                c.get("title") for c in cards
+                if c["type"] == "history-graph"
+            ]
+            self.assertEqual(titles.count("Light spectrum RGB"), 1)
+            self.assertEqual(titles.count("Lux spectrum RGB"), 1)
+        # Spectrum unticked: no curve pictures, no RGB history.
+        shown = [
+            key for key in const.DASHBOARD_CARD_KEYS
+            if key != "spectrum"
+        ]
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", devices,
+            self._settings(
+                dashboard_form="card", dashboard_cards=shown),
+        )
+        text = str(config)
+        self.assertNotIn("spectrum_curve", text)
+        self.assertNotIn("Light spectrum RGB", text)
 
     def test_options_flow_saves_dashboard_toggles(self):
         entry = FakeEntry(options={})
