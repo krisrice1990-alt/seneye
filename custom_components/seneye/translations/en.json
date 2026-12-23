@@ -143,7 +143,7 @@
           "temperature_unit": "Unit for the temperature reading. Seneye reports Celsius; Fahrenheit converts the value.",
           "nh4_unit": "Unit for ammonium (NH4). Seneye sends ppb; pick ppm to divide by 1000 so NH4 reads 1:1 with NH3.",
           "nh4_decimals": "Decimal places for the NH4 reading in ppb, for example 2 shows 52.12 ppb. In ppm mode three more places are added, so 2 shows 0.05212 ppm. The reading itself is rounded, so cards show the same number.",
-          "spectrum": "Red/green/blue light spectrum and the spectrum curve, from the seneye.me website (the official API sends no colour data). On by default for tanks reporting PAR or lux. This uses the website login and may break if Seneye changes the site; your other readings are never affected. Pick Off to never log in to the website.",
+          "spectrum": "Red/green/blue light spectrum bars from the seneye.me website (the official API sends no colour data), titled PAR or Lux by the widget that supplied them. On by default for tanks reporting PAR or lux (Home/Pond: lux only). This uses the website login and may break if Seneye changes the site; your other readings are never affected. Pick Off to never log in to the website.",
           "dashboard_readings": "Tick the reading tiles the card shows, in the order you tick them. Unticking hides the tile only; the sensor and its history graph below the card stay. Spectrum curves follow the Light spectrum card tick in Dashboard."
         }
       },

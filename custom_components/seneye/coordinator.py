@@ -37,7 +37,12 @@ from .api import (
     scrub_secrets,
 )
 from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
-from .web import SeneyeWebClient, SeneyeWebError, SpectrumReading
+from .web import (
+    SeneyeWebClient,
+    SeneyeWebError,
+    SpectrumReading,
+    spectrum_is_fresh,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,10 +90,6 @@ def _device_snapshot(device: SeneyeDevice) -> dict[str, Any]:
         },
     }
 
-
-def _reading_curr(device: SeneyeDevice, key: str) -> float | None:
-    reading = device.readings.get(key)
-    return reading.curr if reading is not None else None
 
 
 class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
@@ -187,6 +188,19 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                     if getattr(reading, "lux_reading", None)
                     is not None
                 ),
+                # Which widget each tank's spectrum came from:
+                # PAR bars only ever come from the PAR widget,
+                # Lux bars only from the LUX widget.
+                "sources": sorted(
+                    str(getattr(reading, "source", "unknown"))
+                    for reading in self.spectrum.values()
+                ),
+                "measured_at": sorted(
+                    reading.measured_at.isoformat()
+                    for reading in self.spectrum.values()
+                    if getattr(reading, "measured_at", None)
+                    is not None
+                ),
                 "last_success_time": (
                     self.spectrum_last_success.isoformat()
                     if self.spectrum_last_success is not None
@@ -259,6 +273,46 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
 
     # -- Light spectrum (website, fully isolated from core) ------
 
+    @staticmethod
+    def _spectrum_eligible(device: SeneyeDevice) -> bool:
+        """Whether this tank may currently show spectrum at all.
+
+        Model sets: Reef reports PAR/Lux, Home/Pond spectrum
+        is Lux only (a PAR reading key on a Home/Pond never
+        makes it eligible). A known disconnected / out-of-
+        water / stale monitor's spectrum is not current data.
+        """
+        if (
+            device.disconnected is True
+            or device.out_of_water is True
+            or device.is_stale() is True
+        ):
+            return False
+        if device.type_code in ("1", "2"):  # Home / Pond
+            return "lux" in device.readings
+        return "par" in device.readings or "lux" in device.readings
+
+    def _prune_spectrum(
+        self, devices: dict[str, SeneyeDevice]
+    ) -> None:
+        """Drop spectrum for tanks no longer eligible.
+
+        Old RGB must not linger when a tank disconnects, goes
+        stale, loses its light readings, or leaves the
+        account: the sensors/image go unavailable instead of
+        showing the last point as current. A point that has
+        aged out of the fresh window is dropped the same way.
+        """
+        if not self.spectrum:
+            return
+        self.spectrum = {
+            device_id: reading
+            for device_id, reading in self.spectrum.items()
+            if device_id in devices
+            and self._spectrum_eligible(devices[device_id])
+            and spectrum_is_fresh(reading)
+        }
+
     def _maybe_schedule_spectrum(
         self, devices: dict[str, SeneyeDevice]
     ) -> None:
@@ -268,7 +322,11 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         logged and the spectrum sensors go unavailable.
         """
         try:
+            # Clear first, even when no fetch will run: an
+            # ineligible tank's old spectrum is not current.
+            self._prune_spectrum(devices)
             if not self.spectrum_enabled or self.web_client is None:
+                self.spectrum = {}
                 return
             if self._spectrum_task is not None and not (
                 self._spectrum_task.done()
@@ -280,17 +338,17 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                 and now < self._spectrum_next_attempt
             ):
                 return
+            # Identity + model only: boards are matched to
+            # tanks by name/id, never by value similarity.
             eligible = [
                 {
                     "device_id": device.device_id,
                     "name": device.description,
-                    "par": _reading_curr(device, "par"),
-                    "lux": _reading_curr(device, "lux"),
-                    "kelvin": _reading_curr(device, "kelvin"),
+                    "model": device.model,
+                    "type_code": device.type_code,
                 }
                 for device in devices.values()
-                if "par" in device.readings
-                or "lux" in device.readings
+                if self._spectrum_eligible(device)
             ]
             if not eligible:
                 return
@@ -339,9 +397,15 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             self._notify_listeners()
             return
         self._spectrum_failures = 0
+        self.spectrum_last_success = datetime.now(timezone.utc)
+        for reading in spectrum.values():
+            if getattr(reading, "fetched_at", None) is None:
+                reading.fetched_at = self.spectrum_last_success
+            lux = getattr(reading, "lux_reading", None)
+            if lux is not None and lux.fetched_at is None:
+                lux.fetched_at = self.spectrum_last_success
         self.spectrum = spectrum
         self.spectrum_last_error = None
-        self.spectrum_last_success = datetime.now(timezone.utc)
         self._spectrum_next_attempt = (
             self.spectrum_last_success + _SPECTRUM_INTERVAL
         )

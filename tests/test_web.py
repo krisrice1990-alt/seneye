@@ -8,18 +8,22 @@ init widget list, widget-rest points {x,y,r,g,b} and Kelvin
 
 import asyncio
 import json
+import time
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from tests._load import load
 
 api = load("api")
 web = load("web")
 
+# Shell board anchors carry the tank name (identity).
 SHELL = (
     "<html><body><div id='app'></div>"
-    "<a href='#p=111'>Reef</a><a href='#p=222'>Home</a>"
+    "<a href='#p=111'>Reef 6 Foot</a><a href='#p=222'>Home Tank</a>"
     "<script>var u='dashboard/board/init';</script></body></html>"
 )
+NOW = int(time.time())
 LOGIN_FORM = (
     "<html><form method='post' "
     "action='https://accounts.seneye.com/module.php/core/"
@@ -49,8 +53,8 @@ BOARD_INIT = json.dumps(
 PAR_POINTS = json.dumps(
     {
         "d": [
-            {"x": 1000, "y": 0, "r": 0, "g": 100, "b": 100},
-            {"x": 2000, "y": 42, "r": 50, "g": 85, "b": 100},
+            {"x": NOW - 1800, "y": 0, "r": 0, "g": 100, "b": 100},
+            {"x": NOW - 60, "y": 42, "r": 50, "g": 85, "b": 100},
         ],
         "o": {},
         "e": {},
@@ -58,11 +62,11 @@ PAR_POINTS = json.dumps(
     }
 )
 KELVIN_POINTS = json.dumps(
-    {"d": [{"x": 2000, "y": 11333, "c": "c5d6ff"}]}
+    {"d": [{"x": NOW - 60, "y": 11333, "c": "c5d6ff"}]}
 )
 # LUX widget carries its own r/g/b, distinct from PAR's.
 LUX_POINTS = json.dumps(
-    {"d": [{"x": 2000, "y": 900, "r": 20, "g": 40, "b": 60}]}
+    {"d": [{"x": NOW - 60, "y": 900, "r": 20, "g": 40, "b": 60}]}
 )
 
 
@@ -146,9 +150,8 @@ DEVICES = [
     {
         "device_id": "1",
         "name": "Reef 6 Foot",
-        "par": 42,
-        "lux": 900,
-        "kelvin": 11333,
+        "model": "Seneye Reef",
+        "type_code": "3",
     }
 ]
 
@@ -190,94 +193,198 @@ class WebParsingTests(unittest.TestCase):
             (50, 85, 100),
         )
         self.assertEqual(reading.source_value, 42)
-        kelvin, colour = web.parse_kelvin_point(
+        kelvin, colour, kelvin_at = web.parse_kelvin_point(
             json.loads(KELVIN_POINTS)
         )
         self.assertEqual(kelvin, 11333)
         self.assertEqual(colour, "#c5d6ff")
-        # Out-of-range / missing channels are rejected, not faked.
-        self.assertIsNone(
-            web.parse_spectrum_point(
-                {"d": [{"x": 1, "y": 1, "r": 150, "g": 1, "b": 1}]},
-                "par",
-            )
-        )
+        self.assertIsNotNone(kelvin_at)
         self.assertIsNone(web.parse_spectrum_point({"d": []}, "par"))
 
-    def test_assign_boards_never_guesses(self):
+    def test_assign_boards_identity_only_never_guesses(self):
         reading = web.SpectrumReading(
             red=50, green=85, blue=100,
             source="par", source_value=42, kelvin_value=11333,
         )
+        devices = DEVICES + [
+            {"device_id": "2", "name": "Other", "type_code": "3"}
+        ]
+        # Exact value match alone never assigns: two tanks
+        # under the same light match each other's values.
         board = web._Board(board_id="111")
-        # Value match assigns to the right tank among two.
-        devices = DEVICES + [
-            {"device_id": "2", "name": "Other", "par": 3,
-             "lux": 10, "kelvin": 6000}
-        ]
-        assigned = web.assign_boards([(board, reading)], devices)
-        self.assertEqual(list(assigned), ["1"])
-        # No evidence with two tanks: unassigned, not guessed.
-        reading2 = web.SpectrumReading(
-            red=1, green=2, blue=3, source="par", source_value=999
-        )
         self.assertEqual(
-            web.assign_boards([(board, reading2)], devices), {}
+            web.assign_boards([(board, reading)], devices), {}
         )
-        # One tank, one board: assigned.
-        assigned = web.assign_boards([(board, reading2)], DEVICES)
-        self.assertEqual(list(assigned), ["1"])
-
-    def test_assign_boards_ties_and_weak_matches_unassigned(self):
-        # Two dark tanks, two dark boards: identical scores.
-        # Assigning either pairing would be a guess.
-        dark_devices = [
-            {"device_id": "1", "name": "A", "par": 0, "kelvin": 0},
-            {"device_id": "2", "name": "B", "par": 0, "kelvin": 0},
-        ]
-        dark = web.SpectrumReading(
-            red=0, green=100, blue=100,
-            source="par", source_value=0, kelvin_value=0,
-        )
-        boards = [
-            (web._Board(board_id="111"), dark),
-            (web._Board(board_id="222"), dark),
-        ]
-        self.assertEqual(web.assign_boards(boards, dark_devices), {})
-        # Weak-only evidence (PAR 25% off, nothing else) with a
-        # clear margin still does not assign.
-        weak = web.SpectrumReading(
-            red=1, green=2, blue=3, source="par", source_value=75
-        )
-        devices = [
-            {"device_id": "1", "name": "A", "par": 100},
-            {"device_id": "2", "name": "B", "par": 3},
-        ]
+        # One tank, one board, no identity: still no blind
+        # assignment (the board could be another device).
         self.assertEqual(
-            web.assign_boards([(web._Board(board_id="1"), weak)],
-                              devices),
-            {},
+            web.assign_boards([(board, reading)], DEVICES), {}
         )
-        # A device-id hint assigns even in the dark-tie case.
-        hinted = web._Board(board_id="111", hints={"2"})
-        assigned = web.assign_boards(
-            [(hinted, dark)], dark_devices
-        )
+        # Shell tank name exactly matching one device assigns.
+        named = web._Board(board_id="111", name="Reef 6 Foot")
+        assigned = web.assign_boards([(named, reading)], devices)
+        self.assertEqual(list(assigned), ["1"])
+        # Board id equal to a device id assigns.
+        by_id = web._Board(board_id="2")
+        assigned = web.assign_boards([(by_id, reading)], devices)
         self.assertEqual(list(assigned), ["2"])
-        # Clear value match still assigns (exact PAR + Kelvin
-        # vs a tank that matches neither).
-        clear = web.SpectrumReading(
-            red=50, green=85, blue=100,
-            source="par", source_value=42, kelvin_value=11333,
+        # Explicit identity field on a widget assigns.
+        widget = web._Widget(
+            entity_id="10", title="PAR", kind="par",
+            identity_ids={"2"},
         )
-        devices = DEVICES + [
-            {"device_id": "2", "name": "Other", "par": 3,
-             "lux": 10, "kelvin": 6000}
+        hinted = web._Board(board_id="999", widgets=[widget])
+        assigned = web.assign_boards([(hinted, reading)], devices)
+        self.assertEqual(list(assigned), ["2"])
+        # A generic widget "name" is its title, not identity:
+        # a tank named PAR must not claim every PAR widget.
+        widgets = web.parse_board_widgets(
+            [{"entity_id": 10, "title": "PAR", "name": "PAR"}]
+        )
+        self.assertEqual(widgets[0].identity_names, set())
+        par_tank = [{"device_id": "9", "name": "PAR"}]
+        board = web._Board(board_id="111", widgets=widgets)
+        self.assertEqual(
+            web.assign_boards([(board, reading)], par_tank), {}
+        )
+
+    def test_assign_boards_ambiguous_identity_unassigned(self):
+        reading = web.SpectrumReading(
+            red=1, green=2, blue=3, source="lux", source_value=10
+        )
+        # Duplicate tank names: a name match is ambiguous.
+        twins = [
+            {"device_id": "1", "name": "Tank"},
+            {"device_id": "2", "name": "Tank"},
         ]
-        assigned = web.assign_boards(
-            [(web._Board(board_id="111"), clear)], devices
+        named = web._Board(board_id="111", name="Tank")
+        self.assertEqual(
+            web.assign_boards([(named, reading)], twins), {}
         )
+        # Two boards claiming one tank by name: neither wins.
+        devices = DEVICES
+        boards = [
+            (web._Board(board_id="111", name="Reef 6 Foot"), reading),
+            (web._Board(board_id="222", name="Reef 6 Foot"), reading),
+        ]
+        self.assertEqual(web.assign_boards(boards, devices), {})
+        # Id and name identity pointing at different tanks
+        # is ambiguous: neither gets the spectrum.
+        conflict = web._Board(
+            board_id="2", name="Reef 6 Foot"
+        )
+        devices2 = DEVICES + [
+            {"device_id": "2", "name": "Other", "type_code": "3"}
+        ]
+        self.assertEqual(
+            web.assign_boards([(conflict, reading)], devices2), {}
+        )
+        # An id claim beats a name claim for the same tank.
+        boards = [
+            (web._Board(board_id="1"), reading),
+            (web._Board(board_id="222", name="Reef 6 Foot"), reading),
+        ]
+        assigned = web.assign_boards(boards, devices)
         self.assertEqual(list(assigned), ["1"])
+        self.assertIs(assigned["1"], reading)
+
+    def test_assign_boards_model_sets(self):
+        # Home/Pond: Lux spectrum only. Both widgets -> the
+        # Lux point is the one spectrum; PAR-only -> nothing.
+        both = web.SpectrumReading(
+            red=50, green=85, blue=100, source="par",
+            lux_reading=web.SpectrumReading(
+                red=20, green=40, blue=60, source="lux"
+            ),
+        )
+        home = [{
+            "device_id": "1", "name": "Home Tank", "type_code": "1",
+        }]
+        board = web._Board(board_id="111", name="Home Tank")
+        assigned = web.assign_boards([(board, both)], home)
+        self.assertEqual(assigned["1"].source, "lux")
+        self.assertEqual(
+            (assigned["1"].red, assigned["1"].green,
+             assigned["1"].blue),
+            (20, 40, 60),
+        )
+        self.assertIsNone(assigned["1"].lux_reading)
+        par_only = web.SpectrumReading(
+            red=50, green=85, blue=100, source="par"
+        )
+        self.assertEqual(
+            web.assign_boards([(board, par_only)], home), {}
+        )
+        # Reef keeps PAR primary + distinct Lux beside it.
+        assigned = web.assign_boards(
+            [(web._Board(board_id="111", name="Reef 6 Foot"), both)],
+            DEVICES,
+        )
+        self.assertEqual(assigned["1"].source, "par")
+        self.assertEqual(assigned["1"].lux_reading.source, "lux")
+
+    def test_shell_board_names(self):
+        self.assertEqual(
+            web.parse_shell_boards(SHELL),
+            [("111", "Reef 6 Foot"), ("222", "Home Tank")],
+        )
+        # No anchor text: id with no name, never a guessed one.
+        self.assertEqual(
+            web.parse_shell_boards("<a href='#p=111'></a>"),
+            [("111", None)],
+        )
+
+    def test_spectrum_point_fresh_partial_exact(self):
+        now = datetime.now(timezone.utc)
+        epoch = int(now.timestamp())
+        # Partial channels: reported ones show, missing is None.
+        reading = web.parse_spectrum_point(
+            {"d": [{"x": epoch, "y": 10, "r": 50.6, "b": 120}]},
+            "lux", now=now,
+        )
+        self.assertEqual(reading.source, "lux")
+        self.assertEqual(reading.red, 50.6)  # exact, unrounded
+        self.assertIsNone(reading.green)  # not reported
+        self.assertEqual(reading.blue, 120)  # >100 as reported
+        # Stale, undated and far-future points are not current.
+        for point in (
+            {"x": epoch - 3 * 3600, "r": 1, "g": 2, "b": 3},
+            {"r": 1, "g": 2, "b": 3},
+            {"x": epoch + 3600, "r": 1, "g": 2, "b": 3},
+        ):
+            self.assertIsNone(
+                web.parse_spectrum_point(
+                    {"d": [point]}, "par", now=now
+                ),
+                point,
+            )
+        # A future point does not hide an older fresh point.
+        reading = web.parse_spectrum_point(
+            {"d": [
+                {"x": epoch + 3600, "r": 9, "g": 9, "b": 9},
+                {"x": epoch - 60, "r": 1, "g": 2, "b": 3},
+            ]},
+            "par", now=now,
+        )
+        self.assertEqual(reading.red, 1)
+        # Kelvin obeys the same freshness window.
+        kelvin, colour, _at = web.parse_kelvin_point(
+            {"d": [{"x": epoch - 3 * 3600, "y": 6500,
+                    "c": "ffffff"}]},
+            now=now,
+        )
+        self.assertEqual((kelvin, colour), (None, None))
+        # Freshness helper: undated is never fresh.
+        self.assertFalse(web.spectrum_is_fresh(
+            web.SpectrumReading(red=1, green=2, blue=3), now
+        ))
+        self.assertTrue(web.spectrum_is_fresh(
+            web.SpectrumReading(
+                red=1, green=2, blue=3,
+                measured_at=now - timedelta(minutes=30),
+            ),
+            now,
+        ))
 
     def test_spectrum_svg_bars(self):
         # Tester 2026-12-22, R50 G100 B83: "The graph is just
@@ -311,6 +418,22 @@ class WebParsingTests(unittest.TestCase):
         self.assertIn('height="248.0"', text)
         self.assertIn('height="0.0"', text)
         self.assertFalse(hasattr(web, "spectrum_curve_points"))
+        # Exact numbers: 50.6 labels 50.6 (never rounded to
+        # 51); >100 rescales the axis so bar and label agree;
+        # a missing channel shows as not reported beside the
+        # real channels.
+        text = web.spectrum_svg(
+            web.SpectrumReading(
+                red=50.6, green=None, blue=120, source="lux",
+                measured_at=datetime.now(timezone.utc),
+            ),
+            "Lux spectrum",
+        ).decode()
+        self.assertIn(">R 50.6%</text>", text)
+        self.assertIn(">B 120%</text>", text)
+        self.assertIn(">G not reported</text>", text)
+        self.assertIn(">120</text>", text)  # rescaled axis
+        self.assertIn("measured ", text)
 
 class WebClientTests(unittest.TestCase):
     def test_saml_login_and_fetch(self):
@@ -392,9 +515,10 @@ class WebClientTests(unittest.TestCase):
         self.assertEqual(reading.source, "lux")
         self.assertIsNone(reading.lux_reading)
 
-    def test_assign_boards_lux_value_scores(self):
-        # PAR matches neither tank; the distinct LUX value
-        # matching one tank is real evidence for that tank.
+    def test_lux_reading_never_assigned_by_value(self):
+        # The distinct LUX value matching a tank is not
+        # identity evidence; only the board name assigns, and
+        # then PAR and Lux stay separate, each from its widget.
         reading = web.SpectrumReading(
             red=50, green=85, blue=100,
             source="par", source_value=999,
@@ -404,13 +528,22 @@ class WebClientTests(unittest.TestCase):
             ),
         )
         devices = DEVICES + [
-            {"device_id": "2", "name": "Other", "par": 3,
-             "lux": 10, "kelvin": 6000}
+            {"device_id": "2", "name": "Other", "type_code": "3"}
         ]
+        self.assertEqual(
+            web.assign_boards(
+                [(web._Board(board_id="111"), reading)], devices
+            ),
+            {},
+        )
         assigned = web.assign_boards(
-            [(web._Board(board_id="111"), reading)], devices
+            [(web._Board(board_id="111", name="Reef 6 Foot"),
+              reading)],
+            devices,
         )
         self.assertEqual(list(assigned), ["1"])
+        self.assertEqual(assigned["1"].red, 50)
+        self.assertEqual(assigned["1"].lux_reading.red, 20)
 
     def test_widget_failure_relogins_once_then_raises(self):
         session = FakeSession(fail_widgets=True)

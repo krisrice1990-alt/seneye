@@ -320,7 +320,11 @@ function spectrumCard(config, rgbState) {
     for (const key of ["light_red", "light_green", "light_blue"]) {
       const v = typeof rgbState === "object"
         ? rgbState[key] : rgbState;
-      st[`sensor.reef_${key}`] = { state: v, attributes: {} };
+      st[`sensor.reef_${key}`] = { state: v, attributes: {
+        widget: "par",
+        measured_at: new Date(Date.now() - 12 * 60000)
+          .toISOString(),
+      } };
     }
   }
   c.hass = { language: "en", states: st };
@@ -370,6 +374,57 @@ out.spectrum = {
     return e.shadowRoot.innerHTML.includes('id="show_spectrum"');
   })(),
 };
+// Group 4: title from source widget, partial/exact bars,
+// measured age. Lux-only data is never titled PAR.
+out.spectrumSource = (() => {
+  function card(rgb, widget, extraEntities, extraStates) {
+    const c = document.createElement("seneye-light-card");
+    c.setConfig({ type: "custom:seneye-light-card",
+      entities: { ...rgbEntities, ...(extraEntities || {}) } });
+    const st = {};
+    for (const key of ["par", "lux", "kelvin"]) {
+      st[`sensor.reef_${key}`] = { state: "1", attributes: {} };
+    }
+    for (const [key, v] of Object.entries(rgb)) {
+      st[`sensor.reef_${key}`] = { state: v, attributes: {
+        widget,
+        measured_at: new Date(Date.now() - 12 * 60000)
+          .toISOString(),
+      } };
+    }
+    Object.assign(st, extraStates || {});
+    c.hass = { language: "en", states: st };
+    return c.shadowRoot.innerHTML;
+  }
+  const luxOnly = card(
+    { light_red: "20", light_green: "40", light_blue: "60" },
+    "lux");
+  const partial = card(
+    { light_red: "50.6", light_green: "unavailable",
+      light_blue: "120" }, "par");
+  const noWidget = (() => {
+    const c = document.createElement("seneye-light-card");
+    c.setConfig({ type: "custom:seneye-light-card",
+      entities: rgbEntities });
+    const st = {};
+    for (const key of ["light_red", "light_green", "light_blue"]) {
+      st[`sensor.reef_${key}`] = { state: "50", attributes: {} };
+    }
+    c.hass = { language: "en", states: st };
+    return c.shadowRoot.innerHTML;
+  })();
+  return {
+    luxOnlyLux: luxOnly.includes("Lux spectrum"),
+    luxOnlyPar: luxOnly.includes("PAR spectrum"),
+    age: luxOnly.includes("measured 12 min ago"),
+    partialExact: partial.includes("R 50.6%"),
+    partialMissing: partial.includes("G not reported"),
+    partialOver: partial.includes("B 120%"),
+    partialPar: partial.includes("PAR spectrum"),
+    noWidgetNeutral: noWidget.includes("Light spectrum")
+      && !noWidget.includes("PAR spectrum"),
+  };
+})();
 // No ha-entity-picker loaded: native selects still offer a
 // place to enter every entity, and picking saves + demo off.
 registry.delete("ha-entity-picker");
@@ -634,7 +689,10 @@ out.homeEditor = (() => {
     luxReading: r.html.includes('data-reading="lux"'),
     kelvinReading: r.html.includes('data-reading="kelvin"'),
     parSpectrumLabel: r.html.includes("PAR spectrum"),
-    luxSpectrumLabel: r.html.includes("Lux spectrum") };
+    // Picker label is source-neutral: the primary spectrum
+    // is titled by whichever widget supplied it.
+    luxSpectrumLabel: r.html.includes(
+      "Spectrum red entity (PAR or Lux, as reported)") };
 })();
 out.homeLuxEditor = (() => {
   const r = editorWith(homeHass(["lux"]),
@@ -1020,6 +1078,16 @@ class CardEditorTests(unittest.TestCase):
         self.assertFalse(spec["none"])
         self.assertFalse(spec["hidden"])
         self.assertTrue(spec["editorTick"])
+        # Group 4: source-titled, partial, exact, aged.
+        src = self.out["spectrumSource"]
+        self.assertTrue(src["luxOnlyLux"])
+        self.assertFalse(src["luxOnlyPar"])
+        self.assertTrue(src["age"])
+        self.assertTrue(src["partialExact"])
+        self.assertTrue(src["partialMissing"])
+        self.assertTrue(src["partialOver"])
+        self.assertTrue(src["partialPar"])
+        self.assertTrue(src["noWidgetNeutral"])
 
 
 if __name__ == "__main__":

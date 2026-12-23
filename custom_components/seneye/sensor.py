@@ -10,7 +10,7 @@ last reading, and the maintenance window when Seneye reports it.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from homeassistant.components.sensor import (
@@ -44,13 +44,20 @@ from .const import (
 from .coordinator import SeneyeCoordinator
 from .entity import SeneyeEntity, async_add_discovered_entities
 from .ranges import range_value, to_display
+from .web import spectrum_is_fresh
 
 
 @dataclass(frozen=True, kw_only=True)
 class SeneyeReadingDescription(SensorEntityDescription):
-    """Description for one ``exps`` reading."""
+    """Description for one ``exps`` reading.
 
-    precision: int = 2
+    ``precision`` is only a display hint. None means no hint:
+    Home Assistant shows the number exactly as Seneye
+    reported it. Light readings use None — a precision of 0
+    rounded a reported 50.6% to 51 on screen.
+    """
+
+    precision: int | None = 2
 
 
 READING_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
@@ -97,7 +104,7 @@ READING_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
         name="Light",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
-        precision=1,
+        precision=None,
     ),
     SeneyeReadingDescription(
         key="lux",
@@ -105,21 +112,21 @@ READING_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
         device_class=SensorDeviceClass.ILLUMINANCE,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement="lx",
-        precision=0,
+        precision=None,
     ),
     SeneyeReadingDescription(
         key="par",
         name="PAR",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement="µmol/s·m²",
-        precision=0,
+        precision=None,
     ),
     SeneyeReadingDescription(
         key="kelvin",
         name="Kelvin",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement="K",
-        precision=0,
+        precision=None,
     ),
 )
 
@@ -140,7 +147,7 @@ SPECTRUM_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
         name="Light red",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
-        precision=0,
+        precision=None,
         icon="mdi:circle",
     ),
     SeneyeReadingDescription(
@@ -148,7 +155,7 @@ SPECTRUM_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
         name="Light green",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
-        precision=0,
+        precision=None,
         icon="mdi:circle",
     ),
     SeneyeReadingDescription(
@@ -156,7 +163,7 @@ SPECTRUM_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
         name="Light blue",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
-        precision=0,
+        precision=None,
         icon="mdi:circle",
     ),
 )
@@ -169,7 +176,7 @@ LUX_SPECTRUM_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
         name="Lux light red",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
-        precision=0,
+        precision=None,
         icon="mdi:circle",
     ),
     SeneyeReadingDescription(
@@ -177,7 +184,7 @@ LUX_SPECTRUM_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
         name="Lux light green",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
-        precision=0,
+        precision=None,
         icon="mdi:circle",
     ),
     SeneyeReadingDescription(
@@ -185,7 +192,7 @@ LUX_SPECTRUM_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
         name="Lux light blue",
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=PERCENTAGE,
-        precision=0,
+        precision=None,
         icon="mdi:circle",
     ),
 )
@@ -261,10 +268,23 @@ async def async_setup_entry(
             SeneyeSlideSerialSensor(coordinator, entry, device.device_id),
             SeneyeLastReadingSensor(coordinator, entry, device.device_id),
         ]
+        # Model metric sets: Reef has PAR/Lux/Kelvin and no
+        # Light; Home/Pond have Light and no PAR (Lux/Kelvin
+        # only when that tank reports them, which the readings
+        # check already enforces). A foreign reading key in a
+        # payload never becomes a sensor for the wrong model.
+        def model_allows(key: str) -> bool:
+            if device.type_code == "3":  # Reef
+                return key != "light"
+            if device.type_code in ("1", "2"):  # Home / Pond
+                return key != "par"
+            return True
+
         entities.extend(
             SeneyeReadingSensor(coordinator, entry, device.device_id, with_unit(description))
             for description in READING_DESCRIPTIONS
             if description.key in device.readings
+            and model_allows(description.key)
         )
         # Safe-zone lines for the dashboard graphs: constant
         # sensors the history-graph overlays on the reading. Only
@@ -306,21 +326,45 @@ async def async_setup_entry(
         spectrum = (getattr(coordinator, "spectrum", None) or {}).get(
             device.device_id
         )
+        # Home/Pond spectrum is Lux only: eligible only with a
+        # Lux reading and a LUX-widget point. Reef (and an
+        # unknown model) may show PAR and/or Lux, each titled
+        # by the widget that supplied it.
+        home_pond = device.type_code in ("1", "2")
+        spectrum_eligible = (
+            "lux" in device.readings
+            if home_pond
+            else ("par" in device.readings or "lux" in device.readings)
+        )
         if (
             spectrum_enabled
-            and ("par" in device.readings or "lux" in device.readings)
+            and spectrum_eligible
             and spectrum is not None
+            and not (home_pond and spectrum.source != "lux")
         ):
+            # Partial channels: a channel Seneye did not
+            # report gets no sensor yet (discovery adds it if
+            # a later point carries it); the reported
+            # channels beside it still show.
             entities.extend(
                 SeneyeSpectrumSensor(
                     coordinator, entry, device.device_id, description
                 )
                 for description in SPECTRUM_DESCRIPTIONS
+                if getattr(
+                    spectrum,
+                    SPECTRUM_CHANNELS[description.key],
+                    None,
+                )
+                is not None
             )
             # Separate Lux spectrum only when a distinct LUX
-            # widget reading exists; never a duplicate of the
-            # primary (which is already LUX when PAR is absent).
-            if getattr(spectrum, "lux_reading", None) is not None:
+            # widget reading exists on a model that may show
+            # both; never a duplicate of the primary (which is
+            # already Lux when PAR is absent, and is the only
+            # spectrum a Home/Pond shows).
+            lux_reading = getattr(spectrum, "lux_reading", None)
+            if lux_reading is not None and not home_pond:
                 entities.extend(
                     SeneyeSpectrumSensor(
                         coordinator,
@@ -330,6 +374,12 @@ async def async_setup_entry(
                         lux=True,
                     )
                     for description in LUX_SPECTRUM_DESCRIPTIONS
+                    if getattr(
+                        lux_reading,
+                        SPECTRUM_CHANNELS[description.key],
+                        None,
+                    )
+                    is not None
                 )
         known_keys = {description.key for description in READING_DESCRIPTIONS}
         entities.extend(
@@ -340,7 +390,7 @@ async def async_setup_entry(
                 _generic_description(key),
             )
             for key in sorted(device.readings)
-            if key not in known_keys
+            if key not in known_keys and model_allows(key)
         )
         # Only when the payload carries the data: slide expiry
         # (or a reported days-left), maintenance window.
@@ -375,7 +425,10 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
     ) -> None:
         super().__init__(coordinator, entry, device_id, description.key)
         self.entity_description = description
-        self._attr_suggested_display_precision = description.precision
+        if description.precision is not None:
+            self._attr_suggested_display_precision = (
+                description.precision
+            )
 
     @property
     def _reading(self):
@@ -441,7 +494,12 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
             # Round the value itself, not just the display hint:
             # attributes and cards reading the state must show the
             # same number the user picked in options.
-            return round(value, self.entity_description.precision)
+            precision = self.entity_description.precision
+            return (
+                round(value, precision)
+                if precision is not None
+                else value
+            )
         return value
 
     @property
@@ -500,20 +558,18 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
 class SeneyeSpectrumSensor(SeneyeEntity, SensorEntity):
     """One light spectrum channel (red/green/blue %) from seneye.me.
 
-    Visible reading, not diagnostic. Unavailable whenever the
-    website fetch has no current data for this tank; core
-    readings are never affected by spectrum failures.
+    Visible reading, not diagnostic. The entity is named for
+    the widget that supplied the point — "PAR light red" only
+    from the PAR widget, "Lux light red" only from the LUX
+    widget — and renamed if a later fetch's source changes.
+    Unavailable whenever there is no current point for this
+    tank: no spectrum, this channel not reported, the point
+    stale/undated/future, or the monitor known disconnected,
+    out of water, or stale. Core readings are never affected
+    by spectrum failures.
     """
 
     entity_description: SeneyeReadingDescription
-    # Spectrum percentages sit constant for hours (R50/G100/B100
-    # all day); without force_update the recorder holds a single
-    # point and the RGB history graph shows a legend but draws
-    # no lines (tester screenshot, 2026-12-22 — same failure as
-    # the v0.3.7 range lines). Every coordinator poll writes the
-    # value again, so the graph gets a segment to draw. Lines
-    # grow from the update; no backfill exists to draw.
-    _attr_force_update = True
 
     def __init__(
         self,
@@ -527,7 +583,7 @@ class SeneyeSpectrumSensor(SeneyeEntity, SensorEntity):
         super().__init__(coordinator, entry, device_id, description.key)
         self.entity_description = description
         self._lux = lux
-        self._attr_suggested_display_precision = description.precision
+        self._refresh_name()
 
     @property
     def _spectrum(self):
@@ -538,9 +594,62 @@ class SeneyeSpectrumSensor(SeneyeEntity, SensorEntity):
             return getattr(reading, "lux_reading", None)
         return reading
 
+    def _refresh_name(self) -> None:
+        spectrum = self._spectrum
+        channel = SPECTRUM_CHANNELS[
+            self.entity_description.key
+        ].capitalize()
+        if self._lux or (
+            spectrum is not None and spectrum.source == "lux"
+        ):
+            self._attr_name = f"Lux light {channel.lower()}"
+        elif spectrum is not None and spectrum.source == "par":
+            self._attr_name = f"PAR light {channel.lower()}"
+        else:
+            # No current point: neutral name, never a guessed
+            # PAR/Lux title.
+            self._attr_name = f"Light {channel.lower()}"
+
+    def _handle_coordinator_update(self) -> None:
+        self._refresh_name()
+        super()._handle_coordinator_update()
+
     @property
     def available(self) -> bool:
-        return super().available and self._spectrum is not None
+        if not super().available:
+            return False
+        device = self.device
+        spectrum = self._spectrum
+        if device is None or spectrum is None:
+            return False
+        if (
+            device.disconnected is True
+            or device.out_of_water is True
+            or device.is_stale() is True
+        ):
+            return False
+        if not spectrum_is_fresh(spectrum):
+            return False
+        return (
+            getattr(
+                spectrum,
+                SPECTRUM_CHANNELS[self.entity_description.key],
+                None,
+            )
+            is not None
+        )
+
+    @property
+    def force_update(self) -> bool:
+        # Spectrum percentages sit constant for hours; without
+        # force_update the recorder holds a single point and
+        # the RGB history graph draws no lines (tester
+        # screenshot, 2026-12-22). But forcing writes of a
+        # stale point would draw history Seneye never
+        # reported, so only a currently-available (fresh)
+        # point is force-written; a stale one goes
+        # unavailable and writes no value at all.
+        return self.available
 
     @property
     def native_value(self) -> float | None:
@@ -558,13 +667,30 @@ class SeneyeSpectrumSensor(SeneyeEntity, SensorEntity):
             return {}
         attributes: dict[str, Any] = {
             "source": "seneye.me website",
+            # Which widget supplied this point: the card
+            # titles its bars from this, never from a guess.
             "widget": spectrum.source,
+            "stale": not spectrum_is_fresh(spectrum),
         }
         if spectrum.kelvin_colour is not None:
             attributes["kelvin_colour"] = spectrum.kelvin_colour
+        if spectrum.kelvin_measured_at is not None:
+            attributes["kelvin_measured_at"] = (
+                spectrum.kelvin_measured_at.isoformat()
+            )
         if spectrum.measured_at is not None:
             attributes["measured_at"] = (
                 spectrum.measured_at.isoformat()
+            )
+            attributes["measured_age_minutes"] = (
+                datetime.now(timezone.utc) - spectrum.measured_at
+            ).total_seconds() / 60
+        else:
+            attributes["measured_at"] = None
+            attributes["measured_age_minutes"] = None
+        if spectrum.fetched_at is not None:
+            attributes["fetched_at"] = (
+                spectrum.fetched_at.isoformat()
             )
         return attributes
 
@@ -608,7 +734,10 @@ class SeneyeRangeSensor(SeneyeEntity, SensorEntity):
         self.entity_description = description
         self._preset = preset
         self._temperature_unit = temperature_unit
-        self._attr_suggested_display_precision = description.precision
+        if description.precision is not None:
+            self._attr_suggested_display_precision = (
+                description.precision
+            )
 
     @property
     def available(self) -> bool:

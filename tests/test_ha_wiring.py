@@ -3057,7 +3057,12 @@ class DashboardTests(unittest.TestCase):
         hass = self._hass_with_lovelace(dashboards, collection)
         entry = FakeEntry(options={"dashboard_form": "seneye"})
         coordinator = self._coordinator()
-        coordinator.spectrum = {"1": object()}
+        coordinator.spectrum = {
+            "1": web_mod.SpectrumReading(
+                red=50, green=85, blue=100, source="par",
+                measured_at=datetime.now(timezone.utc),
+            )
+        }
         self.assertFalse(asyncio.run(
             dashboard_mod.async_sync_dashboard(
                 hass, entry, coordinator
@@ -3543,7 +3548,11 @@ class SpectrumTests(unittest.TestCase):
 
             async def async_fetch_spectrum(self, devices):
                 self.calls += 1
-                assert devices[0]["par"] == 42.0
+                # Identity + model only: no values are sent
+                # for board matching.
+                assert devices[0]["name"] == "Reef 6 Foot"
+                assert devices[0]["type_code"] == "3"
+                assert "par" not in devices[0]
                 return {"1": SpectrumTests._reading(self)}
 
         async def run():
@@ -3670,6 +3679,7 @@ class SpectrumTests(unittest.TestCase):
         reading.lux_reading = web_mod.SpectrumReading(
             red=20, green=40, blue=60, source="lux",
             source_value=900,
+            measured_at=datetime.now(timezone.utc),
         )
         coordinator = types.SimpleNamespace(
             data={"1": device},
@@ -3705,10 +3715,25 @@ class SpectrumTests(unittest.TestCase):
             ],
             "lux",
         )
-        # Constant RGB must write every poll or the history
-        # graph draws no lines (single recorder point).
+        # Constant fresh RGB force-writes every poll or the
+        # history graph draws no lines (single recorder
+        # point); stale RGB never force-writes (see below).
         self.assertTrue(
-            all(e._attr_force_update for e in spectrum.values())
+            all(e.force_update for e in spectrum.values())
+        )
+        # Named by source widget, exact numbers (no rounding
+        # display hint on light/spectrum sensors).
+        self.assertEqual(
+            spectrum["light_red"]._attr_name, "PAR light red"
+        )
+        self.assertEqual(
+            spectrum["lux_light_red"]._attr_name, "Lux light red"
+        )
+        self.assertFalse(
+            hasattr(
+                spectrum["light_red"],
+                "_attr_suggested_display_precision",
+            )
         )
         # Lux data gone: Lux sensors unavailable, primary fine.
         coordinator.spectrum = {"1": self._reading()}
@@ -3724,7 +3749,7 @@ class SpectrumTests(unittest.TestCase):
         )
         self.assertEqual(
             {i._attr_name for i in images},
-            {"Light spectrum", "Lux spectrum"},
+            {"PAR spectrum", "Lux spectrum"},
         )
         lux_image = next(
             i for i in images if i._attr_name == "Lux spectrum"
@@ -3747,6 +3772,229 @@ class SpectrumTests(unittest.TestCase):
                 if isinstance(e, sensor_mod.SeneyeSpectrumSensor)
             )
         )
+
+    def _spectrum_entities(self, device, reading):
+        coordinator = types.SimpleNamespace(
+            data={device.device_id: device},
+            spectrum={device.device_id: reading}
+            if reading is not None else {},
+            spectrum_last_success=None,
+            last_update_success=True,
+            async_add_listener=lambda callback: lambda: None,
+        )
+        entry = FakeEntry(options={})
+        entry.runtime_data = coordinator
+        added, images = [], []
+        asyncio.run(
+            sensor_mod.async_setup_entry(
+                FakeHass([entry]), entry, added.extend
+            )
+        )
+        asyncio.run(
+            image_mod.async_setup_entry(
+                FakeHass([entry]), entry, images.extend
+            )
+        )
+        spectrum = {
+            e.entity_description.key: e
+            for e in added
+            if isinstance(e, sensor_mod.SeneyeSpectrumSensor)
+        }
+        return coordinator, added, spectrum, images
+
+    def test_spectrum_stale_disconnected_unavailable(self):
+        device = self._device()
+        reading = self._reading()
+        coordinator, _added, spectrum, images = (
+            self._spectrum_entities(device, reading)
+        )
+        self.assertTrue(spectrum["light_red"].available)
+        self.assertTrue(images[0].available)
+        # Point ages out: unavailable, no force-written stale
+        # history, image serves nothing, timestamp is the
+        # measured time (never "now").
+        reading.measured_at = (
+            datetime.now(timezone.utc) - timedelta(hours=3)
+        )
+        self.assertFalse(spectrum["light_red"].available)
+        self.assertFalse(spectrum["light_red"].force_update)
+        self.assertFalse(images[0].available)
+        self.assertIsNone(asyncio.run(images[0].async_image()))
+        self.assertEqual(
+            images[0]._spectrum_time(), reading.measured_at
+        )
+        attrs = spectrum["light_red"].extra_state_attributes
+        self.assertEqual(attrs["widget"], "par")
+        self.assertTrue(attrs["stale"])
+        self.assertGreater(attrs["measured_age_minutes"], 170)
+        # Undated point: unavailable; timestamp falls back to
+        # fetch time, then epoch — never now.
+        reading.measured_at = None
+        reading.fetched_at = datetime(
+            2026, 12, 22, tzinfo=timezone.utc
+        )
+        self.assertFalse(spectrum["light_red"].available)
+        self.assertEqual(
+            images[0]._spectrum_time(), reading.fetched_at
+        )
+        reading.fetched_at = None
+        self.assertEqual(
+            images[0]._spectrum_time(),
+            datetime(1970, 1, 1, tzinfo=timezone.utc),
+        )
+        # Fresh point but monitor known disconnected / out of
+        # water / stale: spectrum unavailable.
+        reading.measured_at = datetime.now(timezone.utc)
+        for flag in ("disconnected", "out_of_water"):
+            setattr(device, flag, True)
+            self.assertFalse(
+                spectrum["light_red"].available, flag
+            )
+            self.assertFalse(images[0].available, flag)
+            setattr(device, flag, None)
+        device.last_experiment = (
+            datetime.now(timezone.utc) - timedelta(hours=3)
+        )
+        self.assertFalse(spectrum["light_red"].available)
+        self.assertFalse(images[0].available)
+
+    def test_lux_only_spectrum_titled_lux_never_par(self):
+        # Reporter: Seneye only gives the Lux values, not a
+        # PAR graph. A LUX-only point is Lux everywhere.
+        device = self._device()
+        reading = web_mod.SpectrumReading(
+            red=20, green=40, blue=60, source="lux",
+            measured_at=datetime.now(timezone.utc),
+        )
+        _c, _a, spectrum, images = self._spectrum_entities(
+            device, reading
+        )
+        self.assertEqual(
+            spectrum["light_red"]._attr_name, "Lux light red"
+        )
+        self.assertEqual(
+            spectrum["light_red"].extra_state_attributes["widget"],
+            "lux",
+        )
+        self.assertEqual(images[0]._attr_name, "Lux spectrum")
+        svg = asyncio.run(images[0].async_image()).decode()
+        self.assertIn("lux spectrum", svg.lower())
+        self.assertNotIn("PAR spectrum", svg)
+        # Dashboard titles follow the source too, with no
+        # duplicate Lux set beside a Lux primary.
+        entities = {
+            key: f"sensor.reef_{key}"
+            for key in dashboard_mod.READING_TITLES
+        }
+        entities.update({
+            "spectrum_curve": "image.reef_spectrum",
+            "lux_spectrum_curve": "image.reef_lux_spectrum",
+            "light_red": "sensor.reef_light_red",
+            "lux_light_red": "sensor.reef_lux_light_red",
+        })
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1",
+            [{
+                "name": "Reef", "entities": entities,
+                "spectrum_source": "lux",
+            }],
+        )
+        text = str(config["views"][0]["cards"])
+        self.assertIn("Lux spectrum", text)
+        self.assertNotIn("PAR spectrum", text)
+        self.assertNotIn("lux_spectrum_curve", text)
+
+    def test_spectrum_partial_channels_and_model_sets(self):
+        # One missing channel: the real channels still get
+        # sensors and bars; the missing one gets no sensor.
+        device = self._device()
+        reading = web_mod.SpectrumReading(
+            red=50.6, green=None, blue=120, source="par",
+            measured_at=datetime.now(timezone.utc),
+        )
+        _c, _a, spectrum, images = self._spectrum_entities(
+            device, reading
+        )
+        self.assertEqual(
+            sorted(spectrum), ["light_blue", "light_red"]
+        )
+        self.assertEqual(spectrum["light_red"].native_value, 50.6)
+        self.assertEqual(spectrum["light_blue"].native_value, 120)
+        svg = asyncio.run(images[0].async_image()).decode()
+        self.assertIn("R 50.6%", svg)
+        self.assertIn("G not reported", svg)
+        self.assertIn("B 120%", svg)
+        # Reef: no Light sensor even if a payload carries it.
+        device.readings["light"] = api.Reading("light", curr=50.0)
+        _c, added, _s, _i = self._spectrum_entities(
+            device, self._reading()
+        )
+        keys = {
+            getattr(e, "entity_description", None).key
+            for e in added
+            if getattr(e, "entity_description", None) is not None
+        }
+        self.assertNotIn("light", keys)
+        self.assertIn("par", keys)
+        # Home: Light yes, PAR never; spectrum Lux only — a
+        # PAR point creates no spectrum entities at all.
+        home = api.SeneyeDevice(
+            device_id="2", description="Home Tank", type_code="1",
+            last_experiment=datetime.now(timezone.utc),
+            readings={
+                "light": api.Reading("light", curr=50.0),
+                "lux": api.Reading("lux", curr=900.0),
+                "par": api.Reading("par", curr=42.0),
+            },
+        )
+        _c, added, spectrum, images = self._spectrum_entities(
+            home, self._reading()  # PAR source
+        )
+        keys = {
+            getattr(e, "entity_description", None).key
+            for e in added
+            if getattr(e, "entity_description", None) is not None
+        }
+        self.assertIn("light", keys)
+        self.assertNotIn("par", keys)
+        self.assertEqual(spectrum, {})
+        self.assertEqual(images, [])
+        lux = web_mod.SpectrumReading(
+            red=20, green=40, blue=60, source="lux",
+            measured_at=datetime.now(timezone.utc),
+        )
+        _c, _a, spectrum, images = self._spectrum_entities(
+            home, lux
+        )
+        self.assertEqual(len(spectrum), 3)
+        self.assertEqual(images[0]._attr_name, "Lux spectrum")
+
+    def test_coordinator_prunes_ineligible_spectrum(self):
+        entry = FakeEntry()
+        coordinator = self._coordinator(entry)
+        device = self._device()
+        coordinator.spectrum = {"1": self._reading()}
+
+        async def run():
+            # Tank disconnects: old RGB cleared on the poll,
+            # even though no spectrum fetch is due.
+            device.disconnected = True
+            coordinator.client.async_fetch_devices = (
+                lambda: _async_value([device])
+            )
+            await coordinator._async_update_data()
+            self.assertEqual(coordinator.spectrum, {})
+            # Tank loses light readings: cleared the same way.
+            device.disconnected = None
+            del device.readings["par"], device.readings["lux"]
+            coordinator.spectrum = {"1": self._reading()}
+            await coordinator._async_update_data()
+            self.assertEqual(coordinator.spectrum, {})
+
+        async def _async_value(value):
+            return value
+
+        asyncio.run(run())
 
     def test_dashboard_lux_spectrum_cards(self):
         entities = {

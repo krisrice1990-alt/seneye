@@ -25,7 +25,8 @@
  *       slide_expired / stale_readings   (problem sensors)
  *     temperature_safe_min / temperature_safe_max /
  *       ph_safe_min / ph_safe_max / nh3_safe_max / o2_safe_min
- *     light_red / light_green / light_blue        (PAR spectrum)
+ *     light_red / light_green / light_blue        (spectrum;
+ *                               titled by its source widget)
  *     lux_light_red / lux_light_green / lux_light_blue
  *   show_alert: true           (out-of-range strip, default on)
  *   show_spectrum: true        (spectrum bars, default on;
@@ -134,9 +135,9 @@ const ENTITY_FIELDS = {
     ["lux", "Lux entity", ["sensor"], ["lux"]],
     ["kelvin", "Kelvin entity", ["sensor"], ["kelvin"]],
     ["light", "Light entity", ["sensor"], ["light"]],
-    ["light_red", "PAR spectrum red entity", ["sensor"], ["light_red"]],
-    ["light_green", "PAR spectrum green entity", ["sensor"], ["light_green"]],
-    ["light_blue", "PAR spectrum blue entity", ["sensor"], ["light_blue"]],
+    ["light_red", "Spectrum red entity (PAR or Lux, as reported)", ["sensor"], ["light_red"]],
+    ["light_green", "Spectrum green entity (PAR or Lux, as reported)", ["sensor"], ["light_green"]],
+    ["light_blue", "Spectrum blue entity (PAR or Lux, as reported)", ["sensor"], ["light_blue"]],
     ["lux_light_red", "Lux spectrum red entity", ["sensor"], ["lux_light_red"]],
     ["lux_light_green", "Lux spectrum green entity", ["sensor"], ["lux_light_green"]],
     ["lux_light_blue", "Lux spectrum blue entity", ["sensor"], ["lux_light_blue"]],
@@ -376,6 +377,7 @@ const I18N = {
     out_of_range: "Out of safe range", low: "low", high: "high",
     safe_min: "safe min", safe_max: "safe max",
     par_spectrum: "PAR spectrum", lux_spectrum: "Lux spectrum",
+    light_spectrum: "Light spectrum",
     no_spectrum_data: "No spectrum data yet",
     slide_life: "Slide life", days_left: "days left",
     day_left: "day left", maintenance: "Maintenance", on: "on", unknown: "unknown",
@@ -586,28 +588,48 @@ function esc(value) {
   }[c]));
 }
 
-function spectrumBarsSvg(rgb, title, note) {
-  // Three bars at exactly Seneye's reported percentages.
-  // No wavelength data exists, so no curve is drawn.
+function spectrumBarsSvg(rgb, title, note, labels) {
+  // Bars at exactly Seneye's reported percentages: label and
+  // bar always agree (no rounding, no clamp — a value above
+  // 100 rescales the axis). A channel Seneye did not report
+  // (null) gets no bar and a "not reported" label; the real
+  // channels beside it still show. No wavelength data
+  // exists, so no curve is drawn.
   const w = 320, h = 150, left = 30, right = 8, top = 22, bottom = 22;
   const pw = w - left - right, ph = h - top - bottom;
-  const py = (pct) => top + ((100 - Math.max(0, Math.min(100, pct))) / 100) * ph;
+  const present = ["red", "green", "blue"]
+    .map((c) => rgb[c]).filter((v) => v !== null && v !== undefined);
+  const lo = Math.min(0, ...present);
+  const hi = Math.max(100, ...present);
+  const py = (pct) => top + ((hi - pct) / (hi - lo)) * ph;
   const channels = [["red", "R", "#ef5350"], ["green", "G", "#66bb6a"],
     ["blue", "B", "#42a5f5"]];
   const slot = pw / 3, barW = slot * 0.45;
   const bars = channels.map(([channel, label, colour], i) => {
-    const pct = Math.max(0, Math.min(100, rgb[channel]));
     const x = left + slot * i + (slot - barW) / 2;
-    return `<rect x="${x.toFixed(1)}" y="${py(pct).toFixed(1)}"
-        width="${barW.toFixed(1)}" height="${(py(0) - py(pct)).toFixed(1)}"
-        rx="4" fill="${colour}"/>
-      <text x="${(x + barW / 2).toFixed(1)}" y="${Math.max(py(pct) - 6, 11)}"
-        fill="${colour}" font-size="11" font-weight="700"
-        text-anchor="middle">${label} ${Math.round(rgb[channel])}%</text>
-      <text x="${(x + barW / 2).toFixed(1)}" y="${h - 6}" class="tick"
+    const centre = x + barW / 2;
+    const value = rgb[channel];
+    const foot = `<text x="${centre.toFixed(1)}" y="${h - 6}" class="tick"
         text-anchor="middle">${channel}</text>`;
+    if (value === null || value === undefined) {
+      return `<text x="${centre.toFixed(1)}" y="${(py(0) - 6).toFixed(1)}"
+        fill="${colour}" font-size="10" font-weight="700"
+        text-anchor="middle">${label} not reported</text>${foot}`;
+    }
+    const shown = labels?.[channel] ?? String(value);
+    const barTop = Math.min(py(value), py(0));
+    const barHeight = Math.abs(py(0) - py(value));
+    const labelY = value >= 0 ? Math.max(py(value) - 6, 11)
+      : Math.min(py(value) + 14, h - bottom);
+    return `<rect x="${x.toFixed(1)}" y="${barTop.toFixed(1)}"
+        width="${barW.toFixed(1)}" height="${barHeight.toFixed(1)}"
+        rx="4" fill="${colour}"/>
+      <text x="${centre.toFixed(1)}" y="${labelY}"
+        fill="${colour}" font-size="11" font-weight="700"
+        text-anchor="middle">${label} ${esc(shown)}%</text>${foot}`;
   }).join("");
-  const grid = [0, 50, 100].map((pct) =>
+  const grid = [...new Set([lo, 0, 50, 100, hi])]
+    .filter((pct) => pct >= lo && pct <= hi).map((pct) =>
     `<line x1="${left}" y1="${py(pct)}" x2="${w - right}" y2="${py(pct)}" class="grid"/>
      <text x="${left - 4}" y="${py(pct) + 4}" class="tick" text-anchor="end">${pct}</text>`
   ).join("");
@@ -620,7 +642,6 @@ function spectrumBarsSvg(rgb, title, note) {
       "As reported by Seneye (R/G/B % only)")}</p>
     </figure>`;
 }
-
 function historySvg(points, min, max, accent) {
   // Clear to read at card width: taller plot, gridlines with
   // value labels (low/mid/high), thicker line with a soft
@@ -659,7 +680,7 @@ function historySvg(points, min, max, accent) {
       stroke-linejoin="round" stroke-linecap="round"/>
     <circle cx="${px(last[0])}" cy="${py(last[1])}" r="5" fill="${esc(accent)}"/>
     <text x="${px(last[0]) - 8}" y="${Math.max(py(last[1]) - 10, 15)}" class="tick"
-      font-weight="700" text-anchor="end">${fmt(last[1])}</text>
+      font-weight="700" text-anchor="end">${last[1]}</text>
     <text x="${left}" y="${h - 8}" class="tick">24h ago</text>
     <text x="${left + pw / 2}" y="${h - 8}" class="tick" text-anchor="middle">12h ago</text>
     <text x="${w - right}" y="${h - 8}" class="tick" text-anchor="end">now</text>
@@ -796,6 +817,12 @@ class SeneyeBaseCard extends HTMLElement {
       value: Number.isFinite(value) ? value : null,
       unit: state.attributes?.unit_of_measurement || "",
       raw: state.state,
+      // Spectrum provenance: which widget supplied the
+      // point and when it was measured. The bars are titled
+      // from this, never from a model guess.
+      widget: state.attributes?.widget || null,
+      measuredAt: state.attributes?.measured_at || null,
+      fetchedAt: state.attributes?.fetched_at || null,
       // Seneye trend attribute (temperature/NH3/pH/light):
       // >0 rising, <0 falling, 0 steady. Absent = no arrow.
       trend: state.attributes?.trend === undefined ||
@@ -962,50 +989,105 @@ class SeneyeBaseCard extends HTMLElement {
     </div>`;
   }
 
-  _spectrum(prefix, kind, title) {
+  // Title for a spectrum graph from the widget that
+  // supplied the point (the sensor's widget attribute):
+  // PAR bars only from the PAR widget, Lux bars only from
+  // the LUX widget. No attribute (old/hand-made entity) is
+  // the neutral Light spectrum, never a guessed PAR. Demo
+  // samples PAR and says so in its note.
+  _spectrumTitle(states) {
+    const widget = states.find((state) => state?.widget)?.widget;
+    if (widget === "par") return this._t("par_spectrum");
+    if (widget === "lux") return this._t("lux_spectrum");
+    // Home/Pond spectrum is Lux by model, widget or not.
+    const model = this._model();
+    if (model === "home" || model === "pond") {
+      return this._t("lux_spectrum");
+    }
+    if (this._demo()) return this._t("par_spectrum");
+    return this._t("light_spectrum");
+  }
+
+  _spectrumAgeNote(states) {
+    const measuredAt = states.find(
+      (state) => state?.measuredAt)?.measuredAt;
+    const base = "As reported by Seneye (R/G/B % only)";
+    if (!measuredAt) return base;
+    const ageMs = Date.now() - Date.parse(measuredAt);
+    if (!Number.isFinite(ageMs)) return base;
+    const minutes = Math.floor(ageMs / 60000);
+    const age = minutes < 1 ? "measured just now"
+      : minutes < 60 ? `measured ${minutes} min ago`
+      : `measured ${Math.floor(minutes / 60)}h ` +
+        `${minutes % 60}min ago`;
+    return `${base} · ${age}`;
+  }
+
+  _spectrum(prefix) {
     // Demo samples the PAR spectrum only: a Lux spectrum
     // copied from the same numbers would be a fake duplicate.
     if (this._demo() && prefix !== "light_") return "";
-    const rgb = {};
     const configured = this._demo() ||
       ["red", "green", "blue"].some(
         (channel) => this._config.entities?.[`${prefix}${channel}`]);
+    if (!configured) return "";
+    const rgb = {};
+    const labels = {};
+    const states = [];
+    let present = 0;
     for (const channel of ["red", "green", "blue"]) {
       const state = this._state(`${prefix}${channel}`);
+      states.push(state);
       if (!state || state.value === null) {
-        // Spectrum entities are set up but have no data yet
-        // (website fetch pending/unavailable): say so in place
-        // instead of the graph silently vanishing. No entities
-        // configured at all stays clean — nothing was asked for.
-        return configured
-          ? `<figure class="spectrum-bars"><figcaption>${esc(title)}</figcaption>
-             <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}</p>
-             </figure>`
-          : "";
+        // One missing channel never hides the real others.
+        rgb[channel] = null;
+        continue;
       }
       rgb[channel] = state.value;
+      labels[channel] = state.raw;
+      present += 1;
+    }
+    const title = this._spectrumTitle(states);
+    if (!present) {
+      // Spectrum entities are set up but have no current
+      // data (website fetch pending/unavailable/stale): say
+      // so in place instead of the graph silently vanishing.
+      return `<figure class="spectrum-bars"><figcaption>${esc(title)}</figcaption>
+             <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}</p>
+             </figure>`;
     }
     return spectrumBarsSvg(rgb, title, this._demo()
-      ? "Demo sample data — not reported by Seneye" : null);
+      ? "Demo sample data — not reported by Seneye"
+      : this._spectrumAgeNote(states), labels);
   }
 
-  // Which spectrum graphs this tank gets. Reef: PAR spectrum
-  // (light_*) plus the distinct Lux spectrum (lux_light_*).
-  // Home/Pond have no PAR: their primary spectrum entities
-  // are the Lux spectrum, shown under that name only.
+  // Which spectrum graphs this tank gets, titled by source
+  // widget. Reef/unknown: the primary spectrum plus the
+  // distinct Lux spectrum when both widgets supplied data;
+  // a Lux-only primary is the one Lux graph, never duplicated
+  // by stale lux_light_* entities. Home/Pond: Lux only — a
+  // PAR-widget point is never shown for them.
   _spectrumGraphs() {
     const model = this._model();
+    const widgetOf = (prefix) => ["red", "green", "blue"]
+      .map((channel) => this._state(`${prefix}${channel}`)?.widget)
+      .find(Boolean) || null;
     if (model === "home" || model === "pond") {
-      const prefix = ["red", "green", "blue"].some((channel) =>
-        this._config.entities?.[`lux_light_${channel}`])
-        ? "lux_light_" : "light_";
-      return this._spectrum(prefix, "lux",
-        this._t("lux_spectrum"));
+      const hasLux = ["red", "green", "blue"].some((channel) =>
+        this._config.entities?.[`lux_light_${channel}`]);
+      const prefix = hasLux ? "lux_light_" : "light_";
+      if (widgetOf(prefix) === "par") {
+        // Only PAR data exists for a Lux-only model: no
+        // spectrum graph, and never PAR bars relabelled Lux.
+        return `<figure class="spectrum-bars"><figcaption>${esc(this._t("lux_spectrum"))}</figcaption>
+             <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}</p>
+             </figure>`;
+      }
+      return this._spectrum(prefix);
     }
-    return this._spectrum("light_", "par",
-        this._t("par_spectrum")) +
-      this._spectrum("lux_light_", "lux",
-        this._t("lux_spectrum"));
+    const primary = this._spectrum("light_");
+    if (widgetOf("light_") === "lux") return primary;
+    return primary + this._spectrum("lux_light_");
   }
 
   _language() {
@@ -1171,7 +1253,7 @@ class SeneyeBaseCard extends HTMLElement {
     });
     const slide = this._state("slide_days_left");
     const slideDays = slide && slide.value !== null
-      ? Math.max(0, Math.round(slide.value)) : null;
+      ? Math.max(0, slide.value) : null;
     const slidePct = slideDays === null ? 0
       : Math.max(0, Math.min(100, (slideDays / 30) * 100));
     const slideClass = demo ? "demo"

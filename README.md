@@ -85,8 +85,8 @@ One device per tank, with the readings your model reports:
 | Oxygen (O2) | ppm or mg/L (options), calculated by Seneye |
 | Light | % |
 | Lux / PAR / Kelvin | Reef (or light upgrade) models |
-| Light red / Light green / Light blue | Spectrum %, from seneye.me (see Light spectrum below) |
-| Light spectrum | R/G/B bar picture, from seneye.me |
+| PAR light red / green / blue, or Lux light red / green / blue | Spectrum %, from seneye.me, named for the widget that supplied it (see Light spectrum below) |
+| PAR spectrum / Lux spectrum | R/G/B bar picture, from seneye.me, titled by its source widget |
 | Lux light red / green / blue + Lux spectrum | Separate Lux-widget spectrum % and bars, only when seneye.me exposes both PAR and Lux widgets for the tank |
 | Status | Connected / Disconnected, with slide and status attributes |
 | Slide expires / Slide days left / Slide serial / Last reading | Diagnostic |
@@ -491,28 +491,47 @@ through its own seneye.com sign-in page on the way; the
 integration follows that chain over https only and never
 posts your login anywhere except Seneye's own hosts. You get:
 
-- **Light red / Light green / Light blue** sensors (%)
-- A **Light spectrum** bar picture near the top of the
-  dashboard — three bars (red, green, blue) at exactly the
-  percentages Seneye reports — plus a 24-hour RGB history
-  graph. The full and light cards also draw the bars
-  in-card; if spectrum data has not landed yet the card says
-  "No spectrum data yet" in place of the bars instead of
-  hiding them. Hand-made cards can turn the in-card bars off
-  with the editor's **Spectrum graphs** tick (or
-  `show_spectrum: false` in YAML).
+- **PAR light red / green / blue** or **Lux light red /
+  green / blue** sensors (%) — named for the widget the
+  percentages actually came from. PAR bars only ever come
+  from the PAR widget and Lux bars only from the LUX widget:
+  if Seneye only gives your tank the Lux values, you get a
+  Lux spectrum and no PAR graph is made up from it.
+- A **PAR spectrum** or **Lux spectrum** bar picture near
+  the top of the dashboard — bars (red, green, blue) at
+  exactly the percentages Seneye reports, with the measured
+  time — plus a 24-hour RGB history graph. The full and
+  light cards also draw the bars in-card with how long ago
+  the point was measured; if spectrum data has not landed
+  yet the card says "No spectrum data yet" in place of the
+  bars instead of hiding them. Hand-made cards can turn the
+  in-card bars off with the editor's **Spectrum graphs**
+  tick (or `show_spectrum: false` in YAML).
 - When the seneye.me board exposes **both** PAR and Lux
   widgets, a separate **Lux spectrum** bar picture with its
   own **Lux light red / green / blue** sensors and RGB
-  history graph next to it. If only one widget exists, that
-  one is the Light spectrum above and no duplicate Lux copy
-  is made.
+  history graph sits next to the PAR spectrum. If only one
+  widget exists, only that one spectrum is shown and no
+  duplicate copy is made. A Reef can show both; a Home or
+  Pond shows the Lux spectrum only.
 
 Plainly: Seneye sends **only** the three red/green/blue
-percentages — no wavelength data — so there is no real
-spectrum curve to draw, and this integration does not invent
-one. The bars are Seneye's exact reported numbers, nothing
-modelled or interpolated between them.
+percentages per widget — no wavelength data — so there is no
+real spectrum curve to draw, and this integration does not
+invent one. The bars are Seneye's exact reported numbers
+(50.6% shows as 50.6, and a value over 100 rescales the
+graph instead of being clamped), nothing modelled or
+interpolated between them. If Seneye reports only some
+channels, those show and the missing one says "not
+reported". A point more than two hours old, undated, or
+from a disconnected/stale monitor is not shown as current:
+the spectrum sensors and bars go *unavailable* instead.
+Boards are matched to tanks by identity only — the tank
+name seneye.me shows for the board, or a device id — never
+by similar values or by there being one tank, so spectrum
+is never put on the wrong tank; if seneye.me gives no
+identity for a board, its spectrum is left unshown and the
+diagnostics spectrum section says why.
 
 The RGB history lines grow from when the sensors first
 record — there is no past colour history to backfill, so a
@@ -520,8 +539,8 @@ brand-new graph fills in over the first hours.
 
 Pick it in **Settings → Devices & services → Seneye → Configure
 → Readings → Light spectrum**. It is **on by default**, but only tanks
-reporting PAR or lux ever use it, and it is fetched at most
-every 30 minutes in the background.
+reporting PAR or lux ever use it (Home/Pond: lux), and it is
+fetched at most every 30 minutes in the background.
 
 Honest catch: this is an **unofficial website route**. If
 Seneye changes the seneye.me site, spectrum can break until the

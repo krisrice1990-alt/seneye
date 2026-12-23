@@ -477,6 +477,22 @@ def _reading_cards(
     ]
 
 
+def _spectrum_title(device: dict) -> str:
+    """Primary spectrum title from its source widget.
+
+    "PAR spectrum" only when the PAR widget supplied the
+    point, "Lux spectrum" only when the LUX widget did (a
+    Home/Pond spectrum is Lux by model). Unknown source is
+    the neutral "Light spectrum" — never a guessed PAR.
+    """
+    source = str(device.get("spectrum_source") or "").lower()
+    if source == "par":
+        return "PAR spectrum"
+    if source == "lux" or _model_key(device) in ("home", "pond"):
+        return "Lux spectrum"
+    return "Light spectrum"
+
+
 def _spectrum_cards(
     device: dict,
     settings: DashboardSettings,
@@ -493,6 +509,23 @@ def _spectrum_cards(
     curve), shown with the built-in picture-entity card.
     """
     entities = device["entities"]
+    # Home/Pond spectrum is Lux only: a PAR-widget point is
+    # never shown for them under any title.
+    if _model_key(device) in ("home", "pond") and str(
+        device.get("spectrum_source") or ""
+    ).lower() == "par":
+        return []
+    title = _spectrum_title(device)
+    # A Lux-primary spectrum plus stale distinct-Lux entities
+    # would show the same Lux data twice: the primary already
+    # is the Lux spectrum, so the duplicate set is dropped.
+    if title == "Lux spectrum" and device.get("spectrum_source"):
+        entities = {
+            key: value
+            for key, value in entities.items()
+            if not key.startswith("lux_light_")
+            and key != "lux_spectrum_curve"
+        }
     cards: list[dict] = []
     if settings.big_spectrum and (
         "spectrum_curve" in entities
@@ -508,7 +541,7 @@ def _spectrum_cards(
                 {
                     "type": "picture-entity",
                     "entity": entities["spectrum_curve"],
-                    "name": "Light spectrum",
+                    "name": title,
                     "show_state": False,
                     "show_name": True,
                 }
@@ -558,7 +591,7 @@ def _spectrum_cards(
             {
                 "type": "picture-entity",
                 "entity": entities["spectrum_curve"],
-                "name": "Light spectrum",
+                "name": title,
                 "show_state": False,
                 "show_name": True,
             }
@@ -568,7 +601,7 @@ def _spectrum_cards(
         cards.append(
             {
                 "type": "history-graph",
-                "title": "Light spectrum RGB",
+                "title": f"{title} RGB",
                 "hours_to_show": settings.hours,
                 "refresh_interval": 300,
                 "entities": [
@@ -581,7 +614,7 @@ def _spectrum_cards(
                 ],
             }
         )
-    # Lux spectrum next to the PAR spectrum, same card tick.
+    # Lux spectrum next to the primary spectrum, same tick.
     # Only when distinct Lux entities exist (both widgets on
     # the board); a LUX-only board already shows its data as
     # the primary spectrum above, never duplicated here.
@@ -1326,11 +1359,24 @@ def _card_views(
             ]
 
         spectrum_history = []
-        if settings.shows("spectrum"):
-            for keys, title in (
-                (SPECTRUM_KEYS, "Light spectrum RGB"),
-                (LUX_SPECTRUM_KEYS, "Lux spectrum RGB"),
+        if settings.shows("spectrum") and not (
+            _model_key(device) in ("home", "pond")
+            and str(device.get("spectrum_source") or "").lower()
+            == "par"
+        ):
+            # Titled by source widget; a Lux-primary spectrum
+            # is not duplicated by stale distinct-Lux entities.
+            history_sets = [
+                (SPECTRUM_KEYS, f"{_spectrum_title(device)} RGB")
+            ]
+            if not (
+                _spectrum_title(device) == "Lux spectrum"
+                and device.get("spectrum_source")
             ):
+                history_sets.append(
+                    (LUX_SPECTRUM_KEYS, "Lux spectrum RGB")
+                )
+            for keys, title in history_sets:
                 rgb = [key for key in keys if key in entities]
                 if rgb:
                     spectrum_history.append(
@@ -1625,9 +1671,20 @@ def _devices_with_entities(
             entry.options.get(CONF_SPECTRUM)
         ) == "on":
             spectrum = getattr(coordinator, "spectrum", None) or {}
+            reading = spectrum.get(device_id)
+            if reading is not None:
+                # Title the dashboard spectrum by the widget
+                # that supplied it (PAR vs Lux).
+                device_dict["spectrum_source"] = getattr(
+                    reading, "source", None
+                )
             expect_spectrum = (
                 (settings.shows("spectrum") or settings.big_spectrum)
-                and device_id in spectrum
+                and reading is not None
+                and any(
+                    getattr(reading, channel, None) is not None
+                    for channel in ("red", "green", "blue")
+                )
                 and (
                     "lux" in device.readings
                     or (
@@ -1636,8 +1693,35 @@ def _devices_with_entities(
                         not in ("home", "pond")
                     )
                 )
+                and not (
+                    _model_key(device_dict) in ("home", "pond")
+                    and getattr(reading, "source", None) != "lux"
+                )
             )
-            for key in SPECTRUM_KEYS:
+            # Partial channels: only the channels Seneye
+            # reported get sensors, so only those are waited
+            # for; a missing channel never blocks the rest.
+            channel_keys = {
+                "red": "light_red",
+                "green": "light_green",
+                "blue": "light_blue",
+            }
+            expected_keys = [
+                key
+                for key in SPECTRUM_KEYS
+                if reading is None
+                or getattr(
+                    reading,
+                    next(
+                        channel
+                        for channel, k in channel_keys.items()
+                        if k == key
+                    ),
+                    None,
+                )
+                is not None
+            ]
+            for key in expected_keys:
                 entity_id = _entity_id(
                     hass,
                     "sensor",
@@ -1660,14 +1744,29 @@ def _devices_with_entities(
             # a distinct LUX widget reading landed; stale Lux
             # entities from an earlier both-widget fetch are
             # not referenced once that data is gone.
-            reading = spectrum.get(device_id)
+            lux_reading = (
+                getattr(reading, "lux_reading", None)
+                if reading is not None
+                else None
+            )
             expect_lux = (
                 expect_spectrum
-                and reading is not None
-                and getattr(reading, "lux_reading", None) is not None
+                and lux_reading is not None
+                and _model_key(device_dict)
+                not in ("home", "pond")
             )
             if expect_lux:
-                for key in LUX_SPECTRUM_KEYS:
+                lux_channel = {
+                    "lux_light_red": "red",
+                    "lux_light_green": "green",
+                    "lux_light_blue": "blue",
+                }
+                for key in [
+                    k
+                    for k in LUX_SPECTRUM_KEYS
+                    if getattr(lux_reading, lux_channel[k], None)
+                    is not None
+                ]:
                     entity_id = _entity_id(
                         hass,
                         "sensor",
@@ -1920,7 +2019,23 @@ def _device_signature(coordinator) -> tuple:
                 for device_id, device in data.items()
             )
         ),
-        tuple(sorted(str(device_id) for device_id in spectrum)),
+        tuple(
+            sorted(
+                (
+                    str(device_id),
+                    str(getattr(reading, "source", "")),
+                    tuple(
+                        channel
+                        for channel in ("red", "green", "blue")
+                        if getattr(reading, channel, None)
+                        is not None
+                    ),
+                    getattr(reading, "lux_reading", None)
+                    is not None,
+                )
+                for device_id, reading in spectrum.items()
+            )
+        ),
         tuple(
             sorted(
                 (str(device_id), str(line_key), float(value))

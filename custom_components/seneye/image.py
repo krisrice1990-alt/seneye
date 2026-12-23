@@ -22,7 +22,7 @@ from .api import SeneyeDevice
 from .const import CONF_SPECTRUM, validate_spectrum
 from .coordinator import SeneyeCoordinator
 from .entity import SeneyeEntity, async_add_discovered_entities
-from .web import spectrum_svg
+from .web import spectrum_is_fresh, spectrum_svg
 
 
 async def async_setup_entry(
@@ -37,7 +37,13 @@ async def async_setup_entry(
     def build(device: SeneyeDevice) -> list[ImageEntity]:
         # Only once spectrum data was actually found for the tank;
         # appears on a later poll when the website fetch lands.
-        if (
+        # Home/Pond spectrum is Lux only; Reef may show PAR
+        # and/or Lux, each titled by its source widget.
+        home_pond = device.type_code in ("1", "2")
+        if home_pond:
+            if "lux" not in device.readings:
+                return []
+        elif (
             "par" not in device.readings
             and "lux" not in device.readings
         ):
@@ -45,7 +51,9 @@ async def async_setup_entry(
         spectrum = (getattr(coordinator, "spectrum", None) or {}).get(
             device.device_id
         )
-        if spectrum is None:
+        if spectrum is None or not spectrum.has_channel():
+            return []
+        if home_pond and spectrum.source != "lux":
             return []
         images = [
             SeneyeSpectrumImage(
@@ -53,8 +61,14 @@ async def async_setup_entry(
             )
         ]
         # Distinct Lux bars only when a separate LUX widget
-        # reading exists; never a duplicate of the primary.
-        if getattr(spectrum, "lux_reading", None) is not None:
+        # reading exists on a model that may show both; never
+        # a duplicate of the primary.
+        lux_reading = getattr(spectrum, "lux_reading", None)
+        if (
+            lux_reading is not None
+            and lux_reading.has_channel()
+            and not home_pond
+        ):
             images.append(
                 SeneyeSpectrumImage(
                     hass,
@@ -70,7 +84,15 @@ async def async_setup_entry(
 
 
 class SeneyeSpectrumImage(SeneyeEntity, ImageEntity):
-    """Spectrum R/G/B bar picture for one tank."""
+    """Spectrum R/G/B bar picture for one tank.
+
+    Named for the widget that supplied the point — "PAR
+    spectrum" only from the PAR widget, "Lux spectrum" only
+    from the LUX widget — and renamed if a later fetch's
+    source changes. Unavailable when the point is stale,
+    undated, or the monitor is known disconnected, out of
+    water, or stale: old bars are never served as current.
+    """
 
     _attr_icon = "mdi:chart-bar"
     _attr_content_type = "image/svg+xml"
@@ -85,7 +107,6 @@ class SeneyeSpectrumImage(SeneyeEntity, ImageEntity):
         lux: bool = False,
     ) -> None:
         self._lux = lux
-        self._attr_name = "Lux spectrum" if lux else "Light spectrum"
         SeneyeEntity.__init__(
             self,
             coordinator,
@@ -94,6 +115,7 @@ class SeneyeSpectrumImage(SeneyeEntity, ImageEntity):
             "lux_spectrum_curve" if lux else "spectrum_curve",
         )
         ImageEntity.__init__(self, hass)
+        self._refresh_name()
         self._attr_image_last_updated = self._spectrum_time()
 
     def _spectrum(self):
@@ -104,31 +126,68 @@ class SeneyeSpectrumImage(SeneyeEntity, ImageEntity):
             return getattr(reading, "lux_reading", None)
         return reading
 
-    def _spectrum_time(self) -> datetime:
+    def _refresh_name(self) -> None:
         spectrum = self._spectrum()
-        if spectrum is not None and spectrum.measured_at is not None:
-            return spectrum.measured_at
-        return datetime.now(timezone.utc)
+        if self._lux or (
+            spectrum is not None and spectrum.source == "lux"
+        ):
+            self._attr_name = "Lux spectrum"
+        elif spectrum is not None and spectrum.source == "par":
+            self._attr_name = "PAR spectrum"
+        else:
+            self._attr_name = "Light spectrum"
+
+    def _spectrum_time(self) -> datetime:
+        # Measured time first, then fetch time: never "now",
+        # which would claim a fresh picture for an old point.
+        # With neither known, the epoch says so honestly and
+        # the entity is unavailable (undated point).
+        spectrum = self._spectrum()
+        if spectrum is not None:
+            if spectrum.measured_at is not None:
+                return spectrum.measured_at
+            if spectrum.fetched_at is not None:
+                return spectrum.fetched_at
+        last_success = getattr(
+            self.coordinator, "spectrum_last_success", None
+        )
+        if last_success is not None:
+            return last_success
+        return datetime(1970, 1, 1, tzinfo=timezone.utc)
 
     @property
     def available(self) -> bool:
-        return super().available and self._spectrum() is not None
+        if not super().available:
+            return False
+        device = self.device
+        spectrum = self._spectrum()
+        if device is None or spectrum is None:
+            return False
+        if (
+            device.disconnected is True
+            or device.out_of_water is True
+            or device.is_stale() is True
+        ):
+            return False
+        return spectrum.has_channel() and spectrum_is_fresh(spectrum)
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        # New spectrum point: tell the frontend to refetch.
+        # New spectrum point: tell the frontend to refetch,
+        # with the point's own measured/fetch time.
+        self._refresh_name()
         self._attr_image_last_updated = self._spectrum_time()
         super()._handle_coordinator_update()
 
     async def async_image(self) -> bytes | None:
         spectrum = self._spectrum()
-        if spectrum is None:
+        if spectrum is None or not self.available:
             return None
         device = self.device
-        kind = "lux spectrum" if self._lux else "light spectrum"
+        kind = self._attr_name.lower()
         title = (
             f"{device.description} {kind}"
             if device is not None
-            else kind.capitalize()
+            else self._attr_name
         )
         return spectrum_svg(spectrum, title)

@@ -1,12 +1,20 @@
 """Seneye website (seneye.me) spectrum client.
 
 The official API sends no colour data. The seneye.me dashboard
-does: its PAR/LUX widget history points carry ``r``/``g``/``b``
-percentages, and the Kelvin widget points carry a hex colour.
+does: its PAR and LUX widgets are separate widgets, and each
+widget's history points carry that widget's own ``r``/``g``/``b``
+percentages (``{x, y, r, g, b}``); the Kelvin widget points
+carry ``{x, y, c}``. A board may expose both widgets, only
+PAR, or only LUX — whichever widget supplied a point is the
+only name that point may ever be shown under. LUX data is
+never titled PAR and PAR data is never titled Lux. Seneye's
+own docs describe one three-point RGB graph alongside separate
+PAR/LUX/Kelvin values, so the two widgets' percentages are
+reported per widget, not claimed as two physical spectra.
 That is all the colour data there is: three percentages.
 No wavelength points are sent, so no real spectrum curve
-can be drawn from it — the picture entity shows the three
-reported percentages as bars, nothing invented between them.
+can be drawn from it — the picture entity shows the reported
+percentages as bars, nothing invented between them.
 
 This module logs in to the website the same way a browser does
 (SAML SSO: www.seneye.me/login redirects through
@@ -33,7 +41,7 @@ import json
 import logging
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from typing import Any
@@ -82,6 +90,13 @@ _MAX_REDIRECTS = 10
 # tank added to the account eventually gets its spectrum.
 _DISCOVERY_TTL = timedelta(hours=6)
 _HEX_COLOUR = re.compile(r"^[0-9a-fA-F]{6}$")
+# A spectrum point is current only inside this window: the
+# device reports every 30 minutes and the website fetch runs
+# every 30 minutes, so two hours (the same stale line the API
+# readings use) is generous. Older, far-future, or undated
+# points are not current data and are never shown as such.
+SPECTRUM_MAX_AGE = timedelta(hours=2)
+SPECTRUM_FUTURE_SKEW = timedelta(minutes=15)
 
 
 class SeneyeWebError(Exception):
@@ -94,22 +109,51 @@ class SeneyeWebAuthError(SeneyeWebError):
 
 @dataclass
 class SpectrumReading:
-    """Latest light spectrum point for one tank."""
+    """Latest light spectrum point for one tank.
 
-    red: float
-    green: float
-    blue: float
+    A channel is None when Seneye did not report it in the
+    point; the reported channels still show. Values are kept
+    exactly as reported, including above 100 — never clamped,
+    rounded, or dropped for being out of the expected range.
+    """
+
+    red: float | None
+    green: float | None
+    blue: float | None
     measured_at: datetime | None = None
     kelvin_colour: str | None = None  # "#rrggbb" from Kelvin widget
     source: str = "par"  # widget the r/g/b rode in on: par/lux
     source_value: float | None = None
     kelvin_value: float | None = None
+    kelvin_measured_at: datetime | None = None
+    fetched_at: datetime | None = None
     # Distinct LUX-widget spectrum, only when the board exposes
     # both widgets and this reading came from PAR. When LUX is
-    # the fallback source this stays None — the primary entities
-    # already show that data, and a second copy would be a fake
-    # duplicate, not a lux spectrum.
+    # the only source this stays None — the primary entities
+    # already show that data (titled Lux), and a second copy
+    # would be a fake duplicate.
     lux_reading: "SpectrumReading | None" = None
+
+    def channels(self) -> dict[str, float | None]:
+        return {
+            "red": self.red,
+            "green": self.green,
+            "blue": self.blue,
+        }
+
+    def has_channel(self) -> bool:
+        return any(v is not None for v in self.channels().values())
+
+
+def spectrum_is_fresh(
+    reading: SpectrumReading | None,
+    now: datetime | None = None,
+) -> bool:
+    """True only for a dated point inside the current window."""
+    if reading is None or reading.measured_at is None:
+        return False
+    age = (now or datetime.now(timezone.utc)) - reading.measured_at
+    return -SPECTRUM_FUTURE_SKEW <= age <= SPECTRUM_MAX_AGE
 
 
 @dataclass
@@ -117,14 +161,19 @@ class _Widget:
     entity_id: str
     title: str
     kind: str | None  # "par" / "lux" / "kelvin" / None
-    hints: set[str] = field(default_factory=set)
+    identity_ids: set[str] = field(default_factory=set)
+    identity_names: set[str] = field(default_factory=set)
 
 
 @dataclass
 class _Board:
     board_id: str
     widgets: list[_Widget] = field(default_factory=list)
-    hints: set[str] = field(default_factory=set)
+    # Tank name as shown next to this board in the shell page,
+    # when the shell carries one (see parse_shell_boards).
+    name: str | None = None
+    identity_ids: set[str] = field(default_factory=set)
+    identity_names: set[str] = field(default_factory=set)
 
 
 # ------------------------------------------------------------------
@@ -228,6 +277,90 @@ def username_from_url(url: str) -> str | None:
     return first
 
 
+class _ShellBoardParser(HTMLParser):
+    """Board links in the shell: ``#p=<id>`` anchors + their text.
+
+    Seneye's dashboard overview puts the device name at the top
+    of the dashboard and clicking it opens that device's page,
+    so an anchor to a board fragment whose text is the tank
+    name is the shell's own identity for that board. Only
+    anchor text (or its title attribute) is taken as a name;
+    surrounding page text is never guessed into one.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.boards: list[tuple[str, str | None]] = []
+        self._current: list | None = None  # [board_id, title, text]
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "a":
+            return
+        attr = dict(attrs)
+        href = attr.get("href") or ""
+        match = re.search(r"[#?&]p=(\d{1,12})\b", href)
+        if match:
+            title = (attr.get("title") or "").strip() or None
+            self._current = [match.group(1), title, []]
+
+    def handle_data(self, data):
+        if self._current is not None:
+            self._current[2].append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self._current is not None:
+            board_id, title, chunks = self._current
+            name = " ".join("".join(chunks).split()) or title
+            if name and len(name) > 128:
+                name = None
+            self.boards.append((board_id, name))
+            self._current = None
+
+
+def parse_shell_boards(
+    page_html: str,
+) -> list[tuple[str, str | None]]:
+    """(board_id, shell tank name or None) pairs, in page order.
+
+    Names come only from board anchors (see _ShellBoardParser).
+    Ids also found by the looser patterns in parse_board_ids
+    are appended with no name — an id alone is not a name.
+    """
+    parser = _ShellBoardParser()
+    try:
+        parser.feed(page_html or "")
+    except Exception:
+        parser.boards = []
+    boards: list[tuple[str, str | None]] = []
+    seen: dict[str, int] = {}
+    names_seen: dict[str, set[str]] = {}
+    for board_id, name in parser.boards:
+        if name:
+            names_seen.setdefault(board_id, set()).add(
+                name.casefold()
+            )
+        if board_id in seen:
+            # A later anchor may carry the name the first lacked.
+            index = seen[board_id]
+            if boards[index][1] is None and name:
+                boards[index] = (board_id, name)
+            continue
+        seen[board_id] = len(boards)
+        boards.append((board_id, name))
+    # Two different names for one board is ambiguous identity,
+    # not a name: drop it rather than pick one.
+    boards = [
+        (board_id, name if len(names_seen.get(board_id, ())) <= 1
+         else None)
+        for board_id, name in boards
+    ]
+    for board_id in parse_board_ids(page_html):
+        if board_id not in seen:
+            seen[board_id] = len(boards)
+            boards.append((board_id, None))
+    return boards[:_MAX_BOARDS]
+
+
 def parse_board_ids(page_html: str) -> list[str]:
     """Dashboard board ids from the shell page, in page order.
 
@@ -261,20 +394,76 @@ def classify_widget(title: str) -> str | None:
     return None
 
 
-def _hints_from(raw: dict) -> set[str]:
-    """Device-identifying strings a payload may carry, if any."""
-    hints: set[str] = set()
+# Identity fields only. A generic "name" on a widget is its
+# title ("PAR"), not a tank name, and any key merely containing
+# "device"/"tank" is not identity — the old broad hint scan
+# could match a tank named after a widget title. Only fields
+# whose whole meaning is which device this is count, and only
+# an exact value match assigns (see assign_boards). None of
+# these fields is proven live yet; if Seneye sends none of
+# them and the shell carries no board name, spectrum is left
+# unattributed rather than guessed onto a tank.
+_IDENTITY_ID_KEYS = {
+    "device_id", "deviceid", "sud_id", "sudid",
+    "tank_id", "tankid", "monitor_id", "monitorid",
+}
+_IDENTITY_NAME_KEYS = {
+    "device_name", "devicename", "tank_name", "tankname",
+    "description", "device_description", "tank_description",
+}
+
+
+def _identity_from(
+    raw: Any, *, allow_description: bool = False
+) -> tuple[set[str], set[str]]:
+    """(device ids, tank names) a payload explicitly carries.
+
+    ``description`` counts only at board level: on a widget it
+    describes the widget, not the tank.
+    """
+    ids: set[str] = set()
+    names: set[str] = set()
+    if not isinstance(raw, dict):
+        return ids, names
     for key, value in raw.items():
         lowered = str(key).lower()
-        if any(
-            token in lowered
-            for token in ("device", "sud", "tank", "description", "name")
-        ) and isinstance(value, (str, int)):
-            text = str(value).strip()
-            if text and len(text) <= 128:
-                hints.add(text)
-                hints.add(text.lower())
-    return hints
+        if not isinstance(value, (str, int)) or isinstance(
+            value, bool
+        ):
+            continue
+        text = str(value).strip()
+        if not text or len(text) > 128:
+            continue
+        if lowered in _IDENTITY_ID_KEYS:
+            ids.add(text)
+        elif lowered in _IDENTITY_NAME_KEYS and (
+            allow_description or "description" not in lowered
+        ):
+            names.add(text)
+    return ids, names
+
+
+def _board_identity(
+    payload: Any,
+) -> tuple[set[str], set[str]]:
+    """Board-level identity from a board-init payload.
+
+    Top level, plus a nested board/device/tank object when
+    present. Widget entries are not scanned here — their
+    identity is read per widget in parse_board_widgets, and
+    a widget's description is not a tank name.
+    """
+    ids, names = _identity_from(payload, allow_description=True)
+    if isinstance(payload, dict):
+        for key in ("board", "device", "tank", "sud", "monitor"):
+            child = payload.get(key)
+            if isinstance(child, dict):
+                child_ids, child_names = _identity_from(
+                    child, allow_description=True
+                )
+                ids |= child_ids
+                names |= child_names
+    return ids, names
 
 
 def parse_board_widgets(payload: Any) -> list[_Widget]:
@@ -327,12 +516,14 @@ def parse_board_widgets(payload: Any) -> list[_Widget]:
             title or "period" in raw or "entity_id" in raw
         ):
             seen.add(entity_id)
+            identity_ids, identity_names = _identity_from(raw)
             widgets.append(
                 _Widget(
                     entity_id=entity_id,
                     title=title,
                     kind=classify_widget(title),
-                    hints=_hints_from(raw),
+                    identity_ids=identity_ids,
+                    identity_names=identity_names,
                 )
             )
         for value in raw.values():
@@ -366,165 +557,243 @@ def _points(payload: Any) -> list[dict]:
     return []
 
 
-def _latest_point(points: list[dict], required: tuple[str, ...]):
-    """Newest point (max x) carrying every required key, or None."""
-    best = None
-    best_x = None
-    for point in points:
-        if any(key not in point for key in required):
-            continue
-        x = _to_float(point.get("x"))
-        if x is None:
-            x = 0.0
-        if best_x is None or x >= best_x:
-            best, best_x = point, x
-    return best
-
-
-def parse_spectrum_point(payload: Any, source: str) -> SpectrumReading | None:
-    """Latest r/g/b percentages from a PAR/LUX widget payload."""
-    point = _latest_point(_points(payload), ("r", "g", "b"))
-    if point is None:
-        return None
-    values = [_to_float(point.get(key)) for key in ("r", "g", "b")]
-    if any(v is None or not 0 <= v <= 100 for v in values):
-        return None
-    measured_at = None
+def _point_time(point: dict) -> datetime | None:
+    """Point timestamp from epoch-seconds ``x``, or None."""
     epoch = _to_float(point.get("x"))
-    if epoch is not None and 0 < epoch < 4_102_444_800:
-        measured_at = datetime.fromtimestamp(epoch, tz=timezone.utc)
-    return SpectrumReading(
-        red=values[0],
-        green=values[1],
-        blue=values[2],
-        measured_at=measured_at,
-        source=source,
-        source_value=_to_float(point.get("y")),
-    )
+    if epoch is None or not 0 < epoch < 4_102_444_800:
+        return None
+    try:
+        return datetime.fromtimestamp(epoch, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
-def parse_kelvin_point(payload: Any) -> tuple[float | None, str | None]:
-    """Latest (kelvin, "#rrggbb") from a Kelvin widget payload."""
-    point = _latest_point(_points(payload), ("c",))
-    if point is None:
-        point = _latest_point(_points(payload), ("y",))
-    if point is None:
-        return None, None
-    colour = point.get("c")
-    if isinstance(colour, str) and _HEX_COLOUR.match(
-        colour.strip().lstrip("#")
-    ):
-        colour = "#" + colour.strip().lstrip("#").lower()
-    else:
-        colour = None
-    return _to_float(point.get("y")), colour
+def _fresh_points(
+    points: list[dict], now: datetime
+) -> list[tuple[datetime, dict]]:
+    """Dated points inside the current window, newest first.
+
+    Undated points have unproven age, stale points are not
+    current, and far-future points are corrupt/skewed: none
+    of them is ever presented as the latest reading. A
+    future point does not hide an older real point still
+    inside the window.
+    """
+    dated = []
+    for point in points:
+        measured_at = _point_time(point)
+        if measured_at is None:
+            continue
+        age = now - measured_at
+        if -SPECTRUM_FUTURE_SKEW <= age <= SPECTRUM_MAX_AGE:
+            dated.append((measured_at, point))
+    dated.sort(key=lambda item: item[0], reverse=True)
+    return dated
 
 
-def _value_score(board_value: float | None, device_value: Any) -> float:
-    """How well a widget's latest value matches a device reading."""
-    device_number = _to_float(device_value)
-    if board_value is None or device_number is None:
-        return 0.0
-    scale = max(abs(board_value), abs(device_number), 1.0)
-    relative = abs(board_value - device_number) / scale
-    if relative <= 0.02:
-        return 30.0
-    if relative <= 0.10:
-        return 15.0
-    if relative <= 0.25:
-        return 5.0
-    return 0.0
+def parse_spectrum_point(
+    payload: Any,
+    source: str,
+    now: datetime | None = None,
+) -> SpectrumReading | None:
+    """Latest current r/g/b percentages from one widget payload.
+
+    ``source`` is the widget this payload came from ("par" or
+    "lux") and stays attached to the reading: the bars are
+    only ever titled by that widget. The newest fresh point
+    carrying at least one channel wins; a missing/invalid
+    channel is None (not reported) and never hides the real
+    channels beside it. Values pass through exactly as
+    reported, above 100 included.
+    """
+    if source not in ("par", "lux"):
+        return None
+    now = now or datetime.now(timezone.utc)
+    for measured_at, point in _fresh_points(_points(payload), now):
+        values = [
+            _to_float(point.get(key)) for key in ("r", "g", "b")
+        ]
+        if all(value is None for value in values):
+            continue
+        return SpectrumReading(
+            red=values[0],
+            green=values[1],
+            blue=values[2],
+            measured_at=measured_at,
+            source=source,
+            source_value=_to_float(point.get("y")),
+        )
+    return None
 
 
-# Board matching thresholds. A value match scores 30 (exact),
-# 15 (within 10%) or 5 (within 25%); a device id/name hint is
-# 100. Assignment needs real evidence, not the weakest signal:
-# a lone 25%-off value (5) or a lone 10%-off value (15) never
-# assigns, and the winner must beat the next-best tank by a
-# clear margin — two dark tanks (PAR 0, Kelvin 0) score
-# identically against two dark boards, and picking either
-# would be a guess, so ties stay unassigned.
-_MATCH_MIN_SCORE = 30.0
-_MATCH_MARGIN = 15.0
+def parse_kelvin_point(
+    payload: Any,
+    now: datetime | None = None,
+) -> tuple[float | None, str | None, datetime | None]:
+    """Latest current (kelvin, "#rrggbb", measured_at).
+
+    Same freshness window as the spectrum points: a stale or
+    undated Kelvin colour is not current data.
+    """
+    now = now or datetime.now(timezone.utc)
+    for measured_at, point in _fresh_points(_points(payload), now):
+        if "c" not in point and "y" not in point:
+            continue
+        colour = point.get("c")
+        if isinstance(colour, str) and _HEX_COLOUR.match(
+            colour.strip().lstrip("#")
+        ):
+            colour = "#" + colour.strip().lstrip("#").lower()
+        else:
+            colour = None
+        return _to_float(point.get("y")), colour, measured_at
+    return None, None, None
+
+
+def _model_key(device: dict[str, Any]) -> str | None:
+    """reef/home/pond for a coordinator device dict, or None."""
+    type_code = str(device.get("type_code") or "")
+    if type_code in ("1", "2", "3"):
+        return {"1": "home", "2": "pond", "3": "reef"}[type_code]
+    model = str(device.get("model") or "").strip().lower()
+    if model in ("home", "pond", "reef"):
+        return model
+    for key in ("reef", "pond", "home"):
+        if key in model:
+            return key
+    return None
+
+
+def _for_model(
+    reading: SpectrumReading, device: dict[str, Any]
+) -> SpectrumReading | None:
+    """The reading as this tank's model may show it, or None.
+
+    Reef: PAR primary with the distinct Lux reading beside
+    it. Home/Pond: Lux spectrum only — a PAR-widget point is
+    never shown for them, and when both widgets exist the
+    Lux point becomes the one spectrum shown. Unknown model:
+    as reported, titled by its source widget.
+    """
+    if _model_key(device) in ("home", "pond"):
+        if reading.lux_reading is not None:
+            lux = replace(
+                reading.lux_reading,
+                kelvin_colour=reading.kelvin_colour,
+                kelvin_value=reading.kelvin_value,
+                kelvin_measured_at=reading.kelvin_measured_at,
+                fetched_at=reading.fetched_at,
+                lux_reading=None,
+            )
+            return lux
+        if reading.source != "lux":
+            return None
+    return reading
 
 
 def assign_boards(
     boards: list[tuple[_Board, SpectrumReading]],
     devices: list[dict[str, Any]],
 ) -> dict[str, SpectrumReading]:
-    """Match website boards to API devices, never guessing a tank.
+    """Match website boards to API devices by identity only.
 
-    A board is assigned only on clear evidence: a device
-    id/name hint in the payload, the widget's latest
-    PAR/LUX/Kelvin values matching that device's API readings
-    strongly (score >= _MATCH_MIN_SCORE) and by a clear margin
-    over the next-best tank, or there being exactly one
-    eligible tank and one board. Ties and weak-only matches
-    are left unassigned (spectrum unavailable) rather than put
-    on the wrong tank.
+    A board is attributed to a tank only on proven identity:
+    the board id or an explicit identity field equals the
+    device id, or the shell/payload tank name exactly matches
+    one device's name (and no other board claims that name).
+    Value similarity never assigns — two tanks under the same
+    light, or both dark, match each other's values — and
+    neither does there being only one tank and one board:
+    that board could be a different device on the account
+    that the API list did not return. Anything unproven is
+    left unattributed (spectrum unavailable) rather than put
+    on the wrong tank. If Seneye's shell/payloads carry no
+    identity field live, spectrum stays unavailable until
+    the real field is known; that is the safe failure.
     """
-    single_pair = len(devices) == 1 and len(boards) == 1
-    # Per board: its best device, only if the evidence is
-    # strong and unambiguous.
-    candidates: list[tuple[float, str, SpectrumReading]] = []
+    by_id: dict[str, dict[str, Any]] = {}
+    name_counts: dict[str, int] = {}
+    for device in devices:
+        device_id = str(device.get("device_id") or "")
+        if not device_id:
+            continue
+        by_id[device_id] = device
+        name = " ".join(
+            str(device.get("name") or "").split()
+        ).casefold()
+        if name:
+            name_counts[name] = name_counts.get(name, 0) + 1
+
+    # Per board: (strength, device_id) claims. Id identity
+    # (2) outranks name identity (1); a board claiming two
+    # different tanks at its best strength claims neither.
+    claims: list[tuple[int, str, SpectrumReading]] = []
     for board, reading in boards:
-        hints = set(board.hints)
+        identity_ids = set(board.identity_ids)
+        identity_names = set(board.identity_names)
+        if board.name:
+            identity_names.add(board.name)
         for widget in board.widgets:
-            hints |= widget.hints
-        scores: list[tuple[float, str]] = []
-        for device in devices:
-            device_id = str(device.get("device_id") or "")
-            if not device_id:
-                continue
-            score = 0.0
-            name = str(device.get("name") or "").strip()
-            if device_id in hints or (
-                name and (name in hints or name.lower() in hints)
+            identity_ids |= widget.identity_ids
+            identity_names |= widget.identity_names
+        id_claims: set[str] = set()
+        if board.board_id and board.board_id in by_id:
+            id_claims.add(board.board_id)
+        id_claims |= {
+            identity_id
+            for identity_id in identity_ids
+            if identity_id in by_id
+        }
+        folded_names = {
+            " ".join(name.split()).casefold()
+            for name in identity_names
+            if name.strip()
+        }
+        name_claims: set[str] = set()
+        for device_id, device in by_id.items():
+            name = " ".join(
+                str(device.get("name") or "").split()
+            ).casefold()
+            if (
+                name
+                and name in folded_names
+                and name_counts.get(name) == 1
             ):
-                score += 100.0
-            if reading.source == "par":
-                score += _value_score(
-                    reading.source_value, device.get("par")
-                )
-            elif reading.source == "lux":
-                score += _value_score(
-                    reading.source_value, device.get("lux")
-                )
-            if reading.lux_reading is not None:
-                score += _value_score(
-                    reading.lux_reading.source_value,
-                    device.get("lux"),
-                )
-            score += _value_score(
-                reading.kelvin_value, device.get("kelvin")
-            )
-            scores.append((score, device_id))
-        if not scores:
-            continue
-        scores.sort(key=lambda item: item[0], reverse=True)
-        best_score, best_id = scores[0]
-        next_score = scores[1][0] if len(scores) > 1 else 0.0
-        if single_pair:
-            candidates.append((best_score, best_id, reading))
-        elif (
-            best_score >= _MATCH_MIN_SCORE
-            and best_score - next_score >= _MATCH_MARGIN
+                name_claims.add(device_id)
+        # Identity evidence pointing at two different tanks
+        # (e.g. a board id that happens to equal another
+        # tank's device id while the shell name says this
+        # one) is ambiguous: attribute to neither.
+        if id_claims and name_claims and id_claims.isdisjoint(
+            name_claims
         ):
-            candidates.append((best_score, best_id, reading))
-    # Two boards claiming the same tank: only a clear winner
-    # assigns; near-ties for one tank are a guess too.
-    by_device: dict[str, list[tuple[float, SpectrumReading]]] = {}
-    for score, device_id, reading in candidates:
-        by_device.setdefault(device_id, []).append((score, reading))
+            continue
+        if id_claims:
+            if len(id_claims) != 1:
+                continue
+            claims.append((2, id_claims.pop(), reading))
+        elif len(name_claims) == 1:
+            claims.append((1, name_claims.pop(), reading))
+
+    # Two boards claiming one tank: only a strictly stronger
+    # identity wins; equal claims are ambiguous, so neither
+    # board's spectrum is attributed to that tank.
+    by_device: dict[str, list[tuple[int, SpectrumReading]]] = {}
+    for strength, device_id, reading in claims:
+        by_device.setdefault(device_id, []).append((strength, reading))
     assigned: dict[str, SpectrumReading] = {}
-    for device_id, claims in by_device.items():
-        claims.sort(key=lambda item: item[0], reverse=True)
+    for device_id, device_claims in by_device.items():
+        device_claims.sort(key=lambda item: item[0], reverse=True)
         if (
-            len(claims) > 1
-            and claims[0][0] - claims[1][0] < _MATCH_MARGIN
+            len(device_claims) > 1
+            and device_claims[0][0] == device_claims[1][0]
         ):
             continue
-        assigned[device_id] = claims[0][1]
+        reading = _for_model(
+            device_claims[0][1], by_id[device_id]
+        )
+        if reading is not None:
+            assigned[device_id] = reading
     return assigned
 
 
@@ -541,6 +810,11 @@ _BAR_CHANNELS = (
 )
 
 
+def _exact(value: float) -> str:
+    """A reported number as reported: no rounding, no clamp."""
+    return f"{value:.10g}"
+
+
 def spectrum_svg(
     reading: SpectrumReading,
     title: str = "Light spectrum",
@@ -548,56 +822,87 @@ def spectrum_svg(
 ) -> bytes:
     """The reported R/G/B percentages as a bar SVG image.
 
-    Bar heights are Seneye's exact percentages (tester
-    R50 G100 B83 draws bars at 50/100/83). ``kind`` is kept
-    for call compatibility and ignored: PAR and Lux readings
-    are both just three percentages. Served through an image
-    entity because HA's markdown card strips inline SVG.
+    Bar heights and labels are Seneye's exact percentages
+    (tester R50 G100 B83 draws bars at 50/100/83; R50.6
+    labels 50.6). A value above 100 (or below 0) rescales
+    the axis so bar and label still agree — the bar is never
+    clamped to 100 under a larger label. A channel Seneye
+    did not report gets no bar and a "not reported" label;
+    the reported channels beside it still show. ``kind`` is
+    kept for call compatibility and ignored: the title the
+    caller passes carries the source widget's name. Served
+    through an image entity because HA's markdown card
+    strips inline SVG.
     """
     del kind
     width, height = 640, 320
     left, right, top, bottom = 48, 16, 36, 36
     plot_w = width - left - right
     plot_h = height - top - bottom
+    values = reading.channels()
+    present = [v for v in values.values() if v is not None]
+    axis_lo = min([0.0, *present])
+    axis_hi = max([100.0, *present])
+    span = axis_hi - axis_lo or 100.0
 
     def py(pct: float) -> float:
-        return top + (100 - max(0.0, min(100.0, pct))) / 100 * plot_h
+        return top + (axis_hi - pct) / span * plot_h
 
-    values = {
-        "red": reading.red,
-        "green": reading.green,
-        "blue": reading.blue,
-    }
+    grid_values = [axis_lo, 0.0, 50.0, 100.0, axis_hi]
     grid = []
-    for pct in (0, 50, 100):
+    for pct in dict.fromkeys(grid_values):
+        if not axis_lo <= pct <= axis_hi:
+            continue
         y = py(pct)
         grid.append(
             f'<line x1="{left}" y1="{y:.1f}" x2="{width - right}" '
             f'y2="{y:.1f}" stroke="#3a3f4a" stroke-width="1"/>'
             f'<text x="{left - 6}" y="{y + 4:.1f}" fill="#9aa3b2" '
-            f'font-size="12" text-anchor="end">{pct}</text>'
+            f'font-size="12" text-anchor="end">{_exact(pct)}</text>'
         )
     slot = plot_w / 3
     bar_w = slot * 0.45
     bars = []
     for index, (channel, label, colour) in enumerate(_BAR_CHANNELS):
-        pct = max(0.0, min(100.0, values[channel]))
         x = left + slot * index + (slot - bar_w) / 2
+        centre = x + bar_w / 2
+        value = values[channel]
+        if value is None:
+            bars.append(
+                f'<text x="{centre:.1f}" y="{py(0) - 10:.1f}" '
+                f'fill="#9aa3b2" font-size="13" font-weight="bold" '
+                f'text-anchor="middle">{label} not reported</text>'
+            )
+        else:
+            bar_top = min(py(value), py(0))
+            bar_height = abs(py(0) - py(value))
+            label_y = (
+                max(py(value) - 10, 14)
+                if value >= 0
+                else min(py(value) + 20, height - bottom)
+            )
+            bars.append(
+                f'<rect x="{x:.1f}" y="{bar_top:.1f}" '
+                f'width="{bar_w:.1f}" height="{bar_height:.1f}" '
+                f'rx="6" fill="{colour}"/>'
+                f'<text x="{centre:.1f}" y="{label_y:.1f}" '
+                f'fill="{colour}" font-size="15" '
+                f'font-weight="bold" text-anchor="middle">'
+                f"{label} {_exact(value)}%</text>"
+            )
         bars.append(
-            f'<rect x="{x:.1f}" y="{py(pct):.1f}" '
-            f'width="{bar_w:.1f}" height="{py(0) - py(pct):.1f}" '
-            f'rx="6" fill="{colour}"/>'
-            f'<text x="{x + bar_w / 2:.1f}" '
-            f'y="{max(py(pct) - 10, 14):.1f}" fill="{colour}" '
-            f'font-size="15" font-weight="bold" '
-            f'text-anchor="middle">{label} {values[channel]:g}%</text>'
-            f'<text x="{x + bar_w / 2:.1f}" y="{height - 12}" '
+            f'<text x="{centre:.1f}" y="{height - 12}" '
             f'fill="#9aa3b2" font-size="12" '
             f'text-anchor="middle">{channel.capitalize()}</text>'
         )
+    caption_text = "As reported by Seneye (R/G/B % only)"
+    if reading.measured_at is not None:
+        caption_text += (
+            f" · measured {reading.measured_at.isoformat()}"
+        )
     caption = (
         f'<text x="{left}" y="20" fill="#9aa3b2" font-size="12">'
-        "As reported by Seneye (R/G/B % only)</text>"
+        f"{html.escape(caption_text)}</text>"
     )
     safe_title = html.escape(title)
     svg = (
@@ -841,8 +1146,8 @@ class SeneyeWebClient:
                 "GET", self._base_url
             )
             self._check_auth(status, url, shell)
-        board_ids = parse_board_ids(shell)
-        if not board_ids:
+        shell_boards = parse_shell_boards(shell)
+        if not shell_boards:
             # No fragments in the shell: try the account devices
             # page, then a bare board init, before giving up.
             for path in ("customer/devices/",):
@@ -852,13 +1157,15 @@ class SeneyeWebClient:
                     )
                 except SeneyeWebError:
                     continue
-                board_ids = parse_board_ids(page)
-                if board_ids:
+                shell_boards = parse_shell_boards(page)
+                if shell_boards:
                     break
         boards: list[_Board] = []
-        if board_ids:
-            for board_id in board_ids:
-                boards.append(await self._async_board(board_id))
+        if shell_boards:
+            for board_id, board_name in shell_boards:
+                boards.append(
+                    await self._async_board(board_id, board_name)
+                )
         else:
             board = await self._async_board(None)
             if board.widgets:
@@ -875,7 +1182,9 @@ class SeneyeWebClient:
         self._discovered_at = now
         self._shell_html = ""
 
-    async def _async_board(self, board_id: str | None) -> _Board:
+    async def _async_board(
+        self, board_id: str | None, name: str | None = None
+    ) -> _Board:
         url = f"{self._base_url}dashboard/board/init"
         if board_id is not None:
             url += f"?p={quote(board_id, safe='')}"
@@ -891,10 +1200,11 @@ class SeneyeWebClient:
             raise SeneyeWebError(
                 "seneye.me board answer was not JSON"
             ) from None
-        board = _Board(board_id=board_id or "")
+        board = _Board(board_id=board_id or "", name=name)
         board.widgets = parse_board_widgets(payload)
-        if isinstance(payload, dict):
-            board.hints = _hints_from(payload)
+        board.identity_ids, board.identity_names = _board_identity(
+            payload
+        )
         return board
 
     def _check_auth(self, status: int, url: str, body: str) -> None:
@@ -933,16 +1243,40 @@ class SeneyeWebClient:
     ) -> list[tuple[_Board, SpectrumReading]]:
         results: list[tuple[_Board, SpectrumReading]] = []
         for board in self._boards:
-            # Fetch both widgets: each widget's points
-            # carry their own r/g/b. PAR stays the primary
-            # reading (existing entities unchanged); a distinct
-            # LUX reading rides along as lux_reading. LUX alone
-            # is still the fallback primary, with no duplicate.
+            # Fetch both widgets: each widget's points carry
+            # their own r/g/b, titled only by that widget.
+            # PAR stays the primary reading (existing entities
+            # unchanged) with a distinct LUX reading beside
+            # it; LUX alone is the primary, titled Lux, with
+            # no duplicate copy.
             by_kind: dict[str, SpectrumReading] = {}
-            for kind in ("par", "lux"):
-                widget = next(
-                    (w for w in board.widgets if w.kind == kind), None
+            for kind in ("par", "lux", "kelvin"):
+                candidates = [
+                    w for w in board.widgets if w.kind == kind
+                ]
+                if len(candidates) > 1:
+                    # Several widgets of one kind on a board:
+                    # only one whose own identity matches this
+                    # board may be used; picking the first
+                    # could read another tank's widget.
+                    candidates = [
+                        w for w in candidates
+                        if w.identity_ids & board.identity_ids
+                        or (
+                            board.name
+                            and board.name.casefold()
+                            in {
+                                n.casefold()
+                                for n in w.identity_names
+                            }
+                        )
+                    ]
+                widget = (
+                    candidates[0] if len(candidates) == 1 else None
                 )
+                if kind == "kelvin":
+                    kelvin_widget = widget
+                    continue
                 if widget is None:
                     continue
                 try:
@@ -960,20 +1294,24 @@ class SeneyeWebClient:
                 continue
             if reading.source == "par" and "lux" in by_kind:
                 reading.lux_reading = by_kind["lux"]
-            kelvin_widget = next(
-                (w for w in board.widgets if w.kind == "kelvin"), None
-            )
             if kelvin_widget is not None:
                 try:
                     payload = await self._async_widget_payload(
                         kelvin_widget
                     )
-                    kelvin, colour = parse_kelvin_point(payload)
+                    kelvin, colour, kelvin_at = parse_kelvin_point(
+                        payload
+                    )
                     reading.kelvin_value = kelvin
                     reading.kelvin_colour = colour
+                    reading.kelvin_measured_at = kelvin_at
                 except SeneyeWebError:
                     # Kelvin colour is a bonus; r/g/b already in hand.
                     pass
+            fetched_at = datetime.now(timezone.utc)
+            reading.fetched_at = fetched_at
+            if reading.lux_reading is not None:
+                reading.lux_reading.fetched_at = fetched_at
             results.append((board, reading))
         if not results:
             raise SeneyeWebError(
@@ -987,8 +1325,10 @@ class SeneyeWebClient:
         """Latest spectrum per device_id. Raises SeneyeWebError.
 
         ``devices`` is plain data from the coordinator:
-        [{device_id, name, par, lux, kelvin}]. One re-login is
-        attempted if the session has expired; never more.
+        [{device_id, name, model, type_code}]. Boards are
+        attributed by identity only (see assign_boards); the
+        reading values play no part in matching. One re-login
+        is attempted if the session has expired; never more.
         """
         async with self._lock:
             try:
@@ -1008,14 +1348,17 @@ class SeneyeWebClient:
         await self._async_discover()
         boards = await self._async_fetch_boards()
         assigned = assign_boards(boards, devices)
-        if not assigned and len(devices) > len(boards):
-            # A tank may have been added since discovery; refresh
+        if not assigned:
+            # A tank may have been added or renamed since
+            # discovery (cached shell names); refresh
             # discovery once and try again before giving up.
             await self._async_discover(force=True)
             boards = await self._async_fetch_boards()
             assigned = assign_boards(boards, devices)
         if not assigned:
             raise SeneyeWebError(
-                "Could not match seneye.me spectrum to a tank"
+                "Could not match seneye.me spectrum to a tank "
+                "by board identity (tank name or device id); "
+                "spectrum left unattributed rather than guessed"
             )
         return assigned
