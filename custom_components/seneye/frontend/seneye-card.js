@@ -5,7 +5,7 @@
  * config, customization, language, theme, accent and preset:
  *   custom:seneye-card           full card (everything)
  *   custom:seneye-readings-card  reading tiles only
- *   custom:seneye-light-card     PAR/Lux/Kelvin + spectrum curves
+ *   custom:seneye-light-card     PAR/Lux/Kelvin + spectrum bars
  *   custom:seneye-status-card    status, slide, problems, buttons
  *   custom:seneye-compact-card   one-line strip
  *   custom:seneye-graph-card     24h graph, reading picker
@@ -28,7 +28,7 @@
  *     light_red / light_green / light_blue        (PAR spectrum)
  *     lux_light_red / lux_light_green / lux_light_blue
  *   show_alert: true           (out-of-range strip, default on)
- *   show_spectrum: true        (spectrum curves, default on;
+ *   show_spectrum: true        (spectrum bars, default on;
  *                               full + light cards)
  *   demo: true                 (sample data, no entities needed)
  *   Customization (all optional, defaults clean):
@@ -61,12 +61,10 @@
  *   reading: temperature   (graph card: which reading to graph)
  *   Tap a tile for its 24h graph in-card (safe-range lines).
  *
- * Spectrum curves are drawn in-card from the R/G/B entities
- * with the same documented approximation as the integration's
- * spectrum image: PAR is the two-peak photosynthesis shape,
- * LUX the single human-eye bell. The R/G/B percentages are
- * Seneye's real numbers; the curve shape is an approximation,
- * not Seneye's own maths.
+ * Spectrum bars are drawn in-card from the R/G/B entities:
+ * three bars at exactly Seneye's reported percentages.
+ * Seneye sends no wavelength data, so there is no curve —
+ * nothing is modelled or interpolated.
  */
 
 const WATER = [
@@ -253,21 +251,6 @@ function seneyeEntitiesForDevice(hass, deviceId) {
   }
   return found;
 }
-
-// Spectrum curve model, kept in step with web.py
-// _CURVE_CHANNELS: [centre nm, channel, gain, sigma nm].
-const CURVE_CHANNELS = {
-  par: [
-    [450, "blue", 1.2, 30],
-    [550, "green", 0.04, 32],
-    [660, "red", 1.8, 30],
-  ],
-  lux: [
-    [465, "blue", 0.073, 42],
-    [545, "green", 0.95, 42],
-    [620, "red", 0.381, 42],
-  ],
-};
 
 // Card labels. English is the fallback for anything missing;
 // reading names use the terms aquarists use in each language.
@@ -484,67 +467,37 @@ function esc(value) {
   }[c]));
 }
 
-function curvePoints(rgb, kind) {
-  const points = [];
-  for (let nm = 400; nm <= 700; nm += 5) {
-    let total = 0;
-    for (const [centre, channel, gain, sigma] of CURVE_CHANNELS[kind]) {
-      total += rgb[channel] * gain *
-        Math.exp(-((nm - centre) ** 2) / (2 * sigma * sigma));
-    }
-    const edge = Math.min(1, (nm - 400) / 30, (700 - nm) / 30);
-    const taper = edge * edge * (3 - 2 * edge);
-    points.push([nm, Math.min(100, total * taper)]);
-  }
-  return points;
-}
-
-function curveSvg(rgb, kind, title) {
-  const w = 320, h = 150, left = 30, right = 8, top = 18, bottom = 22;
+function spectrumBarsSvg(rgb, title) {
+  // Three bars at exactly Seneye's reported percentages.
+  // No wavelength data exists, so no curve is drawn.
+  const w = 320, h = 150, left = 30, right = 8, top = 22, bottom = 22;
   const pw = w - left - right, ph = h - top - bottom;
-  const px = (nm) => left + ((nm - 400) / 300) * pw;
   const py = (pct) => top + ((100 - Math.max(0, Math.min(100, pct))) / 100) * ph;
-  const pts = curvePoints(rgb, kind);
-  const line = pts.map(([nm, pct], i) =>
-    `${i ? "L" : "M"}${px(nm).toFixed(1)} ${py(pct).toFixed(1)}`).join(" ");
-  const fill = `${line} L${px(700).toFixed(1)} ${py(0)} L${px(400).toFixed(1)} ${py(0)} Z`;
-  const byNm = Object.fromEntries(pts);
-  const colours = { blue: "#42a5f5", green: "#66bb6a", red: "#ef5350" };
-  // Marker label is the curve height at the channel centre,
-  // so the number matches the graph (raw green can be 100%
-  // while the PAR curve dips near zero at green). The raw
-  // Seneye channel percentages are captioned under the graph.
-  const markers = CURVE_CHANNELS[kind].map(([centre, channel]) => {
-    const curvePct = byNm[centre] || 0;
-    const y = py(curvePct);
-    return `<circle cx="${px(centre)}" cy="${y}" r="4" fill="${colours[channel]}"/>
-      <text x="${px(centre)}" y="${Math.max(y - 8, 11)}" fill="${colours[channel]}"
-        font-size="11" font-weight="700" text-anchor="middle">
-        ${channel[0].toUpperCase()} ${Math.round(curvePct)}%</text>`;
+  const channels = [["red", "R", "#ef5350"], ["green", "G", "#66bb6a"],
+    ["blue", "B", "#42a5f5"]];
+  const slot = pw / 3, barW = slot * 0.45;
+  const bars = channels.map(([channel, label, colour], i) => {
+    const pct = Math.max(0, Math.min(100, rgb[channel]));
+    const x = left + slot * i + (slot - barW) / 2;
+    return `<rect x="${x.toFixed(1)}" y="${py(pct).toFixed(1)}"
+        width="${barW.toFixed(1)}" height="${(py(0) - py(pct)).toFixed(1)}"
+        rx="4" fill="${colour}"/>
+      <text x="${(x + barW / 2).toFixed(1)}" y="${Math.max(py(pct) - 6, 11)}"
+        fill="${colour}" font-size="11" font-weight="700"
+        text-anchor="middle">${label} ${Math.round(rgb[channel])}%</text>
+      <text x="${(x + barW / 2).toFixed(1)}" y="${h - 6}" class="tick"
+        text-anchor="middle">${channel}</text>`;
   }).join("");
-  const ticks = (kind === "par" ? [400, 450, 550, 660, 700]
-    : [400, 465, 545, 620, 700])
-    .map((nm) => `<text x="${px(nm)}" y="${h - 6}" class="tick"
-      text-anchor="middle">${nm}</text>`).join("");
   const grid = [0, 50, 100].map((pct) =>
     `<line x1="${left}" y1="${py(pct)}" x2="${w - right}" y2="${py(pct)}" class="grid"/>
      <text x="${left - 4}" y="${py(pct) + 4}" class="tick" text-anchor="end">${pct}</text>`
   ).join("");
-  const grad = `seneye-grad-${kind}`;
-  return `<figure class="curve">
+  return `<figure class="spectrum-bars">
     <figcaption>${esc(title)}</figcaption>
-    <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(title)} spectrum curve">
-      <defs><linearGradient id="${grad}" x1="0" x2="1">
-        <stop offset="0" stop-color="#7e57c2"/><stop offset=".35" stop-color="#42a5f5"/>
-        <stop offset=".55" stop-color="#66bb6a"/><stop offset=".8" stop-color="#ffa726"/>
-        <stop offset="1" stop-color="#ef5350"/></linearGradient></defs>
-      ${grid}
-      <path d="${fill}" fill="url(#${grad})" opacity=".28"/>
-      <path d="${line}" fill="none" stroke="url(#${grad})" stroke-width="2.5"/>
-      ${markers}${ticks}
+    <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(title)} red green blue percentages">
+      ${grid}${bars}
     </svg>
-    <p class="curve-note">Seneye R ${Math.round(rgb.red)}% ·
-      G ${Math.round(rgb.green)}% · B ${Math.round(rgb.blue)}%</p>
+    <p class="spectrum-note">As reported by Seneye (R/G/B % only)</p>
     </figure>`;
 }
 
@@ -829,14 +782,14 @@ class SeneyeBaseCard extends HTMLElement {
         // instead of the graph silently vanishing. No entities
         // configured at all stays clean — nothing was asked for.
         return configured
-          ? `<figure class="curve"><figcaption>${esc(title)}</figcaption>
-             <p class="curve-empty">${esc(this._t("no_spectrum_data"))}</p>
+          ? `<figure class="spectrum-bars"><figcaption>${esc(title)}</figcaption>
+             <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}</p>
              </figure>`
           : "";
       }
       rgb[channel] = state.value;
     }
-    return curveSvg(rgb, kind, title);
+    return spectrumBarsSvg(rgb, title);
   }
 
   _language() {
@@ -1026,7 +979,7 @@ class SeneyeBaseCard extends HTMLElement {
         ? tileRows.map(cell).join("") : "";
     const lightTiles = (kind === "full" || kind === "light") && !picked
       ? LIGHT.map(cell).join("") : "";
-    const curves = config.show_spectrum !== false &&
+    const spectrumBars = config.show_spectrum !== false &&
         (kind === "light" ||
         (kind === "full" && layout !== "compact"))
       ? this._spectrum("light_", "par", this._t("par_spectrum")) +
@@ -1125,14 +1078,14 @@ class SeneyeBaseCard extends HTMLElement {
         border: 1px solid var(--accent); background: rgba(127,127,127,.07); }
       .history-head { display: flex; justify-content: space-between;
         align-items: center; gap: 10px; flex-wrap: wrap; }
-      .curve-empty { opacity: .75; margin: 8px 0 4px; }
-      .curve-note { opacity: .75; margin: 2px 0 4px; font-size: 12px; }
-      .curves { display: grid; gap: 12px; margin-top: 10px;
+      .spectrum-empty { opacity: .75; margin: 8px 0 4px; }
+      .spectrum-note { opacity: .75; margin: 2px 0 4px; font-size: 12px; }
+      .spectrum-graphs { display: grid; gap: 12px; margin-top: 10px;
         grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
-      figure.curve { margin: 0; padding: 10px 8px 2px; border-radius: 16px;
+      figure.spectrum-bars { margin: 0; padding: 10px 8px 2px; border-radius: 16px;
         background: rgba(8,12,22,.55); border: 1px solid rgba(255,255,255,.08);
         color: #e8edf5; }
-      .card.light figure.curve { background: #101826; }
+      .card.light figure.spectrum-bars { background: #101826; }
       figcaption { font-weight: 750; padding: 0 8px 2px; }
       svg { width: 100%; height: auto; display: block; }
       svg .grid { stroke: rgba(127,127,127,.35); stroke-width: 1; }
@@ -1239,7 +1192,7 @@ class SeneyeBaseCard extends HTMLElement {
       ${kind === "graph" ? `<div class="chips">${graphChips}</div>
         ${graphState ? `<div class="graph-now">${esc(graphState.raw)}<small>${esc(graphState.unit)}</small></div>` : ""}` : ""}
       ${this._historyPanel()}
-      ${curves ? `<div class="curves">${curves}</div>` : ""}
+      ${spectrumBars ? `<div class="spectrum-graphs">${spectrumBars}</div>` : ""}
       ${showSlide && look !== "tiles"
         ? `<div class="slide slide-dial">${this._slideRing(slideDays)}</div>` : ""}
       ${showSlide && look === "tiles" ? `<div class="slide">
@@ -1656,7 +1609,7 @@ class SeneyeCardEditor extends HTMLElement {
         Out-of-range alert strip</label>` : ""}
       ${showSpectrum ? `<label><input id="show_spectrum" type="checkbox"
         ${c.show_spectrum !== false ? "checked" : ""}>
-        Spectrum graphs (PAR / Lux curves)</label>` : ""}
+        Spectrum graphs (PAR / Lux bars)</label>` : ""}
       ${showFeed ? `<label><input id="show_buttons" type="checkbox"
         ${c.show_buttons !== false ? "checked" : ""}>
         Maintenance / activate slide / feed buttons</label>` : ""}
@@ -1777,11 +1730,11 @@ function seneyeEditorClass(kind) {
 
 const SENEYE_CARDS = [
   ["seneye-card", "full", "Seneye card",
-    "Everything: readings, safe ranges, spectrum curves, slide life and buttons."],
+    "Everything: readings, safe ranges, spectrum bars, slide life and buttons."],
   ["seneye-readings-card", "readings", "Seneye readings card",
     "Reading tiles only, coloured against your safe ranges. Tap a tile for its 24h graph."],
   ["seneye-light-card", "light", "Seneye light card",
-    "PAR, Lux and Kelvin tiles with PAR and Lux spectrum curves."],
+    "PAR, Lux and Kelvin tiles with PAR and Lux spectrum bars."],
   ["seneye-status-card", "status", "Seneye status card",
     "Status, slide life, problem pills and maintenance / activate slide buttons."],
   ["seneye-compact-card", "compact", "Seneye compact card",

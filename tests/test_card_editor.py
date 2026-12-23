@@ -289,7 +289,7 @@ pickEditor.shadowRoot
     stopPropagation() {} });
 out.demoPick = pickEditor.events[pickEditor.events.length - 1]
   .detail.config;
-// Spectrum graphs: real RGB draws curves, unavailable RGB
+// Spectrum graphs: real RGB draws bars, unavailable RGB
 // says so in place, no RGB entities stays clean, and the
 // show_spectrum tick hides them. Editor offers the tick.
 function spectrumCard(config, rgbState) {
@@ -301,7 +301,9 @@ function spectrumCard(config, rgbState) {
   }
   if (rgbState !== null) {
     for (const key of ["light_red", "light_green", "light_blue"]) {
-      st[`sensor.reef_${key}`] = { state: rgbState, attributes: {} };
+      const v = typeof rgbState === "object"
+        ? rgbState[key] : rgbState;
+      st[`sensor.reef_${key}`] = { state: v, attributes: {} };
     }
   }
   c.hass = { language: "en", states: st };
@@ -315,18 +317,21 @@ const rgbEntities = { par: "sensor.reef_par", lux: "sensor.reef_lux",
 out.spectrum = {
   real: spectrumCard({ entities: rgbEntities }, "50")
     .includes("PAR spectrum"),
-  realCurve: spectrumCard({ entities: rgbEntities }, "50")
-    .includes("spectrum curve"),
-  // Marker % matches curve height (PAR green dip ~2% for
-  // 50/50/50), raw Seneye channels captioned under graph.
-  dipLabel: spectrumCard({ entities: rgbEntities }, "50")
-    .includes("G 2%"),
-  rawCaption: spectrumCard({ entities: rgbEntities }, "50")
-    .includes("Seneye R 50%"),
+  // Tester R50 G100 B83: bars at exactly those percentages,
+  // no generic curve and no nm axis.
+  bars: (() => {
+    const html = spectrumCard({ entities: rgbEntities },
+      { light_red: "50", light_green: "100",
+        light_blue: "83" });
+    return html.includes("R 50%") && html.includes("G 100%")
+      && html.includes("B 83%")
+      && html.includes("As reported by Seneye")
+      && !html.includes("curve") && !html.includes(">550<");
+  })(),
   unavailable: spectrumCard({ entities: rgbEntities }, "unavailable")
     .includes("No spectrum data yet"),
   none: spectrumCard({ entities: { par: "sensor.reef_par" } }, null)
-    .includes("spectrum"),
+    .includes("PAR spectrum"),
   hidden: spectrumCard(
     { entities: rgbEntities, show_spectrum: false }, "50")
     .includes("PAR spectrum"),
@@ -556,9 +561,7 @@ class CardEditorTests(unittest.TestCase):
     def test_spectrum_graphs(self):
         spec = self.out["spectrum"]
         self.assertTrue(spec["real"])
-        self.assertTrue(spec["realCurve"])
-        self.assertTrue(spec["dipLabel"])
-        self.assertTrue(spec["rawCaption"])
+        self.assertTrue(spec["bars"])
         self.assertTrue(spec["unavailable"])
         self.assertFalse(spec["none"])
         self.assertFalse(spec["hidden"])

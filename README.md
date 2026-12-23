@@ -19,7 +19,7 @@ account. No YAML, no Node-RED, no copying templates.
 ## Status: partly proven, more testing welcome
 
 A tester has confirmed readings, the automatic dashboard, the
-graph range lines and the light spectrum curve working on a
+graph range lines and the light spectrum bars working on a
 real Reef tank (Home Assistant 2026.12.3). The separate Lux
 spectrum, safety blueprints, device triggers and the v0.5.4
 custom cards (including the rings/gauges look) have not been
@@ -39,7 +39,7 @@ Check any log before posting it anyway.
 
 - **Partly proven.** A tester has confirmed readings, the
   automatic dashboard, the graph range lines and the light
-  spectrum curve working on a real Reef tank (Home Assistant
+  spectrum bars working on a real Reef tank (Home Assistant
   2026.12.3). The separate Lux spectrum, safety blueprints,
   device triggers and the v0.5.4 custom cards (including the
   rings/gauges look) have not been
@@ -86,8 +86,8 @@ One device per tank, with the readings your model reports:
 | Light | % |
 | Lux / PAR / Kelvin | Reef (or light upgrade) models |
 | Light red / Light green / Light blue | Spectrum %, from seneye.me (see Light spectrum below) |
-| Light spectrum | Spectrum curve picture, from seneye.me |
-| Lux light red / green / blue + Lux spectrum | Separate Lux-widget spectrum % and curve, only when seneye.me exposes both PAR and Lux widgets for the tank |
+| Light spectrum | R/G/B bar picture, from seneye.me |
+| Lux light red / green / blue + Lux spectrum | Separate Lux-widget spectrum % and bars, only when seneye.me exposes both PAR and Lux widgets for the tank |
 | Status | Connected / Disconnected, with slide and status attributes |
 | Slide expires / Slide days left / Slide serial / Last reading | Diagnostic |
 | Maintenance active / Maintenance ends | Diagnostic, when Seneye reports a maintenance window |
@@ -224,12 +224,12 @@ hand. There are six, all sharing the same look settings:
 - **Seneye card** — everything in one card: tank name and
   status, out-of-range alert strip, big reading tiles coloured
   green/red against your safe ranges, the light row
-  (PAR/Lux/Kelvin), PAR and Lux spectrum curves drawn in-card,
+  (PAR/Lux/Kelvin), PAR and Lux spectrum bars drawn in-card,
   slide life, problem pills, and buttons for Maintenance and
   Activate slide (activate asks first).
 - **Seneye readings card** — reading tiles only.
 - **Seneye light card** — PAR/Lux/Kelvin/Light tiles with both
-  spectrum curves.
+  spectrum bars.
 - **Seneye status card** — status, slide life, problem pills
   and the buttons.
 - **Seneye compact card** — one-line strip: name, status and
@@ -292,7 +292,7 @@ covers the same options for hand-made cards:
   Home Assistant theme).
 - **Tank photo URL** — photo header behind the tank name.
 - **Layout** — Full (default) or Compact (tiles and buttons, no
-  spectrum curves or slide bar).
+  spectrum bars or slide bar).
 - **Feed shortcut** — optional feeder/timer/button entity shown
   as a button on the card.
 - Alert strip and buttons can each be turned off.
@@ -350,7 +350,7 @@ touched.
 Card look defaults are clean: full card, English, dark theme,
 reef preset with reef-teal accent, medium tiles, full layout,
 every reading shown, buttons on, no photo, no feed shortcut.
-Spectrum curves on/off is the Light spectrum card tick in
+Spectrum bars on/off is the Light spectrum card tick in
 **Dashboard** (the website fetch itself is the Light spectrum
 toggle in **Readings**).
 
@@ -406,7 +406,7 @@ dashboard the way you want:
   tab with every tank's temperature and pH on shared graphs.
   Only appears when you have more than one tank.
 - **Dashboard big spectrum** — off by default. The spectrum
-  curve with the red/green/blue numbers as tiles under it.
+  bars with the red/green/blue numbers as tiles under them.
   Only shows once spectrum data exists, and needs the Light
   spectrum card ticked under Dashboard cards. It brings the
   spectrum into the Compact layout too (Compact normally has
@@ -457,17 +457,17 @@ Good to know:
 - Graphs come from Home Assistant's own history, so they build up
   from when the integration started running. Old history cannot be
   pulled out of Seneye — Seneye's API only sends current readings.
-- The light **spectrum curve** is included (see below).
+- The light **spectrum bars** are included (see below).
 - If you edit the generated dashboard yourself, it becomes yours:
   the integration stops updating it and will not delete it. To get
   the generated one back, delete your edited dashboard in
   **Settings → Dashboards**, then reload the integration or change
   the Dashboard pick.
 
-### Light spectrum (red/green/blue + curve)
+### Light spectrum (red/green/blue bars)
 
 Seneye's official API sends no colour data at all — only Kelvin.
-The red/green/blue percentages behind seneye.me's spectrum curve
+The red/green/blue percentages seneye.me shows
 live in the website's dashboard data, so this integration also
 logs in to seneye.me with the same account login you already
 gave it, and reads them from there. Seneye's login bounces
@@ -476,35 +476,27 @@ integration follows that chain over https only and never
 posts your login anywhere except Seneye's own hosts. You get:
 
 - **Light red / Light green / Light blue** sensors (%)
-- A **Light spectrum** curve picture near the top of the
-  dashboard (400–700 nm) in every dashboard form, plus a
-  24-hour RGB history graph. The full and light cards also
-  draw the curves in-card; if spectrum data has not landed
-  yet the card says "No spectrum data yet" in place of the
-  curve instead of hiding it. Hand-made cards can turn the
-  in-card curves off with the editor's **Spectrum graphs**
-  tick (or `show_spectrum: false` in YAML).
-  seneye.me draws the same colour percentages two ways, and
-  so does this: the PAR curve is the two-peak photosynthesis
-  shape (blue and red peaks, green dip), the Lux curve is
-  the single human-eye bell peaking in the green.
+- A **Light spectrum** bar picture near the top of the
+  dashboard — three bars (red, green, blue) at exactly the
+  percentages Seneye reports — plus a 24-hour RGB history
+  graph. The full and light cards also draw the bars
+  in-card; if spectrum data has not landed yet the card says
+  "No spectrum data yet" in place of the bars instead of
+  hiding them. Hand-made cards can turn the in-card bars off
+  with the editor's **Spectrum graphs** tick (or
+  `show_spectrum: false` in YAML).
 - When the seneye.me board exposes **both** PAR and Lux
-  widgets, a separate **Lux spectrum** curve with its own
-  **Lux light red / green / blue** sensors and RGB history
-  graph next to it. If only one widget exists, that one is
-  the Light spectrum above (drawn in that widget's shape)
-  and no duplicate Lux copy is made.
+  widgets, a separate **Lux spectrum** bar picture with its
+  own **Lux light red / green / blue** sensors and RGB
+  history graph next to it. If only one widget exists, that
+  one is the Light spectrum above and no duplicate Lux copy
+  is made.
 
-Curve-shape catch: seneye.me's exact curve formula sits
-behind its login, so the shapes are a documented
-approximation (photosynthesis-weighted channels for PAR,
-human-eye-weighted for Lux) matched to seneye.me's graphs,
-not Seneye's own maths. The red/green/blue percentages
-themselves are Seneye's real numbers, captioned on each
-curve as "Seneye R ..% · G ..% · B ..%"; the R/G/B labels
-on the curve itself are the curve height at that colour, so
-the PAR green dip reads low even when Seneye's green channel
-is the strongest at 100%.
+Plainly: Seneye sends **only** the three red/green/blue
+percentages — no wavelength data — so there is no real
+spectrum curve to draw, and this integration does not invent
+one. The bars are Seneye's exact reported numbers, nothing
+modelled or interpolated between them.
 
 The RGB history lines grow from when the sensors first
 record — there is no past colour history to backfill, so a
@@ -518,7 +510,7 @@ every 30 minutes in the background.
 Honest catch: this is an **unofficial website route**. If
 Seneye changes the seneye.me site, spectrum can break until the
 integration catches up. When that happens the spectrum sensors
-and curve go *unavailable* and a warning is logged — **your
+and bars go *unavailable* and a warning is logged — **your
 core readings are never affected**, because they come from the
 official API on a separate path. Pick **Off** if you never want
 the integration to log in to the website. If spectrum is not

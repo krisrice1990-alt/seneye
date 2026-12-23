@@ -1,12 +1,12 @@
-"""Image platform for Seneye: the light spectrum curve.
+"""Image platform for Seneye: the light spectrum bars.
 
-The curve is generated here as an SVG from the red/green/blue
-percentages read from seneye.me (see web.py): the PAR curve
-is the two-peak photosynthesis shape and the Lux curve the
-single human-eye bell, matching the shapes seneye.me shows. An image entity is used because HA's markdown
-card strips inline SVG and the history-graph card cannot draw a
-wavelength curve; the generated dashboard shows this with a
-built-in picture-entity card.
+Seneye reports only red/green/blue percentages (see web.py),
+no wavelength data, so the picture is three bars at exactly
+those values — no modelled curve. An image entity is used
+because HA's markdown card strips inline SVG; the generated
+dashboard shows this with a built-in picture-entity card.
+The entity ids still say "spectrum_curve" from the earlier
+curve version, kept so existing dashboards keep working.
 """
 
 from __future__ import annotations
@@ -52,7 +52,7 @@ async def async_setup_entry(
                 hass, coordinator, entry, device.device_id
             )
         ]
-        # Distinct Lux curve only when a separate LUX widget
+        # Distinct Lux bars only when a separate LUX widget
         # reading exists; never a duplicate of the primary.
         if getattr(spectrum, "lux_reading", None) is not None:
             images.append(
@@ -70,9 +70,9 @@ async def async_setup_entry(
 
 
 class SeneyeSpectrumImage(SeneyeEntity, ImageEntity):
-    """Spectrum curve picture for one tank."""
+    """Spectrum R/G/B bar picture for one tank."""
 
-    _attr_icon = "mdi:chart-bell-curve"
+    _attr_icon = "mdi:chart-bar"
     _attr_content_type = "image/svg+xml"
 
     def __init__(

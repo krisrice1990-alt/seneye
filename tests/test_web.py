@@ -279,84 +279,38 @@ class WebParsingTests(unittest.TestCase):
         )
         self.assertEqual(list(assigned), ["1"])
 
-    def test_spectrum_svg_curve(self):
-        reading = web.SpectrumReading(red=50, green=85, blue=100)
-        svg = web.spectrum_svg(reading, "Tank <b>spectrum</b>")
-        text = svg.decode()
-        self.assertIn("<svg", text)
-        # Marker labels are the curve height at each channel
-        # centre, not the raw channel %: raw green 85% sits in
-        # the PAR dip, so the dip label reads G 4%. The raw
-        # Seneye percentages are captioned on the graph.
-        self.assertIn(">B 100%</text>", text)
-        self.assertIn(">G 4%</text>", text)
-        self.assertIn(">R 90%</text>", text)
-        self.assertIn("Seneye R 50% \u00b7 G 85% \u00b7 B 100%", text)
-        for nm in ("400", "450", "550", "660", "700"):
-            self.assertIn(f">{nm}</text>", text)
-        self.assertNotIn("<b>spectrum</b>", text)  # title escaped
-        lux = web.spectrum_svg(
-            web.SpectrumReading(
-                red=50, green=100, blue=83, source="lux"
-            )
+    def test_spectrum_svg_bars(self):
+        # Tester 2026-12-22, R50 G100 B83: "The graph is just
+        # generic, Not showing actual data from sensor." He
+        # was right — Seneye sends only r/g/b %, no wavelength
+        # data. The picture is now three bars at exactly the
+        # reported percentages, no curve, no nm axis.
+        for source in ("par", "lux"):
+            text = web.spectrum_svg(
+                web.SpectrumReading(
+                    red=50, green=100, blue=83, source=source
+                ),
+                "Tank <b>spectrum</b>",
+            ).decode()
+            self.assertIn("<svg", text)
+            self.assertIn(">R 50%</text>", text)
+            self.assertIn(">G 100%</text>", text)
+            self.assertIn(">B 83%</text>", text)
+            self.assertIn("As reported by Seneye", text)
+            self.assertNotIn("<path", text)  # no curve line
+            for nm in ("400", "450", "550", "660", "700", "nm"):
+                self.assertNotIn(f">{nm}</text>", text)
+            self.assertNotIn("<b>spectrum</b>", text)
+        # Bar heights are the exact percentages: plot top=36,
+        # bottom=284 (height 320, bottom margin 36), so 100%
+        # is 248 tall, 50% is 124, 0% is 0.
+        text = web.spectrum_svg(
+            web.SpectrumReading(red=50, green=100, blue=0)
         ).decode()
-        for nm in ("400", "465", "545", "620", "700"):
-            self.assertIn(f">{nm}</text>", lux)
-        # Tester 2026-12-22: "green dip ... saying 100% does
-        # not make sense even though the graph shows
-        # correctly" (R50 G100 B83). PAR dip label must match
-        # the dip; Lux bell peaks at green, so G 100% there.
-        par = web.spectrum_svg(
-            web.SpectrumReading(
-                red=50, green=100, blue=83, source="par"
-            )
-        ).decode()
-        self.assertIn(">G 4%</text>", par)
-        self.assertNotIn(">G 100%</text>", par)
-        self.assertIn("Seneye R 50% \u00b7 G 100% \u00b7 B 83%", par)
-        self.assertIn(">G 100%</text>", lux)
-
-    def test_spectrum_curve_shapes(self):
-        # Tester seneye.me screenshots 2026-12-22, R50 G100
-        # B83: PAR two peaks with green dip, LUX single bell.
-        reading = web.SpectrumReading(
-            red=50, green=100, blue=83, source="par"
-        )
-        par = dict(web.spectrum_curve_points(reading, "par"))
-        self.assertAlmostEqual(par[450], 100, delta=2)
-        self.assertLess(par[550], 10)  # dip near zero
-        self.assertAlmostEqual(par[660], 90, delta=2)
-        self.assertEqual(par[400], 0)
-        self.assertEqual(par[700], 0)
-        lux = dict(web.spectrum_curve_points(reading, "lux"))
-        peak_nm = max(lux, key=lux.get)
-        self.assertTrue(535 <= peak_nm <= 565)
-        self.assertAlmostEqual(lux[peak_nm], 100, delta=2)
-        # Bell: falls away both sides, no second peak.
-        self.assertLess(lux[465], lux[545])
-        self.assertLess(lux[620], lux[545])
-        self.assertLess(lux[660], lux[620])
-        # Default kind follows the source widget.
-        self.assertEqual(
-            web.spectrum_curve_points(reading),
-            web.spectrum_curve_points(reading, "par"),
-        )
-        # Honest weighting: green-only light is a small PAR
-        # curve, dark is flat zero on both.
-        green = web.SpectrumReading(red=0, green=100, blue=0)
-        self.assertLess(
-            max(v for _, v in web.spectrum_curve_points(green, "par")),
-            10,
-        )
-        dark = web.SpectrumReading(red=0, green=0, blue=0)
-        for kind in ("par", "lux"):
-            self.assertTrue(
-                all(
-                    v == 0
-                    for _, v in web.spectrum_curve_points(dark, kind)
-                )
-            )
-
+        self.assertIn('height="124.0"', text)
+        self.assertIn('height="248.0"', text)
+        self.assertIn('height="0.0"', text)
+        self.assertFalse(hasattr(web, "spectrum_curve_points"))
 
 class WebClientTests(unittest.TestCase):
     def test_saml_login_and_fetch(self):

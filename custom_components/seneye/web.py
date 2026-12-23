@@ -3,9 +3,10 @@
 The official API sends no colour data. The seneye.me dashboard
 does: its PAR/LUX widget history points carry ``r``/``g``/``b``
 percentages, and the Kelvin widget points carry a hex colour.
-That is where seneye.me's spectrum curve comes from:
-
-    [[400, 0], [465, b], [545, g], [620, r], [700, 0]]  (nm, %)
+That is all the colour data there is: three percentages.
+No wavelength points are sent, so no real spectrum curve
+can be drawn from it — the picture entity shows the three
+reported percentages as bars, nothing invented between them.
 
 This module logs in to the website the same way a browser does
 (SAML SSO: www.seneye.me/login redirects through
@@ -527,70 +528,17 @@ def assign_boards(
     return assigned
 
 
-# Spectrum curve model. seneye.me's dashboard JS is behind
-# login (the public bundle is libraries only, checked
-# 2026-12-22), so its exact formula is not available. What is
-# known: Seneye's own docs describe a three-point RGB graph
-# with a human-eye response overlay and a PAR (photosynthesis)
-# overlay, and tester screenshots of seneye.me (2026-12-22,
-# R50 G100 B83) show the PAR curve with peaks ~450nm/~100 and
-# ~660nm/~90 and a near-zero dip ~550nm, while the LUX curve
-# is a single bell peaking ~550nm. The model below reproduces
-# those shapes honestly as an approximation, not Seneye's
-# formula: each channel is a Gaussian, weighted per curve.
-# PAR weights follow chlorophyll absorption (blue/red used,
-# green reflected); LUX weights are the photopic V(lambda)
-# values at the channel centres (465/545/620nm).
-_CURVE_CHANNELS = {
-    # kind: ((centre_nm, channel, gain, sigma_nm), ...)
-    "par": (
-        (450, "blue", 1.20, 30),
-        (550, "green", 0.04, 32),
-        (660, "red", 1.80, 30),
-    ),
-    "lux": (
-        (465, "blue", 0.073, 42),
-        (545, "green", 0.95, 42),
-        (620, "red", 0.381, 42),
-    ),
-}
-
-
-def spectrum_curve_points(
-    reading: SpectrumReading, kind: str | None = None
-) -> list[tuple[int, float]]:
-    """(nm, %) curve points 400-700 for a spectrum reading.
-
-    ``kind`` is "par" (two-peak photosynthesis shape) or "lux"
-    (single human-eye bell); defaults to the widget the
-    reading came from. Values are capped at 100, not
-    renormalised: a green-only light honestly shows a small
-    PAR curve. Approximation of seneye.me's shapes — see
-    _CURVE_CHANNELS.
-    """
-    channels = _CURVE_CHANNELS.get(
-        kind or reading.source, _CURVE_CHANNELS["par"]
-    )
-    values = {
-        "red": reading.red,
-        "green": reading.green,
-        "blue": reading.blue,
-    }
-    points = []
-    for nm in range(400, 701, 5):
-        total = 0.0
-        for centre, channel, gain, sigma in channels:
-            total += (
-                values[channel]
-                * gain
-                * math.exp(-((nm - centre) ** 2) / (2 * sigma**2))
-            )
-        # Taper to zero at the 400/700nm edges, where the
-        # visible band ends; peaks are untouched.
-        edge = min(1.0, (nm - 400) / 30, (700 - nm) / 30)
-        taper = edge * edge * (3 - 2 * edge)
-        points.append((nm, min(100.0, total * taper)))
-    return points
+# Spectrum picture. Seneye sends only the three r/g/b
+# percentages — no wavelength data — so the picture is three
+# bars at exactly those values. An earlier version drew a
+# modelled curve around them; a tester rightly called that
+# generic (2026-12-22), so it is gone: nothing here is
+# invented, interpolated or weighted.
+_BAR_CHANNELS = (
+    ("red", "R", "#ef5350"),
+    ("green", "G", "#66bb6a"),
+    ("blue", "B", "#42a5f5"),
+)
 
 
 def spectrum_svg(
@@ -598,38 +546,28 @@ def spectrum_svg(
     title: str = "Light spectrum",
     kind: str | None = None,
 ) -> bytes:
-    """The spectrum curve as a standalone SVG image.
+    """The reported R/G/B percentages as a bar SVG image.
 
-    PAR readings draw the two-peak photosynthesis shape, LUX
-    readings the single human-eye bell, matching the shapes
-    seneye.me shows (model in spectrum_curve_points). Served
-    through an image entity: HA's markdown card strips inline
-    SVG, so the curve cannot live in a markdown card.
+    Bar heights are Seneye's exact percentages (tester
+    R50 G100 B83 draws bars at 50/100/83). ``kind`` is kept
+    for call compatibility and ignored: PAR and Lux readings
+    are both just three percentages. Served through an image
+    entity because HA's markdown card strips inline SVG.
     """
-    kind = kind or reading.source
-    if kind not in _CURVE_CHANNELS:
-        kind = "par"
+    del kind
     width, height = 640, 320
-    left, right, top, bottom = 48, 16, 28, 36
+    left, right, top, bottom = 48, 16, 36, 36
     plot_w = width - left - right
     plot_h = height - top - bottom
-
-    def px(nm: float) -> float:
-        return left + (nm - 400) / 300 * plot_w
 
     def py(pct: float) -> float:
         return top + (100 - max(0.0, min(100.0, pct))) / 100 * plot_h
 
-    points = spectrum_curve_points(reading, kind)
-    coords = [(px(nm), py(pct)) for nm, pct in points]
-    path = f"M {coords[0][0]:.1f} {coords[0][1]:.1f}" + "".join(
-        f" L {x:.1f} {y:.1f}" for x, y in coords[1:]
-    )
-    baseline = py(0)
-    fill_path = (
-        f"{path} L {coords[-1][0]:.1f} {baseline:.1f}"
-        f" L {coords[0][0]:.1f} {baseline:.1f} Z"
-    )
+    values = {
+        "red": reading.red,
+        "green": reading.green,
+        "blue": reading.blue,
+    }
     grid = []
     for pct in (0, 50, 100):
         y = py(pct)
@@ -639,46 +577,27 @@ def spectrum_svg(
             f'<text x="{left - 6}" y="{y + 4:.1f}" fill="#9aa3b2" '
             f'font-size="12" text-anchor="end">{pct}</text>'
         )
-    ticks = (
-        (400, 450, 550, 660, 700)
-        if kind == "par"
-        else (400, 465, 545, 620, 700)
-    )
-    for nm in ticks:
-        x = px(nm)
-        grid.append(
-            f'<text x="{x:.1f}" y="{height - 12}" fill="#9aa3b2" '
-            f'font-size="12" text-anchor="middle">{nm}</text>'
-        )
-    by_nm = dict(points)
-    markers = []
-    for centre, channel, _gain, _sigma in _CURVE_CHANNELS[kind]:
-        colour = {
-            "blue": "#42a5f5",
-            "green": "#66bb6a",
-            "red": "#ef5350",
-        }[channel]
-        label = channel[0].upper()
-        # Marker sits on the drawn curve at the channel centre
-        # and the label is the curve height there, so the number
-        # matches the graph: the raw green channel can be 100%
-        # (strongest channel) while the PAR curve dips near zero
-        # at green, and labelling that dip "G 100%" read as a
-        # bug (tester, 2026-12-22). The raw Seneye channel
-        # percentages are captioned on the graph instead.
-        curve_pct = by_nm.get(centre, 0.0)
-        markers.append(
-            f'<circle cx="{px(centre):.1f}" cy="{py(curve_pct):.1f}" '
-            f'r="5" fill="{colour}"/>'
-            f'<text x="{px(centre):.1f}" '
-            f'y="{max(py(curve_pct) - 10, 14):.1f}" '
-            f'fill="{colour}" font-size="13" font-weight="bold" '
-            f'text-anchor="middle">{label} {curve_pct:.0f}%</text>'
+    slot = plot_w / 3
+    bar_w = slot * 0.45
+    bars = []
+    for index, (channel, label, colour) in enumerate(_BAR_CHANNELS):
+        pct = max(0.0, min(100.0, values[channel]))
+        x = left + slot * index + (slot - bar_w) / 2
+        bars.append(
+            f'<rect x="{x:.1f}" y="{py(pct):.1f}" '
+            f'width="{bar_w:.1f}" height="{py(0) - py(pct):.1f}" '
+            f'rx="6" fill="{colour}"/>'
+            f'<text x="{x + bar_w / 2:.1f}" '
+            f'y="{max(py(pct) - 10, 14):.1f}" fill="{colour}" '
+            f'font-size="15" font-weight="bold" '
+            f'text-anchor="middle">{label} {values[channel]:g}%</text>'
+            f'<text x="{x + bar_w / 2:.1f}" y="{height - 12}" '
+            f'fill="#9aa3b2" font-size="12" '
+            f'text-anchor="middle">{channel.capitalize()}</text>'
         )
     caption = (
-        f'<text x="{left}" y="18" fill="#9aa3b2" font-size="12">'
-        f"Seneye R {reading.red:g}% · G {reading.green:g}% "
-        f"· B {reading.blue:g}%</text>"
+        f'<text x="{left}" y="20" fill="#9aa3b2" font-size="12">'
+        "As reported by Seneye (R/G/B % only)</text>"
     )
     safe_title = html.escape(title)
     svg = (
@@ -688,12 +607,7 @@ def spectrum_svg(
         f'<rect width="{width}" height="{height}" fill="#14171d"/>'
         + caption
         + "".join(grid)
-        + f'<path d="{fill_path}" fill="#7e57c2" fill-opacity="0.35"/>'
-        + f'<path d="{path}" fill="none" stroke="#b39ddb" '
-        f'stroke-width="3" stroke-linecap="round"/>'
-        + "".join(markers)
-        + f'<text x="{width - right}" y="{height - 12}" fill="#9aa3b2" '
-        f'font-size="12" text-anchor="end">nm</text>'
+        + "".join(bars)
         + "</svg>"
     )
     return svg.encode("utf-8")
@@ -1019,8 +933,7 @@ class SeneyeWebClient:
     ) -> list[tuple[_Board, SpectrumReading]]:
         results: list[tuple[_Board, SpectrumReading]] = []
         for board in self._boards:
-            # Fetch both widgets: seneye.me draws a spectrum
-            # curve on PAR and on LUX, and each widget's points
+            # Fetch both widgets: each widget's points
             # carry their own r/g/b. PAR stays the primary
             # reading (existing entities unchanged); a distinct
             # LUX reading rides along as lux_reading. LUX alone
