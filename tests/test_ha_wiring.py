@@ -2421,8 +2421,8 @@ class DashboardTests(unittest.TestCase):
             manifest["dependencies"], ["frontend", "http"]
         )
         self.assertEqual(manifest["after_dependencies"], ["lovelace"])
-        self.assertEqual(manifest["version"], "0.5.10")
-        self.assertEqual(const.VERSION, "0.5.10")
+        self.assertEqual(manifest["version"], "0.5.11")
+        self.assertEqual(const.VERSION, "0.5.11")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -2468,7 +2468,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.10",
+            "/seneye-card/seneye-card.js?v=0.5.11",
         )
 
         registered = []
@@ -2521,13 +2521,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(registered[0].url_path, "/seneye-card")
         self.assertTrue(registered[0].path.endswith("frontend"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.10"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.11"]
         )
         # Lovelace module resource created for dashboards.
         self.assertEqual(
             resources.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.10"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.11"}],
         )
         # Second call: static path once per run, no duplicate
         # resource (extra-JS stub appends; real HA dedupes).
@@ -2553,11 +2553,11 @@ class DashboardTests(unittest.TestCase):
             {"id": "c", "res_type": "module",
              "url": "/hacsfiles/other/other.js"},
             {"id": "d", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.10"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.11"},
             {"id": "e", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.10"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.11"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.10"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.11"},
             {"id": "g", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=custom"},
         ])
@@ -2580,7 +2580,7 @@ class DashboardTests(unittest.TestCase):
             {"id": "a", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=0.5.1"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.10"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.11"},
         ])
         hass2b.data["lovelace"] = _Lovelace(different)
         self.assertTrue(
@@ -2590,7 +2590,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             different.updated,
             [("a", {"res_type": "module",
-                    "url": "/seneye-card/seneye-card.js?v=0.5.10"})],
+                    "url": "/seneye-card/seneye-card.js?v=0.5.11"})],
         )
         self.assertEqual(different.deleted, [])
 
@@ -2729,7 +2729,7 @@ class DashboardTests(unittest.TestCase):
     def _settings(self, **options):
         # Feature tests configure the standard extras
         # explicitly: gauges/slide countdown/big spectrum
-        # default ON in the integration (v0.5.10), so this
+        # default ON in the integration (v0.5.11), so this
         # helper turns them off unless a test asks for them,
         # keeping each test about the feature it names. The
         # default-on behaviour itself is covered by

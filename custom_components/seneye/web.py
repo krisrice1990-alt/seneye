@@ -942,7 +942,7 @@ def spectrum_svg(
         segments.append(run)
     curve = "".join(
         f'<path d="{_curve_path(segment)}" fill="none" '
-        f'stroke="#e8e8e8" stroke-width="3" '
+        f'stroke="url(#seneye-spectrum-gradient)" stroke-width="3" '
         f'stroke-linecap="round"/>'
         for segment in segments
     )
@@ -1030,6 +1030,13 @@ def spectrum_svg(
         f'height="{height}" viewBox="0 0 {width} {height}">'
         f"<title>{safe_title}</title>"
         f'<rect width="{width}" height="{height}" fill="#14171d"/>'
+        f'<defs><linearGradient id="seneye-spectrum-gradient" '
+        f'x1="{centres[0]:.1f}" y1="0" x2="{centres[2]:.1f}" '
+        f'y2="0" gradientUnits="userSpaceOnUse">'
+        f'<stop offset="0" stop-color="#42a5f5"/>'
+        f'<stop offset="0.5" stop-color="#66bb6a"/>'
+        f'<stop offset="1" stop-color="#ef5350"/>'
+        f'</linearGradient></defs>'
         + caption
         + "".join(grid)
         + curve

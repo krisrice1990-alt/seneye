@@ -238,7 +238,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.10";
+const SENEYE_CARD_VERSION = "0.5.11";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -834,7 +834,7 @@ function spectrumCurveSvg(rgb, title, note, labels) {
         `${c2[0].toFixed(1)} ${c2[1].toFixed(1)}, ` +
         `${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
     }
-    return `<path d="${d}" fill="none" stroke="#e8e8e8"
+    return `<path d="${d}" fill="none" stroke="url(#seneye-spectrum-gradient)"
       stroke-width="2.5" stroke-linecap="round"/>`;
   }).join("");
   const marks = channels.map(([channel, label, colour], i) => {
@@ -864,6 +864,7 @@ function spectrumCurveSvg(rgb, title, note, labels) {
   return `<figure class="spectrum-curve">
     <figcaption>${esc(title)}</figcaption>
     <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(title)} blue green red percentages">
+      <defs><linearGradient id="seneye-spectrum-gradient" x1="${centres[0]}" y1="0" x2="${centres[2]}" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#42a5f5"/><stop offset="0.5" stop-color="#66bb6a"/><stop offset="1" stop-color="#ef5350"/></linearGradient></defs>
       ${grid}${curve}${marks}
     </svg>
     <p class="spectrum-note">${esc(note || spectrumCaption(rgb))}</p>

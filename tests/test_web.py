@@ -421,6 +421,9 @@ class WebParsingTests(unittest.TestCase):
             self.assertIn("<path", text)  # the curve itself
             self.assertNotIn("polyline", text)
             self.assertNotIn("reference overlay", text.lower())
+            self.assertNotIn("#e8e8e8", text)
+            self.assertNotIn("stroke-dasharray", text)
+            self.assertIn("seneye-spectrum-gradient", text)
             self.assertNotIn("<rect x=", text.replace(
                 '<rect width="640"', ""))
             for nm in ("400", "450", "550", "660", "700", "nm"):
@@ -435,6 +438,17 @@ class WebParsingTests(unittest.TestCase):
         self.assertIn('cy="168.0"', text)
         self.assertIn('cy="52.0"', text)
         self.assertIn('cy="284.0"', text)
+        # Lights off: all zero is real reported data, flat
+        # coloured curve at 0, no white dashed line.
+        zero = web.spectrum_svg(
+            web.SpectrumReading(red=0, green=0, blue=0)
+        ).decode()
+        self.assertIn(">B 0%</text>", zero)
+        self.assertIn(">G 0%</text>", zero)
+        self.assertIn(">R 0%</text>", zero)
+        self.assertEqual(zero.count('cy="284.0"'), 3)
+        self.assertNotIn("#e8e8e8", zero)
+        self.assertNotIn("stroke-dasharray", zero)
         # Exact numbers: 50.6 labels 50.6 (never rounded to
         # 51); >100 rescales the axis so bar and label agree;
         # a missing channel shows as not reported beside the

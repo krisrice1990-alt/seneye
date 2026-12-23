@@ -406,7 +406,15 @@ out.spectrum = {
       && html.indexOf("G 100%") < html.indexOf("R 50%")
       && html.includes("curve connects those three reported points")
       && html.includes("not a measured wavelength spectrum")
-      && !html.includes("polyline") && !html.includes(">550<");
+      && !html.includes("polyline") && !html.includes(">550<")
+      && !html.includes("#e8e8e8")
+      && html.includes("seneye-spectrum-gradient");
+  })(),
+  zero: (() => {
+    const html = spectrumCard({ entities: rgbEntities },
+      { light_red: "0", light_green: "0", light_blue: "0" });
+    return html.includes("B 0%") && html.includes("G 0%")
+      && html.includes("R 0%") && !html.includes("#e8e8e8");
   })(),
   unavailable: spectrumCard({ entities: rgbEntities }, "unavailable")
     .includes("No spectrum data yet"),
@@ -2143,6 +2151,7 @@ class CardEditorTests(unittest.TestCase):
         spec = self.out["spectrum"]
         self.assertTrue(spec["real"])
         self.assertTrue(spec["curve"])
+        self.assertTrue(spec["zero"])
         self.assertTrue(spec["unavailable"])
         self.assertTrue(spec["none"])
         self.assertFalse(spec["hidden"])
