@@ -20,6 +20,157 @@ def entry_identity(entry: object) -> str:
     return f"entry-{getattr(entry, 'entry_id', 'unknown')}"
 
 
+# Entity/device unique-id encoding (migration plan).
+#
+# Legacy format "<identity>_<device_id>_<key>" (device:
+# "<identity>_<device_id>") is unambiguous only while neither
+# identity nor device_id contains "_": then the first two
+# underscores delimit exactly and the key is the remainder,
+# underscores and all. Normal entries (uuid/legacy-hash
+# identity, numeric Seneye device id) keep their existing
+# ids untouched — no migration, no orphaned entities.
+#
+# If identity or device_id does contain "_" (or is empty),
+# the legacy join can collide: device "1" + key "x_y" and
+# device "1_x" + key "y" produce the same string, and a
+# prefix cleanup for device "1" would match device "1_x".
+# Those cases use a length-prefixed v2 format instead:
+# "v2:<len(identity)>:<identity>:<len(device_id)>:<device_id>:<key>"
+# (device identifier omits ":<key>"). FLAGGED: an existing
+# tank already in the ambiguous legacy form gets new
+# entity/device ids under v2 — unavoidable, because its old
+# ids could already belong to a different tank; the old
+# registry entries are left for the user/HA to remove, never
+# silently reused. Parsers below accept both formats and
+# always return the exact device component, so cleanup and
+# device triggers never match by loose prefix.
+_UNIQUE_ID_V2_PREFIX = "v2:"
+
+
+def _legacy_unique_id_unambiguous(
+    identity: str, device_id: str
+) -> bool:
+    return bool(
+        identity
+        and device_id
+        and "_" not in identity
+        and "_" not in device_id
+    )
+
+
+def device_identifier(identity: str, device_id: str) -> str:
+    """Device-registry identifier for one tank (see plan above)."""
+    identity = str(identity)
+    device_id = str(device_id)
+    if _legacy_unique_id_unambiguous(identity, device_id):
+        return f"{identity}_{device_id}"
+    return (
+        f"{_UNIQUE_ID_V2_PREFIX}{len(identity)}:{identity}"
+        f":{len(device_id)}:{device_id}"
+    )
+
+
+def entity_unique_id(
+    identity: str, device_id: str, key: str
+) -> str:
+    """Entity unique id for one tank reading/setting."""
+    identity = str(identity)
+    device_id = str(device_id)
+    if _legacy_unique_id_unambiguous(identity, device_id):
+        return f"{identity}_{device_id}_{key}"
+    return f"{device_identifier(identity, device_id)}:{key}"
+
+
+def _parse_v2_components(
+    value: str,
+) -> tuple[str, str, str | None] | None:
+    """(identity, device_id, key-or-None) from a v2 id, or None."""
+    if not isinstance(value, str) or not value.startswith(
+        _UNIQUE_ID_V2_PREFIX
+    ):
+        return None
+    rest = value[len(_UNIQUE_ID_V2_PREFIX):]
+    parts: list[str] = []
+    for _ in range(2):
+        length_text, sep, rest = rest.partition(":")
+        if not sep or not length_text.isdigit():
+            return None
+        length = int(length_text)
+        if len(rest) < length:
+            return None
+        parts.append(rest[:length])
+        rest = rest[length:]
+        if rest.startswith(":"):
+            rest = rest[1:]
+        elif rest:
+            return None
+    identity, device_id = parts
+    # Re-encoding must reproduce the head exactly: a forged
+    # or truncated length prefix never parses as another tank.
+    head = device_identifier(identity, device_id)
+    if value == head:
+        return identity, device_id, None
+    if value.startswith(head + ":"):
+        return identity, device_id, value[len(head) + 1:]
+    return None
+
+
+def parse_device_identifier(
+    value: object, identity: str | None = None
+) -> tuple[str, str] | None:
+    """Exact (identity, device_id) from a device identifier.
+
+    With ``identity`` given, a legacy identifier only parses
+    for that exact identity (which must itself be
+    underscore-free, else the legacy split is ambiguous and
+    only v2 is accepted).
+    """
+    if not isinstance(value, str) or not value:
+        return None
+    parsed = _parse_v2_components(value)
+    if parsed is not None:
+        if parsed[2] is not None:
+            return None
+        if identity is not None and parsed[0] != identity:
+            return None
+        return parsed[0], parsed[1]
+    if identity is None or not identity or "_" in identity:
+        return None
+    prefix = f"{identity}_"
+    if not value.startswith(prefix):
+        return None
+    device_id = value[len(prefix):]
+    if not device_id or "_" in device_id:
+        # A legacy device component with "_" is exactly the
+        # ambiguous form v2 replaces; never guess its split.
+        return None
+    return identity, device_id
+
+
+def parse_entity_unique_id(
+    value: object, identity: str | None = None
+) -> tuple[str, str, str] | None:
+    """Exact (identity, device_id, key) from an entity unique id."""
+    if not isinstance(value, str) or not value:
+        return None
+    parsed = _parse_v2_components(value)
+    if parsed is not None:
+        if parsed[2] is None:
+            return None
+        if identity is not None and parsed[0] != identity:
+            return None
+        return parsed[0], parsed[1], parsed[2]
+    if identity is None or not identity or "_" in identity:
+        return None
+    prefix = f"{identity}_"
+    if not value.startswith(prefix):
+        return None
+    device_id, sep, key = value[len(prefix):].partition("_")
+    if not sep or not device_id or not key:
+        return None
+    return identity, device_id, key
+
+
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"  # noqa: S105 - config key name, not a secret
 
@@ -360,6 +511,10 @@ def validate_range_tweaks(value: object) -> dict:
     back to preset values, never crash setup or seed a line
     with a nonsense type. Unknown line keys are dropped and
     values clamped to the same bounds the number entities use.
+    Inverted min/max pairs are rejected (reset to the preset):
+    both tweaked and min >= max drops both; a single tweak
+    that crosses the preset's other line drops that tweak.
+    A restored pair must never read backwards.
     """
     if not isinstance(value, dict):
         return {}
@@ -380,6 +535,29 @@ def validate_range_tweaks(value: object) -> dict:
             number = validate_range_value(line_key, raw)
             if number is not None:
                 device_lines[line_key] = number
+        values_preset = graph_range_values_preset(preset)
+        preset_values = (
+            RANGE_PRESET_VALUES[values_preset]
+            if values_preset is not None
+            else {}
+        )
+        for min_key, max_key in RANGE_LINE_PAIRS:
+            low = device_lines.get(min_key)
+            high = device_lines.get(max_key)
+            if low is not None and high is not None:
+                if low >= high:
+                    del device_lines[min_key]
+                    del device_lines[max_key]
+            elif low is not None and (
+                max_key in preset_values
+                and low >= preset_values[max_key]
+            ):
+                del device_lines[min_key]
+            elif high is not None and (
+                min_key in preset_values
+                and high <= preset_values[min_key]
+            ):
+                del device_lines[max_key]
         if device_lines:
             cleaned[device_id] = device_lines
     if not cleaned:

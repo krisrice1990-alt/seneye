@@ -39,7 +39,12 @@ blueprint:
     not paused (said in every alert), no problem sensors means
     disconnected/stale/out-of-water are not checked (said in
     every alert), and an enabled cutoff with no switch picked
-    alerts when its condition is met.
+    alerts when its condition is met. A picked maintenance
+    sensor, problem sensor or heater switch that is unknown
+    or unavailable is likewise named as not checked in the
+    alert text, never silently treated as off/checked; a
+    heater switch in that state while temperature is past
+    the cutoff alerts on its own.
 
     In your notify action, use {{ title }} and {{ message }} for
     the alert text. The default action creates a persistent
@@ -539,6 +544,15 @@ variables:
          and cutoff_now is not none and temp_now > cutoff_now %}
       {% set ns.items = ns.items + ['Temperature ' ~ temp_now ~ ' passed the heater cutoff ' ~ heater_cutoff ~ ' ' ~ threshold_unit_label ~ ' but no heater switch is picked, so nothing was turned off'] %}
     {% endif %}
+    {% if heater_switch | length > 0 and temp_now is not none
+      and cutoff_now is not none and temp_now > cutoff_now
+      and expand(heater_switch) | selectattr('state', 'eq', 'on') | list | length == 0 %}
+      {% for entity in heater_switch %}
+        {% if states(entity) in ['unknown', 'unavailable'] %}
+          {% set ns.items = ns.items + ['Temperature ' ~ temp_now ~ ' passed the heater cutoff but the heater switch ' ~ (state_attr(entity, 'friendly_name') or entity) ~ ' is ' ~ states(entity) ~ ', so the heater cutoff was not checked and nothing was confirmed off'] %}
+        {% endif %}
+      {% endfor %}
+    {% endif %}
     {% set ph_now = states(ph_sensor) | float(none) %}
     {% set ph_min_now = (states(ph_safe_min) | float(none)) if state_attr(ph_safe_min, 'confirmed') == true else none %}
     {% if enable_co2_cutoff and co2_switch | length == 0
@@ -713,6 +727,15 @@ actions:
               {% if heater_switch | length == 0 and temp_now is not none
                    and cutoff_now is not none and temp_now > cutoff_now %}
                 {% set ns.items = ns.items + ['Temperature ' ~ temp_now ~ ' passed the heater cutoff ' ~ heater_cutoff ~ ' ' ~ threshold_unit_label ~ ' but no heater switch is picked, so nothing was turned off'] %}
+              {% endif %}
+              {% if heater_switch | length > 0 and temp_now is not none
+                and cutoff_now is not none and temp_now > cutoff_now
+                and expand(heater_switch) | selectattr('state', 'eq', 'on') | list | length == 0 %}
+                {% for entity in heater_switch %}
+                  {% if states(entity) in ['unknown', 'unavailable'] %}
+                    {% set ns.items = ns.items + ['Temperature ' ~ temp_now ~ ' passed the heater cutoff but the heater switch ' ~ (state_attr(entity, 'friendly_name') or entity) ~ ' is ' ~ states(entity) ~ ', so the heater cutoff was not checked and nothing was confirmed off'] %}
+                  {% endif %}
+                {% endfor %}
               {% endif %}
               {% set ph_now = states(ph_sensor) | float(none) %}
               {% set ph_min_now = (states(ph_safe_min) | float(none)) if state_attr(ph_safe_min, 'confirmed') == true else none %}
@@ -970,6 +993,21 @@ actions:
               {% if problem_sensors | length == 0 %}
                 {% set ns.items = ns.items + ['No problem sensors picked, so disconnected/stale/out-of-water were not checked'] %}
               {% endif %}
+              {% for entity in maintenance_sensor %}
+                {% if states(entity) in ['unknown', 'unavailable'] %}
+                  {% set ns.items = ns.items + ['Maintenance sensor ' ~ (state_attr(entity, 'friendly_name') or entity) ~ ' is ' ~ states(entity) ~ ', so maintenance was not checked and this alert was not paused for it'] %}
+                {% endif %}
+              {% endfor %}
+              {% for entity in problem_sensors %}
+                {% if states(entity) in ['unknown', 'unavailable'] %}
+                  {% set ns.items = ns.items + ['Problem sensor ' ~ (state_attr(entity, 'friendly_name') or entity) ~ ' is ' ~ states(entity) ~ ', not checked'] %}
+                {% endif %}
+              {% endfor %}
+              {% for entity in heater_switch %}
+                {% if states(entity) in ['unknown', 'unavailable'] %}
+                  {% set ns.items = ns.items + ['Heater switch ' ~ (state_attr(entity, 'friendly_name') or entity) ~ ' is ' ~ states(entity) ~ ', so the heater cutoff was not checked for it'] %}
+                {% endif %}
+              {% endfor %}
               {% if enable_co2_cutoff and co2_switch | length == 0 %}
                 {% set ns.items = ns.items + ['CO2 cutoff is on but no CO2 switch is picked'] %}
               {% endif %}

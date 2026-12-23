@@ -82,7 +82,7 @@ One device per tank, with the readings your model reports:
 | Oxygen (O2) | ppm or mg/L (options, same number), calculated by Seneye |
 | Light | % — Home/Pond only; a Reef has no Light reading |
 | Lux | lx (lux) — only when the tank reports it |
-| PAR | µmol/s·m² — Reef (or light upgrade) only; a Home/Pond has no PAR |
+| PAR | µmol/s·m² — Reef only; a Home/Pond has no PAR here (a light upgrade on a Home/Pond is unproven and not shown as PAR) |
 | Kelvin | K (colour temperature) — only when the tank reports it |
 | PAR light red / green / blue, or Lux light red / green / blue | Spectrum %, from seneye.me, named for the widget that supplied it (neutral "Light red/green/blue" while no current point); see Light spectrum below |
 | PAR spectrum / Lux spectrum | R/G/B bar picture (image entity), from seneye.me, titled by its source widget; neutral "Light spectrum" while no current point |
@@ -151,7 +151,9 @@ Good to know:
   from the slide packet into that tank's **Activate slide** text
   entity and set it. Allow a few minutes for the device to
   synchronise, same as the Seneye app. The code is sent to Seneye
-  once and is not stored.
+  once and is not stored as the Activate slide field's state;
+  Seneye reports it back as the slide serial, which the
+  **Slide serial** sensor does show and record.
 - **Standard entities exist from the start.** Each model's
   normal set (Reef: PAR/Lux/Kelvin, no Light; Home/Pond:
   Light, no PAR, Lux-only spectrum) is created up front.
@@ -178,15 +180,28 @@ Good to know:
   entities go unavailable rather than being deleted on a
   possible glitch. A tank missing from two successful polls
   in a row has its entities/device cleaned up.
+- **Entity ids:** normal tanks keep their existing entity
+  and device ids. Only a tank whose entry/device id itself
+  contains an underscore (which made the old joined id
+  ambiguous between tanks) moves to a length-prefixed id
+  form, so its entities/device appear as new registry
+  entries and the old ambiguous ones are left to remove —
+  flagged because reusing them could attach one tank's
+  history to another.
 - **Writes are verified, not assumed.** Maintenance and
   slide activation refresh and check Seneye's real state
   afterwards; if Seneye accepts but the follow-up poll
   cannot confirm it, that is said plainly instead of fake
   success. The Activate slide code field is a password
-  field, and the code is not stored.
+  field and keeps no state of its own; the code comes back
+  from Seneye as the slide serial shown by that sensor.
 - **Bad option picks error** instead of silently saving a
-  default. Dashboard-only option changes rebuild the
-  dashboard without reloading the whole entry.
+  default. A submitted form missing a required field keeps
+  your stored pick for that field instead of resetting it
+  to the default (Safety ranges excepted: a missing preset
+  there errors, so nothing confirms itself by accident).
+  Dashboard-only option changes rebuild the dashboard
+  without reloading the whole entry.
 - **Maintenance:** the **Maintenance** switch works like the app
   and seneye.me — on suppresses Seneye email/SMS alerts until
   you turn it off or Seneye's maintenance window ends. The
@@ -562,14 +577,15 @@ More detail on the Dashboard and Graphs picks:
   only; the shipped cards already show current values.
   Compact tiles always show current values.
 - **Dashboard range lines** — user-limit lines on all graphs
-  (default), water graphs only, or none, on the built-in
-  graphs and the Seneye card's in-card graph alike. This
-  controls the lines only: **None** hides the lines but does
-  not turn off the out-of-limits warning, gauges or tile
-  colours, and your limit preset and tweaked numbers stay.
-  Unconfirmed limits draw grey, named unconfirmed. Only
-  water readings have lines today, so All and Water draw
-  the same lines for now.
+  (default) or none, on the built-in graphs and the Seneye
+  card's in-card graph alike. (There is no separate water
+  pick: only water readings have lines, so it would draw
+  exactly the same as All; a stored water pick from an older
+  version reads as All.) This controls the lines only:
+  **None** hides the lines but does not turn off the
+  out-of-limits warning, gauges or tile colours, and your
+  limit preset and tweaked numbers stay. Unconfirmed limits
+  draw grey, named unconfirmed.
 
 Extra cards, each its own on/off pick, so you can make the
 dashboard the way you want:
@@ -593,7 +609,9 @@ dashboard the way you want:
   **Dashboard cards shown** get a gauge. The gauge axis
   extends past your
   limits (temperature/pH: 60% of the limit span each side;
-  NH3: 0 to twice your max; O2: 0 to 1.6× your min) as a
+  NH3: 0 to twice your max, with a 0.01 floor so a max
+  tweaked to 0 still has an axis; O2: 0 to 1.6× your min,
+  with a 1.0 floor) as a
   display scale only so an out-of-limits needle still
   moves. Needs confirmed limits. There is no NH4 gauge:
   NH4 safety depends on pH and temperature, which the NH3
@@ -634,9 +652,11 @@ services → Seneye → Configure → Safety ranges** and save,
 the limits are an *unconfirmed suggestion*: the line and
 setting entities exist with *(unconfirmed)* in their names
 (so nothing vanishes), the lines draw grey, and **nothing
-judges against them** — no green/red colours, no warning
-banner or alert strip, no gauges, no device triggers, and
-the safety blueprint ignores them. That includes tanks set
+judges against them** — no green/red colours, no
+out-of-limits warning banner or alert strip (a plain
+"limits unconfirmed" note shows instead, so the missing
+judgement is never silent), no gauges, no device triggers,
+and the safety blueprint ignores them. That includes tanks set
 up before this confirmation existed: open Safety ranges,
 pick your preset, save, and judging turns on. Tweaking a
 number on the device page alone does not confirm the preset.
@@ -667,7 +687,10 @@ device page (**Temperature user limit min setting**, **pH
 user limit max setting**, and so on, under Configuration).
 Change it there and the graph line moves. Your tweaks survive
 restarts and confirming the same preset; picking a different
-preset in the options resets every line to that preset.
+preset in the options resets every line to that preset. A
+restored tweak that would invert a min/max pair (min at or
+above max) is rejected and that pair resets to the preset
+instead of reading backwards.
 
 Good to know:
 
@@ -895,7 +918,12 @@ What it does:
   problem sensors and every alert says
   disconnected/stale/out-of-water were not checked, and an
   enabled CO2/dosing/fan/voice action with nothing picked
-  warns instead of silently doing nothing.
+  warns instead of silently doing nothing. A picked
+  maintenance sensor, problem sensor or heater switch that
+  is unknown/unavailable is likewise named as not checked
+  in the alert text — never silently treated as off — and
+  a heater switch in that state past the cutoff alerts on
+  its own.
 - **Fail safe** — a reading that is unavailable or unknown never
   triggers an alert and never cuts the heater, and neither
   does an unconfirmed user limit. Missing data is not
@@ -924,14 +952,16 @@ Or import by hand, paste
 - Monitor offline: readings stale for hours.
 - Light on too long, and PAR too high for a while (needs PAR;
   models without PAR leave these off).
-- Slide expiry forecast at 14, 7 and 3 days left.
+- Slide expiry forecast below 14, 7 and 3 days left.
 - Daily report with current readings. It says **all good**
-  only when every reading is present, no picked problem
-  sensor is on, slide days left is reported, and
-  temperature/pH/NH3/O2 are inside your **confirmed** user
-  limits (pick the limit number settings in the blueprint).
-  Out-of-range readings are named; a limit not picked,
-  unconfirmed or unavailable, no problem sensors picked, or
+  only when every reading is present, every picked problem
+  sensor is known to be off, slide days left is reported
+  and above 0, and temperature/pH/NH3/O2 are inside your
+  **confirmed** user limits (pick the limit number settings
+  in the blueprint). Out-of-range readings and an expired
+  slide (0 days) are named as problems; a limit not picked,
+  unconfirmed or unavailable, no problem sensors picked, a
+  picked problem sensor that is unknown/unavailable, or
   PAR warnings enabled without a real PAR sensor are listed
   as **not checked** instead of passing as all good.
 - Weekly water-change reminder on your chosen weekdays.
@@ -955,9 +985,10 @@ days left below 7, and each water reading crossing your user
 limit (temperature/pH below min or above max, ammonia above
 max, oxygen below min). Limit triggers judge against the same
 tweakable limit settings as the dashboard lines, so changing a
-number moves the trigger too. They only appear once a preset
-is confirmed in Safety ranges (that is what creates the
-settings) and only for readings the tank reports.
+number moves the trigger too. The limit settings exist
+before confirmation (labelled unconfirmed), but limit
+triggers only appear once a preset is confirmed in Safety
+ranges, and only for readings the tank reports.
 
 ## Coming from the YAML package?
 
@@ -1008,8 +1039,12 @@ logger:
 
 - **"Seneye rejected that email or password"** — use the seneye.me
   login, not a forum or app-store account.
-- **"That account has no Seneye devices"** — the monitor is not on
-  this account yet, or has never uploaded. Check seneye.me first.
+- **Account accepted but no tank appears** — a login-proven
+  account with no devices yet is accepted and keeps
+  retrying; there is no "no devices" setup error. The
+  monitor is not on this account yet, or has never
+  uploaded. Check seneye.me first, and the tank appears on
+  a later poll once Seneye reports it.
 - **Readings look old** — check Last reading and each reading's
   `reading_age_minutes` attribute. The slide experiment records
   every 30 minutes, and only while it is uploading (Web Server
@@ -1051,8 +1086,10 @@ hour and keeps the data already known, so completeness never
 becomes hammering a rate-limited API. Whichever primary method
 works is remembered; if it later fails or reports no devices,
 the other methods are retried once before the poll is treated
-as failed. The query-parameter login is only the last
-fallback: it is HTTPS, but credentials in a URL are more
+as failed — except on HTTP 429/5xx (rate limit or Seneye
+outage), which never falls back or retries other routes in
+that poll: the poll backs off instead of hammering. The
+query-parameter login is only the last fallback: it is HTTPS, but credentials in a URL are more
 likely to be logged by servers/proxies than an Authorization
 header. Credentials are stored in the config entry **and** in
 the settings-backup snapshot in Home Assistant storage (see

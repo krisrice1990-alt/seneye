@@ -11,7 +11,12 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 import logging
 
 from .api import SLIDE_READINGS, SeneyeDevice
-from .const import DOMAIN, entry_identity
+from .const import (
+    DOMAIN,
+    device_identifier,
+    entity_unique_id,
+    entry_identity,
+)
 
 _LOGGER = logging.getLogger(__name__)
 from .coordinator import SeneyeCoordinator
@@ -110,10 +115,14 @@ class SeneyeEntity(CoordinatorEntity[SeneyeCoordinator]):
         super().__init__(coordinator)
         self._device_id = device_id
         identity = entry_identity(entry)
-        self._attr_unique_id = f"{identity}_{device_id}_{key}"
+        self._attr_unique_id = entity_unique_id(
+            identity, device_id, key
+        )
         device = (coordinator.data or {}).get(device_id)
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, f"{identity}_{device_id}")},
+            identifiers={
+                (DOMAIN, device_identifier(identity, device_id))
+            },
             name=device.description if device else "Seneye",
             manufacturer="Seneye",
             model=device.model if device else "Seneye",

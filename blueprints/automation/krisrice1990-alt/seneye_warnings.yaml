@@ -8,12 +8,14 @@ blueprint:
 
     Warnings: fast temperature/pH change between readings, monitor
     offline for hours, light on too long, PAR too high for a while,
-    slide expiry forecast at 14/7/3 days, a daily report, and a
+    slide expiry forecast below 14/7/3 days, a daily report, and a
     weekly water-change reminder.
 
     The daily report only says "all good" when every reading is
-    present, no picked problem sensor is on, slide days left is
-    reported, and temperature/pH/NH3/O2 are inside your confirmed
+    present, every picked problem sensor is known to be off
+    (unknown/unavailable is not checked, never a pass), slide
+    days left is reported and above 0 (0/expired is a problem),
+    and temperature/pH/NH3/O2 are inside your confirmed
     user limits (pick the limit number settings below). Anything
     not picked, unconfirmed or unavailable is listed as not
     checked instead of passing silently. The fast temperature
@@ -295,7 +297,7 @@ blueprint:
       icon: mdi:calendar-alert
       input:
         enable_slide_forecast:
-          name: Warn at 14, 7 and 3 slide days left
+          name: Warn below 14, 7 and 3 slide days left
           default: false
           selector:
             boolean:
@@ -307,9 +309,10 @@ blueprint:
           name: Daily report
           description: >
             One message a day with current readings. Says all
-            good only when every reading is present, no picked
-            problem sensor is on, slide days left is reported,
-            and readings are inside your confirmed user limits
+            good only when every reading is present, every
+            picked problem sensor is known to be off, slide
+            days left is reported and above 0, and readings
+            are inside your confirmed user limits
             picked above. Out-of-range readings are named, and
             anything not picked, unconfirmed or unavailable is
             listed as not checked.
@@ -581,6 +584,11 @@ actions:
                        + [state_attr(entity, 'friendly_name') or entity] %}
                   {% endif %}
                 {% endfor %}
+                {% set slide_days = states(slide_days_left) | float(none) %}
+                {% if slide_days is not none and slide_days <= 0 %}
+                  {% set ns.items = ns.items
+                     + ['Slide expired (0 days left)'] %}
+                {% endif %}
                 {{ ns.items | join('; ') }}
               readings_present: >
                 {{ states(temperature_sensor) | float(none) is not none
@@ -634,6 +642,13 @@ actions:
                 {% if problem_sensors | length == 0 %}
                   {% set ns.items = ns.items + ['problem sensors (none picked, so disconnected/stale/out-of-water not checked)'] %}
                 {% endif %}
+                {% for entity in problem_sensors %}
+                  {% if states(entity) in ['unknown', 'unavailable'] %}
+                    {% set ns.items = ns.items + [(state_attr(entity, 'friendly_name') or entity) ~ ' (problem sensor ' ~ states(entity) ~ ', not checked)'] %}
+                  {% elif not is_state(entity, 'on') and not is_state(entity, 'off') %}
+                    {% set ns.items = ns.items + [(state_attr(entity, 'friendly_name') or entity) ~ ' (problem sensor state ' ~ states(entity) ~ ' not recognised, not checked)'] %}
+                  {% endif %}
+                {% endfor %}
                 {% if states(slide_days_left) | float(none) is none %}
                   {% set ns.items = ns.items + ['slide days left (unavailable)'] %}
                 {% endif %}

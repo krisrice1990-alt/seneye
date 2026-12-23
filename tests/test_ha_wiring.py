@@ -6006,3 +6006,244 @@ class BackupGroup7Tests(unittest.TestCase):
         )
         self.assertEqual(result["errors"]["base"], "restore_mismatch")
         self.assertEqual(calls, [])
+
+
+class ReauditGroupCTests(unittest.TestCase):
+    """Re-audit C regressions (simulated, no HA/hardware)."""
+
+    def setUp(self):
+        config_flow._ACCOUNT_RESERVATIONS.clear()
+        self._validate = config_flow._async_validate
+
+    def tearDown(self):
+        config_flow._async_validate = self._validate
+        config_flow._ACCOUNT_RESERVATIONS.clear()
+
+    def test_restored_range_tweaks_never_invert(self):
+        # Both tweaked, inverted/equal: pair resets.
+        for low, high in ((28.0, 25.0), (26.0, 26.0)):
+            self.assertEqual(
+                const.validate_range_tweaks({
+                    "preset": "reef",
+                    "values": {"1": {
+                        "temperature_safe_min": low,
+                        "temperature_safe_max": high,
+                        "nh3_safe_max": 0.05,
+                    }},
+                })["values"],
+                {"1": {"nh3_safe_max": 0.05}},
+            )
+        # Single tweak crossing the preset sibling drops.
+        self.assertEqual(
+            const.validate_range_tweaks({
+                "preset": "reef",
+                "values": {"1": {"ph_safe_min": 9.0}},
+            }),
+            {},
+        )
+        self.assertEqual(
+            const.validate_range_tweaks({
+                "preset": "reef",
+                "values": {"1": {"ph_safe_max": 7.0}},
+            }),
+            {},
+        )
+        # Valid pair survives; seeding cannot invert either.
+        good = {
+            "preset": "reef",
+            "values": {"1": {
+                "temperature_safe_min": 25.0,
+                "temperature_safe_max": 26.0,
+            }},
+        }
+        self.assertEqual(
+            const.range_tweaks_for_preset(good, "reef"),
+            {("1", "temperature_safe_min"): 25.0,
+             ("1", "temperature_safe_max"): 26.0},
+        )
+
+    def test_unique_id_legacy_kept_v2_when_ambiguous(self):
+        # Unambiguous: exact legacy ids, no migration.
+        self.assertEqual(
+            const.entity_unique_id("abc123", "42", "slide_days_left"),
+            "abc123_42_slide_days_left",
+        )
+        self.assertEqual(
+            const.device_identifier("abc123", "42"), "abc123_42"
+        )
+        self.assertEqual(
+            const.parse_entity_unique_id(
+                "abc123_42_slide_days_left", "abc123"
+            ),
+            ("abc123", "42", "slide_days_left"),
+        )
+        # Ambiguous components: length-prefixed, collision-free.
+        a = const.entity_unique_id("id", "1", "x_y")
+        b = const.entity_unique_id("id", "1_x", "y")
+        self.assertNotEqual(a, b)
+        self.assertEqual(
+            const.parse_entity_unique_id(b), ("id", "1_x", "y")
+        )
+        c = const.entity_unique_id("a_b", "1", "temperature")
+        d = const.entity_unique_id("a", "b_1", "temperature")
+        self.assertNotEqual(c, d)
+        self.assertEqual(
+            const.parse_device_identifier(
+                const.device_identifier("a_b", "1_x")
+            ),
+            ("a_b", "1_x"),
+        )
+        # Exact device component: tank 1 never parses as 1_x.
+        self.assertEqual(
+            const.parse_entity_unique_id(
+                "abc_1_temperature", "abc"
+            )[1],
+            "1",
+        )
+        self.assertIsNone(
+            const.parse_device_identifier("abc_1_x", "abc")
+        )
+        self.assertIsNone(
+            const.parse_entity_unique_id("v2:9:short:1:1:x")
+        )
+
+    def test_takeover_never_steals_active_create(self):
+        token = config_flow._reserve_account("a@b.example")
+        self.assertIsNotNone(token)
+        self.assertIsNone(
+            config_flow._reserve_account(
+                "a@b.example", takeover=True, kind="existing"
+            )
+        )
+        self.assertTrue(
+            config_flow._owns_reservation("a@b.example", token)
+        )
+        # Committed (bridging) reservation may be taken over.
+        config_flow._mark_reservation_committed(
+            "a@b.example", token
+        )
+        token2 = config_flow._reserve_account(
+            "a@b.example", takeover=True, kind="existing"
+        )
+        self.assertIsNotNone(token2)
+        self.assertFalse(
+            config_flow._owns_reservation("a@b.example", token)
+        )
+
+    def test_validation_extends_reservation(self):
+        async def slow_validate(hass, email, password):
+            await asyncio.sleep(0.1)
+            return 1, None
+
+        config_flow._async_validate = slow_validate
+        original = config_flow._RESERVATION_REFRESH_SECONDS
+        config_flow._RESERVATION_REFRESH_SECONDS = 0.005
+        try:
+            token = config_flow._reserve_account("a@b.example")
+            # Shrink expiry so only extension keeps ownership.
+            config_flow._ACCOUNT_RESERVATIONS["a@b.example"] = (
+                config_flow.time.monotonic() + 0.02,
+                token,
+                "create",
+            )
+            result = asyncio.run(
+                config_flow._async_validate_reserved(
+                    None, "a@b.example", "pw", token
+                )
+            )
+        finally:
+            config_flow._RESERVATION_REFRESH_SECONDS = original
+        self.assertEqual(result, (1, None))
+        self.assertTrue(
+            config_flow._owns_reservation("a@b.example", token)
+        )
+        expiry = config_flow._ACCOUNT_RESERVATIONS[
+            "a@b.example"
+        ][0]
+        self.assertGreater(
+            expiry, config_flow.time.monotonic() + 60
+        )
+
+    def test_commit_recheck_blocks_duplicate_and_lost_owner(self):
+        async def validate(hass, email, password):
+            # Another entry appears while validating.
+            flow.hass.config_entries.entries.append(
+                FakeEntry(email="a@b.example")
+            )
+            return 1, None
+
+        config_flow._async_validate = validate
+        flow = config_flow.SeneyeConfigFlow()
+        flow.hass = FakeHass([])
+        result = asyncio.run(
+            flow.async_step_user(
+                {"email": "a@b.example", "password": "hunter2"}
+            )
+        )
+        self.assertEqual(result["reason"], "already_configured")
+
+        async def steal_validate(hass, email, password):
+            config_flow._ACCOUNT_RESERVATIONS.clear()
+            config_flow._reserve_account("c@d.example")
+            return 1, None
+
+        config_flow._async_validate = steal_validate
+        flow2 = config_flow.SeneyeConfigFlow()
+        flow2.hass = FakeHass([])
+        result2 = asyncio.run(
+            flow2.async_step_user(
+                {"email": "c@d.example", "password": "hunter2"}
+            )
+        )
+        self.assertEqual(result2["reason"], "already_configured")
+
+    def test_options_missing_fields_keep_stored_not_default(self):
+        # Partial submit keeps stored picks, never resets
+        # them silently to defaults.
+        entry = FakeEntry(options={
+            "dashboard_graph_hours": 48,
+            "dashboard_range_lines": "none",
+            "dashboard_theme": "light",
+        })
+        flow = config_flow.SeneyeConfigFlow.async_get_options_flow(
+            entry
+        )
+        result = asyncio.run(flow.async_step_graphs({}))
+        self.assertEqual(result["type"], "create_entry")
+        self.assertEqual(
+            result["data"]["dashboard_graph_hours"], 48
+        )
+        self.assertEqual(
+            result["data"]["dashboard_range_lines"], "none"
+        )
+        result = asyncio.run(flow.async_step_card_look({}))
+        self.assertEqual(result["data"]["dashboard_theme"], "light")
+        self.assertEqual(result["data"]["dashboard_accent"], "")
+        # Safety is the exception: missing preset errors,
+        # never confirms a stored suggestion by accident.
+        result = asyncio.run(flow.async_step_safety({}))
+        self.assertEqual(result["type"], "form")
+        self.assertIn("graph_ranges", result["errors"])
+
+    def test_espanol_language_pick_accepted(self):
+        entry = FakeEntry(options={})
+        flow = config_flow.SeneyeConfigFlow.async_get_options_flow(
+            entry
+        )
+        result = asyncio.run(flow.async_step_card_look({
+            "dashboard_card_set": "full",
+            "dashboard_accent_mode": "auto",
+            "dashboard_accent": [38, 166, 154],
+            "dashboard_theme": "dark",
+            "dashboard_preset": "none",
+            "dashboard_language": "Español",
+            "dashboard_tile_size": "medium",
+            "dashboard_card_look": "tiles",
+            "dashboard_layout": "full",
+            "dashboard_buttons": True,
+            # photo/feed omitted: genuinely optional.
+        }))
+        self.assertEqual(result["type"], "create_entry")
+        self.assertEqual(
+            result["data"]["dashboard_language"], "es"
+        )

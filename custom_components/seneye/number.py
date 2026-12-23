@@ -247,6 +247,41 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
             self._line_key, attributes.get("canonical_value")
         )
         if restored is not None:
+            # A restored tweak must not invert its pair: check
+            # against the sibling's current value (preset, a
+            # backup-seeded tweak, or a sibling restored
+            # first). An inverted restore is reset to the
+            # preset/sibling-safe value already in place,
+            # never applied backwards.
+            for min_key, max_key in RANGE_LINE_PAIRS:
+                if self._line_key == min_key:
+                    sibling = range_value(
+                        self.coordinator,
+                        self._device_id,
+                        max_key,
+                        self._preset,
+                    )
+                    if restored >= sibling:
+                        _LOGGER.warning(
+                            "Seneye restored user limit min "
+                            "would invert its pair; resetting "
+                            "that line to the preset"
+                        )
+                        return
+                elif self._line_key == max_key:
+                    sibling = range_value(
+                        self.coordinator,
+                        self._device_id,
+                        min_key,
+                        self._preset,
+                    )
+                    if restored <= sibling:
+                        _LOGGER.warning(
+                            "Seneye restored user limit max "
+                            "would invert its pair; resetting "
+                            "that line to the preset"
+                        )
+                        return
             set_range_value(
                 self.coordinator, self._device_id, self._line_key, restored
             )

@@ -76,6 +76,7 @@ from .const import (
     DOMAIN,
     RANGE_LINES,
     effective_dashboard_card_set,
+    entity_unique_id,
     entry_identity,
     effective_dashboard_form,
     graph_ranges_confirmed,
@@ -1977,7 +1978,7 @@ def _devices_with_entities(
             ):
                 continue
             entity_id = _entity_id(
-                hass, "sensor", f"{entry_identity(entry)}_{device_id}_{key}"
+                hass, "sensor", entity_unique_id(entry_identity(entry), device_id, key)
             )
             if entity_id is None:
                 if _needed(key):
@@ -2029,7 +2030,7 @@ def _devices_with_entities(
                     entity_id = _entity_id(
                         hass,
                         "sensor",
-                        f"{entry_identity(entry)}_{device_id}_{line_key}",
+                        entity_unique_id(entry_identity(entry), device_id, line_key),
                     )
                     if entity_id is None:
                         return None
@@ -2101,7 +2102,7 @@ def _devices_with_entities(
                 entity_id = _entity_id(
                     hass,
                     "sensor",
-                    f"{entry_identity(entry)}_{device_id}_{key}",
+                    entity_unique_id(entry_identity(entry), device_id, key),
                 )
                 if entity_id is None and expect_spectrum:
                     return None
@@ -2110,7 +2111,7 @@ def _devices_with_entities(
             entity_id = _entity_id(
                 hass,
                 "image",
-                f"{entry_identity(entry)}_{device_id}_spectrum_curve",
+                entity_unique_id(entry_identity(entry), device_id, "spectrum_curve"),
             )
             if entity_id is None and expect_spectrum:
                 return None
@@ -2146,7 +2147,7 @@ def _devices_with_entities(
                     entity_id = _entity_id(
                         hass,
                         "sensor",
-                        f"{entry_identity(entry)}_{device_id}_{key}",
+                        entity_unique_id(entry_identity(entry), device_id, key),
                     )
                     if entity_id is None:
                         return None
@@ -2154,14 +2155,14 @@ def _devices_with_entities(
                 entity_id = _entity_id(
                     hass,
                     "image",
-                    f"{entry_identity(entry)}_{device_id}_lux_spectrum_curve",
+                    entity_unique_id(entry_identity(entry), device_id, "lux_spectrum_curve"),
                 )
                 if entity_id is None:
                     return None
                 entities["lux_spectrum_curve"] = entity_id
         for key in STATUS_KEYS:
             entity_id = _entity_id(
-                hass, "sensor", f"{entry_identity(entry)}_{device_id}_{key}"
+                hass, "sensor", entity_unique_id(entry_identity(entry), device_id, key)
             )
             if entity_id is not None:
                 entities[key] = entity_id
@@ -2169,7 +2170,7 @@ def _devices_with_entities(
             entity_id = _entity_id(
                 hass,
                 "binary_sensor",
-                f"{entry_identity(entry)}_{device_id}_{key}",
+                entity_unique_id(entry_identity(entry), device_id, key),
             )
             if entity_id is not None:
                 entities[key] = entity_id
@@ -2180,7 +2181,7 @@ def _devices_with_entities(
             ("text", "activate_slide"),
         ):
             entity_id = _entity_id(
-                hass, domain, f"{entry_identity(entry)}_{device_id}_{key}"
+                hass, domain, entity_unique_id(entry_identity(entry), device_id, key)
             )
             if entity_id is not None:
                 entities[key] = entity_id
@@ -2782,7 +2783,7 @@ def _device_signature(coordinator, hass=None, entry=None) -> tuple:
                     entity_id = _entity_id(
                         hass,
                         domain,
-                        f"{entry_identity(entry)}_{device_id}_{key}",
+                        entity_unique_id(entry_identity(entry), device_id, key),
                     )
                 except Exception:
                     entity_id = None

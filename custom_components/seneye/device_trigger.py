@@ -52,7 +52,13 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.trigger import TriggerActionType, TriggerInfo
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, RANGE_LINES, graph_ranges_confirmed
+from .const import (
+    DOMAIN,
+    RANGE_LINES,
+    device_identifier,
+    graph_ranges_confirmed,
+    parse_entity_unique_id,
+)
 
 # Problem binary sensors: trigger type == entity key, fires on "on".
 PROBLEM_TRIGGER_TYPES = (
@@ -120,6 +126,9 @@ def _device_entities(hass: HomeAssistant, device_id: str) -> dict[str, str]:
     Unique ids are "<entry>_<seneye device id>_<key>" and the
     device registry identifier is "<entry>_<seneye device
     id>", so the key is exactly what follows that prefix.
+    Ambiguous components use the length-prefixed v2 encoding
+    (const.py); those parse exactly and must reconstruct
+    this device's identifier.
     A generic reading named e.g. "x_disconnected" therefore
     parses as key "x_disconnected", never hijacking the
     "disconnected" problem trigger by suffix. Without a
@@ -137,6 +146,7 @@ def _device_entities(hass: HomeAssistant, device_id: str) -> dict[str, str]:
         entries = er.async_entries_for_device(registry, device_id)
     device_entry = _device_entry(hass, device_id)
     prefixes = []
+    identifiers = set()
     if device_entry is not None:
         for ident in getattr(device_entry, "identifiers", set()) or set():
             if (
@@ -145,6 +155,7 @@ def _device_entities(hass: HomeAssistant, device_id: str) -> dict[str, str]:
                 and isinstance(ident[1], str)
             ):
                 prefixes.append(ident[1] + "_")
+                identifiers.add(ident[1])
     found: dict[str, str] = {}
     ambiguous: set[str] = set()
     for entry in entries:
@@ -152,7 +163,17 @@ def _device_entities(hass: HomeAssistant, device_id: str) -> dict[str, str]:
             continue
         unique_id = str(entry.unique_id or "")
         key = None
-        for prefix in prefixes:
+        parsed = parse_entity_unique_id(unique_id)
+        if parsed is not None and identifiers:
+            # v2: exact components; the reconstructed device
+            # identifier must be this device's own.
+            if (
+                device_identifier(parsed[0], parsed[1])
+                in identifiers
+                and parsed[2] in _WANTED_KEYS
+            ):
+                key = parsed[2]
+        for prefix in prefixes if key is None else ():
             if unique_id.startswith(prefix):
                 candidate = unique_id[len(prefix):]
                 if candidate in _WANTED_KEYS:

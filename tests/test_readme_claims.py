@@ -138,3 +138,45 @@ class ReadmeClaimsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReauditGroupCReadmeTest(unittest.TestCase):
+    """README nits pinned to code truth (simulated)."""
+
+    def test_range_lines_no_water_pick(self):
+        self.assertNotIn("water graphs only", README)
+        self.assertIn("no separate water", README)
+
+    def test_unconfirmed_banner_is_note_not_warning(self):
+        self.assertIn("limits unconfirmed", README)
+        self.assertNotIn(
+            "no warning\nbanner or alert strip", README
+        )
+
+    def test_nh3_axis_floor_and_trigger_wording(self):
+        self.assertIn("0.01 floor", README)
+        self.assertIn("max\n  tweaked to 0", README)
+        self.assertNotIn(
+            "that is what creates the\nsettings", README
+        )
+        self.assertIn("exist\nbefore confirmation", README)
+
+    def test_zero_device_troubleshooting_and_429(self):
+        self.assertNotIn(
+            '"That account has no Seneye devices"', README
+        )
+        self.assertIn("no \"no devices\" setup error", README)
+        self.assertIn("HTTP 429/5xx", README)
+        self.assertIn("never falls back", README)
+
+    def test_slide_code_serial_and_par_upgrade(self):
+        self.assertNotIn("code is not stored", README)
+        self.assertIn("reports it back as the slide serial", README)
+        self.assertNotIn("(or light upgrade) only", README)
+        self.assertIn("light upgrade on a Home/Pond is unproven", README)
+
+    def test_slide_forecast_below_and_daily_all_good(self):
+        self.assertIn("forecast below 14, 7 and 3", README)
+        self.assertNotIn("forecast at 14, 7 and 3", README)
+        self.assertIn("known to be off", README)
+        self.assertIn("expired\n  slide (0 days)", README)

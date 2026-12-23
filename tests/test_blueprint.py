@@ -503,3 +503,46 @@ class WarningsBlueprintTest(unittest.TestCase):
         self.assertNotIn(
             ">= temperature_change_warn | float", self.text
         )
+
+
+class ReauditGroupCBlueprintTest(unittest.TestCase):
+    """Unknown/expired never passes silently (simulated)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.safety = BLUEPRINT.read_text()
+        cls.warnings = WARNINGS.read_text()
+
+    def test_daily_unknown_problem_and_expired_slide(self):
+        # Picked-but-unknown/unavailable problem sensor is
+        # not checked, so the all-good title cannot fire.
+        self.assertIn(
+            "states(entity) in ['unknown', 'unavailable']",
+            self.warnings,
+        )
+        self.assertIn("problem sensor ", self.warnings)
+        self.assertIn("not checked)", self.warnings)
+        # Slide 0/expired is a named problem.
+        self.assertIn("slide_days <= 0", self.warnings)
+        self.assertIn(
+            "Slide expired (0 days left)", self.warnings
+        )
+        # Slide forecast wording matches below-14/7/3 triggers.
+        self.assertIn("below 14/7/3", self.warnings)
+        self.assertNotIn("Warn at 14", self.warnings)
+
+    def test_safety_unknown_not_checked_in_alert_text(self):
+        for text in (
+            "Maintenance sensor ",
+            "maintenance was not checked",
+            "Problem sensor ",
+            "Heater switch ",
+            "heater cutoff was not checked",
+            # Heater unknown past cutoff alerts on its own,
+            # in both problems_text copies.
+            "nothing was confirmed off",
+        ):
+            self.assertIn(text, self.safety)
+        self.assertEqual(
+            self.safety.count("nothing was confirmed off"), 2
+        )

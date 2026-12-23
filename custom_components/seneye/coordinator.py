@@ -43,6 +43,8 @@ from .const import (
     CONF_RANGE_TWEAKS,
     DOMAIN,
     entry_identity,
+    parse_device_identifier,
+    parse_entity_unique_id,
     range_tweaks_for_preset,
     validate_graph_ranges,
 )
@@ -340,19 +342,26 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
 
             registry = dr.async_get(self.hass)
             identity = entry_identity(self.entry)
-            prefix = f"{identity}_"
             removed = []
             for device_entry in list(registry.devices.values()):
                 identifiers = getattr(
                     device_entry, "identifiers", set()
                 ) or set()
+                # Exact device component only (const.py
+                # encoding): a loose identity prefix would
+                # claim another entry's tank, and a device
+                # "1" prefix would claim device "1_x".
                 seneye_ids = [
-                    ident[1][len(prefix):]
+                    parsed[1]
                     for ident in identifiers
                     if len(ident) == 2
                     and ident[0] == DOMAIN
-                    and isinstance(ident[1], str)
-                    and ident[1].startswith(prefix)
+                    for parsed in [
+                        parse_device_identifier(
+                            ident[1], identity
+                        )
+                    ]
+                    if parsed is not None
                 ]
                 if not seneye_ids:
                     continue
@@ -389,12 +398,36 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                 for entity_entry in list(
                     entity_registry.entities.values()
                 ):
+                    # Exact device component, never a prefix:
+                    # removing tank "1" must not delete tank
+                    # "1_x" entities. Registry ownership, when
+                    # present, must also match this device and
+                    # entry exactly.
+                    parsed = parse_entity_unique_id(
+                        getattr(entity_entry, "unique_id", ""),
+                        identity,
+                    )
+                    entity_device_id = getattr(
+                        entity_entry, "device_id", None
+                    )
+                    entity_config_entry_id = getattr(
+                        entity_entry, "config_entry_id", None
+                    )
                     if (
                         getattr(entity_entry, "platform", None)
                         == DOMAIN
-                        and str(
-                            getattr(entity_entry, "unique_id", "")
-                        ).startswith(f"{prefix}{seneye_id}_")
+                        and parsed is not None
+                        and parsed[1] == seneye_id
+                        and (
+                            entity_device_id is None
+                            or entity_device_id
+                            == device_entry.id
+                        )
+                        and (
+                            entity_config_entry_id is None
+                            or entity_config_entry_id
+                            == self.entry.entry_id
+                        )
                     ):
                         entity_registry.async_remove(
                             entity_entry.entity_id
