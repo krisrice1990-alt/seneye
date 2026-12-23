@@ -502,7 +502,10 @@ function spectrumBarsSvg(rgb, title) {
 }
 
 function historySvg(points, min, max, accent) {
-  const w = 640, h = 190, left = 46, right = 10, top = 14, bottom = 24;
+  // Clear to read at card width: taller plot, gridlines with
+  // value labels (low/mid/high), thicker line with a soft
+  // fill, latest point dotted and labelled, 12h tick.
+  const w = 640, h = 230, left = 56, right = 14, top = 22, bottom = 28;
   const pw = w - left - right, ph = h - top - bottom;
   const values = points.map((point) => point[1]);
   const lo = Math.min(...values, ...(min !== null ? [min] : []));
@@ -515,23 +518,33 @@ function historySvg(points, min, max, accent) {
   const py = (v) => top + ((y1 - v) / (y1 - y0)) * ph;
   const line = points.map(([t, v], i) =>
     `${i ? "L" : "M"}${px(t).toFixed(1)} ${py(v).toFixed(1)}`).join(" ");
-  const rangeLine = (v, label) => v === null ? "" :
-    `<line x1="${left}" y1="${py(v)}" x2="${w - right}" y2="${py(v)}"
-       stroke="#43a047" stroke-width="1.6" stroke-dasharray="6 4"/>
-     <text x="${w - right}" y="${py(v) - 4}" fill="#66bb6a" font-size="11"
-       text-anchor="end">Safe ${label} ${v}</text>`;
+  const fill = `${line} L${px(t1).toFixed(1)} ${py(y0)} L${px(t0).toFixed(1)} ${py(y0)} Z`;
   const fmt = (v) => Math.abs(v) >= 100 ? Math.round(v)
     : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+  const grid = [y0, (y0 + y1) / 2, y1].map((v) =>
+    `<line x1="${left}" y1="${py(v)}" x2="${w - right}" y2="${py(v)}" class="grid"/>
+     <text x="${left - 6}" y="${py(v) + 5}" class="tick" text-anchor="end">${fmt(v)}</text>`
+  ).join("");
+  const rangeLine = (v, label) => v === null ? "" :
+    `<line x1="${left}" y1="${py(v)}" x2="${w - right}" y2="${py(v)}"
+       stroke="#43a047" stroke-width="2" stroke-dasharray="7 5"/>
+     <text x="${w - right}" y="${py(v) - 5}" fill="#66bb6a" font-size="13"
+       font-weight="700" text-anchor="end">Safe ${label} ${v}</text>`;
+  const last = points[points.length - 1];
   return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="24 hour history graph">
-    <text x="${left - 5}" y="${py(y1) + 10}" class="tick" text-anchor="end">${fmt(y1)}</text>
-    <text x="${left - 5}" y="${py(y0)}" class="tick" text-anchor="end">${fmt(y0)}</text>
+    ${grid}
+    <path d="${fill}" fill="${esc(accent)}" opacity=".16"/>
     ${rangeLine(min, "min")}${rangeLine(max, "max")}
-    <path d="${line}" fill="none" stroke="${esc(accent)}" stroke-width="2.5"/>
-    <text x="${left}" y="${h - 6}" class="tick">24h ago</text>
-    <text x="${w - right}" y="${h - 6}" class="tick" text-anchor="end">now</text>
+    <path d="${line}" fill="none" stroke="${esc(accent)}" stroke-width="3.5"
+      stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="${px(last[0])}" cy="${py(last[1])}" r="5" fill="${esc(accent)}"/>
+    <text x="${px(last[0]) - 8}" y="${Math.max(py(last[1]) - 10, 15)}" class="tick"
+      font-weight="700" text-anchor="end">${fmt(last[1])}</text>
+    <text x="${left}" y="${h - 8}" class="tick">24h ago</text>
+    <text x="${left + pw / 2}" y="${h - 8}" class="tick" text-anchor="middle">12h ago</text>
+    <text x="${w - right}" y="${h - 8}" class="tick" text-anchor="end">now</text>
   </svg>`;
 }
-
 class SeneyeBaseCard extends HTMLElement {
   kind = "full";
   setConfig(config) {
@@ -584,8 +597,17 @@ class SeneyeBaseCard extends HTMLElement {
     return first ? first[0] : "temperature";
   }
 
+  _demo() {
+    // Demo is a picker preview only. If real entities are
+    // configured, they win even if an old saved config still
+    // says demo: true (tester had to turn demo off by hand
+    // before real data/history showed, 2026-12-22).
+    return !!this._config?.demo &&
+      !Object.values(this._config.entities || {}).some(Boolean);
+  }
+
   _state(key) {
-    if (this._config?.demo) {
+    if (this._demo()) {
       if (key in DEMO.values) {
         const [value, unit] = DEMO.values[key];
         return { value, unit: unit || "", raw: String(value),
@@ -771,7 +793,7 @@ class SeneyeBaseCard extends HTMLElement {
 
   _spectrum(prefix, kind, title) {
     const rgb = {};
-    const configured = !!this._config.demo ||
+    const configured = this._demo() ||
       ["red", "green", "blue"].some(
         (channel) => this._config.entities?.[`${prefix}${channel}`]);
     for (const channel of ["red", "green", "blue"]) {
@@ -835,7 +857,7 @@ class SeneyeBaseCard extends HTMLElement {
     this._render();
     try {
       let points;
-      if (this._config.demo) {
+      if (this._demo()) {
         const base = this._state(key)?.value ?? 0;
         const now = Date.now();
         points = Array.from({ length: 49 }, (_, i) => [
@@ -903,7 +925,7 @@ class SeneyeBaseCard extends HTMLElement {
         data-maintenance aria-pressed="${on}">
         🔧 ${esc(this._t("maintenance"))} ${esc(this._t(known ? (on ? "on" : "off") : "unknown"))}</button>`);
     }
-    if (this._config.entities?.activate_slide || this._config.demo) {
+    if (this._config.entities?.activate_slide || this._demo()) {
       buttons.push(`<span class="activate">
         <input id="slide-code" type="text" placeholder="${esc(this._t("slide_code"))}"
           aria-label="${esc(this._t("slide_code"))}" autocomplete="off"
@@ -941,7 +963,7 @@ class SeneyeBaseCard extends HTMLElement {
     const layout = config.layout === "compact" ? "compact" : "full";
     const tileSize = ["small", "large"].includes(config.tile_size)
       ? config.tile_size : "medium";
-    const name = config.name || (config.demo ? DEMO.name : "Seneye");
+    const name = config.name || (this._demo() ? DEMO.name : "Seneye");
     const status = this._state("status");
     const connected = status && !/disconnect|offline|unavailable/i
       .test(status.raw);
@@ -1090,7 +1112,7 @@ class SeneyeBaseCard extends HTMLElement {
       figcaption { font-weight: 750; padding: 0 8px 2px; }
       svg { width: 100%; height: auto; display: block; }
       svg .grid { stroke: rgba(127,127,127,.35); stroke-width: 1; }
-      svg .tick { fill: #9aa3b2; font-size: 10px; }
+      svg .tick { fill: #c3cad6; font-size: 13px; }
       .slide { margin-top: 18px; }
       .slide-row { display: flex; justify-content: space-between; gap: 12px;
         font-weight: 700; margin-bottom: 8px; }

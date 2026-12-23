@@ -314,6 +314,17 @@ const rgbEntities = { par: "sensor.reef_par", lux: "sensor.reef_lux",
   light_red: "sensor.reef_light_red",
   light_green: "sensor.reef_light_green",
   light_blue: "sensor.reef_light_blue" };
+// Stale demo:true with real entities must not hide real data.
+out.demoReal = (() => {
+  const c = document.createElement("seneye-card");
+  c.setConfig({ type: "custom:seneye-card", demo: true,
+    entities: { temperature: "sensor.reef_temperature" } });
+  c.hass = { language: "en", states: {
+    "sensor.reef_temperature":
+      { state: "25.5", attributes: { unit_of_measurement: "°C" } } } };
+  const html = c.shadowRoot.innerHTML;
+  return html.includes("25.5") && !html.includes("28.4");
+})();
 out.spectrum = {
   real: spectrumCard({ entities: rgbEntities }, "50")
     .includes("PAR spectrum"),
@@ -558,6 +569,9 @@ class CardEditorTests(unittest.TestCase):
         )
         self.assertEqual(
             self.out["existing"]["ph"], "sensor.reef_ph")
+    def test_demo_does_not_hide_real_entities(self):
+        self.assertTrue(self.out["demoReal"])
+
     def test_spectrum_graphs(self):
         spec = self.out["spectrum"]
         self.assertTrue(spec["real"])
