@@ -790,6 +790,17 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(const.validate_nh4_decimals(9), 2)
         self.assertEqual(const.validate_nh4_decimals(True), 2)
         self.assertEqual(const.validate_nh4_decimals(None), 2)
+        # Feed shortcut: only safe-service domains survive.
+        for good in ("button.feeder", "switch.pump",
+                     "input_boolean.feed", "script.feed",
+                     "timer.feed"):
+            self.assertEqual(
+                const.validate_dashboard_feed_entity(good), good)
+        for bad in ("lock.door", "alarm_control_panel.home",
+                    "cover.blinds", "sensor.temp",
+                    "climate.room", "not an entity", "", None):
+            self.assertEqual(
+                const.validate_dashboard_feed_entity(bad), "")
 
         device = api.SeneyeDevice(
             device_id="1",
@@ -1726,6 +1737,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             set(card["entities"]), {"temperature", "ph"}
         )
+        # Group 5: hidden readings/status are explicit in
+        # the config, so the card keeps them hidden instead
+        # of placeholdering them as not set up.
+        self.assertEqual(card["readings"],
+                         ["temperature", "ph"])
+        self.assertFalse(card["show_status"])
+        self.assertFalse(card["show_spectrum"])
         graphs = cards[1:]
         self.assertEqual(
             [c["title"] for c in graphs], ["Temperature", "pH"]
@@ -1869,8 +1887,19 @@ class DashboardTests(unittest.TestCase):
             light["readings"], ["par", "lux", "kelvin", "light"]
         )
         self.assertFalse(light["show_alert"])
-        self.assertTrue(status["show_alert"])
+        # Group 5: status card never duplicates the alert
+        # strip, and its entity map holds only what it
+        # renders (no readings/ranges/spectrum).
+        self.assertFalse(status["show_alert"])
         self.assertIn("maintenance_switch", status["entities"])
+        self.assertNotIn("temperature", status["entities"])
+        self.assertNotIn("temperature_safe_min",
+                         status["entities"])
+        self.assertNotIn("light_red", status["entities"])
+        self.assertNotIn("status", readings["entities"])
+        self.assertNotIn("maintenance_switch",
+                         readings["entities"])
+        self.assertNotIn("temperature", light["entities"])
         self.assertEqual(graph["reading"], "temperature")
         for card in custom:
             self.assertEqual(card["language"], "fr")

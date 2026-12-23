@@ -700,8 +700,18 @@ def validate_dashboard_buttons(value: object) -> str:
     return value if value in DASHBOARD_TOGGLE_CHOICES else DEFAULT_DASHBOARD_BUTTONS
 
 
-# Optional feed shortcut entity (feeder/timer/button/switch)
-# shown as a button on the card. Empty = no feed button.
+# Optional feed shortcut entity shown as a button on the
+# card. Empty = no feed button. Only domains with one
+# obvious safe service are accepted (button press,
+# switch/input_boolean toggle, script turn_on, timer
+# start); anything else is dropped, never toggled on spec.
+FEED_ENTITY_DOMAINS = (
+    "button",
+    "switch",
+    "input_boolean",
+    "script",
+    "timer",
+)
 CONF_DASHBOARD_FEED_ENTITY = "dashboard_feed_entity"
 DEFAULT_DASHBOARD_FEED_ENTITY = ""
 
@@ -714,6 +724,7 @@ def validate_dashboard_feed_entity(value: object) -> str:
     domain, dot, object_id = text.partition(".")
     if (
         dot
+        and domain in FEED_ENTITY_DOMAINS
         and domain.replace("_", "").isalnum()
         and object_id
         and all(c.isalnum() or c == "_" for c in object_id)

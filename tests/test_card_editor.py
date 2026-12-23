@@ -23,63 +23,100 @@ const fs = require("fs");
 class FakeEl {
   constructor(tag) {
     this.tagName = tag; this.dataset = {}; this.listeners = {};
-    this.children = []; this._html = "";
+    this.children = []; this._html = ""; this.classList = {
+      _set: new Set(),
+      add: (c) => this.classList._set.add(c),
+      contains: (c) => this.classList._set.has(c),
+    };
   }
   set innerHTML(html) {
     this._html = html;
-    this.pickers = [];
-    const code = /<input id="slide-code"[^>]*value="([^"]*)"/.exec(html);
-    this.codeInput = code ? new FakeEl("input") : null;
-    if (this.codeInput) {
-      this.codeInput.value = code[1];
-      this.codeInput.focused = false;
-      this.codeInput.focus = () => { this.codeInput.focused = true; };
-      this.codeInput.setSelectionRange = (a, b) => {
-        this.codeInput.selection = [a, b]; };
-    }
-    this.selects = [];
-    const sre = /<select([^>]*)>/g;
-    let sm;
-    while ((sm = sre.exec(html))) {
-      const sel = new FakeEl("select");
-      const sid = /id="([^"]+)"/.exec(sm[1]);
-      if (sid) sel.id = sid[1];
-      const dkey = /data-entity-select="([^"]+)"/.exec(sm[1]);
-      if (dkey) sel.dataset.entitySelect = dkey[1];
-      sel.value = "";
-      this.selects.push(sel);
-    }
-    const re = /<ha-entity-picker([^>]*)>/g;
+    this.elements = [];
+    const tagRe = /<(button|input|select|ha-entity-picker|div|span)\b([^>]*)>/g;
     let m;
-    while ((m = re.exec(html))) {
-      const picker = new FakeEl("ha-entity-picker");
-      const key = /data-entity-key="([^"]+)"/.exec(m[1]);
-      if (key) picker.dataset.entityKey = key[1];
-      const id = /id="([^"]+)"/.exec(m[1]);
-      if (id) picker.id = id[1];
-      this.pickers.push(picker);
+    while ((m = tagRe.exec(html))) {
+      const [, tag, attrs] = m;
+      const el = new FakeEl(tag);
+      el.attrs = attrs;
+      const id = /id="([^"]+)"/.exec(attrs);
+      if (id) el.id = id[1];
+      const cls = /class="([^"]*)"/.exec(attrs);
+      el.className = cls ? cls[1] : "";
+      for (const c of el.className.split(/\s+/).filter(Boolean)) {
+        el.classList._set.add(c);
+      }
+      const dataRe = /data-([a-z-]+)(?:="([^"]*)")?/g;
+      let d;
+      while ((d = dataRe.exec(attrs))) {
+        const camel = d[1].replace(/-([a-z])/g,
+          (_, ch) => ch.toUpperCase());
+        el.dataset[camel] = d[2] ?? "";
+      }
+      el.disabled = /\bdisabled\b/.test(attrs);
+      el.checked = /\bchecked\b/.test(attrs);
+      const value = /value="([^"]*)"/.exec(attrs);
+      el.value = value ? value[1] : "";
+      if (tag === "select") {
+        const close = html.indexOf("</select>", tagRe.lastIndex);
+        const inner = close >= 0
+          ? html.slice(tagRe.lastIndex, close) : "";
+        el.options = [...inner.matchAll(
+          /<option value="([^"]*)"([^>]*)>/g)]
+          .map((o) => ({ value: o[1],
+            selected: /\bselected\b/.test(o[2]) }));
+        const chosen = el.options.find((o) => o.selected);
+        el.value = chosen ? chosen.value
+          : (el.options[0]?.value ?? "");
+      }
+      if (el.id === "slide-code") {
+        el.focused = false;
+        el.focus = () => { el.focused = true; };
+        el.setSelectionRange = (a, b) => { el.selection = [a, b]; };
+      }
+      el.focus = el.focus || (() => { el.focused = true; });
+      el.setSelectionRange = el.setSelectionRange ||
+        ((a, b) => { el.selection = [a, b]; });
+      this.elements.push(el);
     }
+    this.pickers = this.elements.filter(
+      (el) => el.tagName === "ha-entity-picker");
+    this.selects = this.elements.filter(
+      (el) => el.tagName === "select");
+    this.codeInput = this.elements.find(
+      (el) => el.id === "slide-code") || null;
   }
   get innerHTML() { return this._html; }
+  _matches(el, sel) {
+    sel = sel.trim();
+    if (sel.startsWith("#")) return el.id === sel.slice(1);
+    const attr = /\[([a-z-]+)(?:="([^"]*)")?\]/.exec(sel);
+    const before = attr ? sel.slice(0, attr.index) : sel;
+    if (before.startsWith(".")) {
+      if (!el.classList.contains(before.slice(1))) return false;
+    } else if (before && el.tagName !== before) {
+      return false;
+    }
+    if (attr) {
+      if (attr[1].startsWith("data-")) {
+        const camel = attr[1].slice(5).replace(/-([a-z])/g,
+          (_, ch) => ch.toUpperCase());
+        if (!(camel in el.dataset)) return false;
+        if (attr[2] !== undefined &&
+            el.dataset[camel] !== attr[2]) return false;
+      } else if (attr[1] === "id") {
+        if (el.id !== attr[2]) return false;
+      }
+    }
+    return true;
+  }
   querySelectorAll(sel) {
-    if (sel.includes("data-entity-select")) {
-      return (this.selects || []).filter(
-        (el) => el.dataset.entitySelect);
-    }
-    if (sel.includes("ha-entity-picker")) {
-      return (this.pickers || []).filter((p) =>
-        !sel.includes("[data-entity-key]") || p.dataset.entityKey);
-    }
-    return [];
+    const parts = sel.split(",");
+    return (this.elements || []).filter((el) =>
+      parts.some((part) => this._matches(el, part)));
   }
   querySelector(sel) {
     if (sel === "#slide-code") return this.codeInput || null;
-    if (sel.startsWith("#")) {
-      return (this.pickers || []).find((p) => p.id === sel.slice(1))
-        || (this.selects || []).find((el) => el.id === sel.slice(1))
-        || null;
-    }
-    return null;
+    return this.querySelectorAll(sel)[0] || null;
   }
   addEventListener(name, fn) {
     (this.listeners[name] = this.listeners[name] || []).push(fn);
@@ -97,6 +134,7 @@ global.HTMLElement = HTMLElement;
 global.CustomEvent = class { constructor(type, init) {
   this.type = type; this.detail = init.detail; } };
 global.window = globalThis;
+global.confirm = () => true;
 const registry = new Map([["home-assistant", class {}],
   ["ha-entity-picker", class {}]]);
 global.customElements = {
@@ -617,8 +655,8 @@ out.unanchored = editorWith(hassMulti, {
 // prunes unsupported readings; duplicate names get id labels.
 const switchEditor = document.createElement("seneye-card-editor");
 switchEditor.hass = hassMulti;
-// Saved cross-tank config: no auto-fill pass before switch.
-switchEditor._autofillDone = true;
+// Saved cross-tank config; auto-fill on open only adds
+// entities, it must not prune the saved readings pick.
 switchEditor.setConfig({ type: "custom:seneye-card",
   name: "Old Reef Name", device_id: "dev-reef",
   readings: ["temperature", "par", "light"],
@@ -738,8 +776,511 @@ out.homeSpectrum = (() => {
     parTile: html.includes('data-key="par"') };
 })();
 
+// ---- Group 5: vanishing / all-clear ----
+(async () => {
+const tick = () => new Promise((r) => setTimeout(r, 0));
+function cardHtml(tag, config, hassObj) {
+  const c = document.createElement(tag);
+  c.setConfig({ type: `custom:${tag}`, ...config });
+  c.hass = hassObj;
+  return c;
+}
+const st = (state, attributes) =>
+  ({ state, attributes: attributes || {} });
+
+// Status pill: exact Connected only is green.
+out.statusPill = {};
+for (const [name, statusState, extra] of [
+  ["connected", st("Connected"), {}],
+  ["connectedAttrs", st("Connected",
+    { disconnected: false, stale: false,
+      reading_age_minutes: 5 }), {}],
+  ["stale", st("Connected",
+    { disconnected: false, stale: true,
+      reading_age_minutes: 180 }), {}],
+  ["freshUnknown", st("Connected",
+    { disconnected: null, stale: null }), {}],
+  ["unknown", st("unknown"), {}],
+  ["unavailable", st("unavailable"), {}],
+  ["offline", st("Offline"), {}],
+  ["connectedish", st("Connected-ish"), {}],
+  ["disconnected", st("Disconnected"), {}],
+  ["attrDisconnected", st("Connected",
+    { disconnected: true, stale: false }), {}],
+  ["outOfWater", st("Connected",
+    { disconnected: false, stale: false,
+      out_of_water: true }), {}],
+  ["missingEntity", null, {}],
+  ["notPicked", undefined, {}],
+  ["hidden", st("Connected"), { show_status: false }],
+]) {
+  const entities = statusState === undefined ? {}
+    : { status: "sensor.reef_status" };
+  const hassObj = { language: "en", states:
+    statusState ? { "sensor.reef_status": statusState } : {} };
+  const html = cardHtml("seneye-compact-card",
+    { entities, readings: [], ...extra }, hassObj)
+    .shadowRoot.innerHTML;
+  out.statusPill[name] = {
+    good: html.includes('class="pill good"'),
+    warn: html.includes('class="pill warn"'),
+    bad: html.includes('class="pill bad"'),
+    html,
+  };
+  delete out.statusPill[name].html;
+  out.statusPill[name].text =
+    (html.match(/<span class="pill [^"]*"[^>]*>([^<]*)<\/span>/) || [])[1] || null;
+}
+
+// Problem pills: unavailable/unknown/missing never all-clear.
+out.problems = (() => {
+  const entities = {
+    status: "sensor.reef_status",
+    disconnected: "binary_sensor.reef_disconnected",
+    out_of_water: "binary_sensor.reef_out_of_water",
+    wrong_slide: "binary_sensor.reef_wrong_slide",
+    slide_expired: "binary_sensor.reef_slide_expired",
+    stale_readings: "binary_sensor.reef_stale_readings",
+    slide_days_left: "sensor.reef_slide_days_left",
+    last_reading: "sensor.reef_last_reading",
+  };
+  const hassObj = { language: "en", states: {
+    "sensor.reef_status": st("Connected",
+      { disconnected: false, stale: true,
+        reading_age_minutes: 200 }),
+    "binary_sensor.reef_disconnected": st("unavailable"),
+    "binary_sensor.reef_out_of_water": st("unknown"),
+    // wrong_slide entity missing from hass entirely
+    "binary_sensor.reef_slide_expired": st("off"),
+    "binary_sensor.reef_stale_readings": st("off"),
+    "sensor.reef_slide_days_left": st("10"),
+    "sensor.reef_last_reading": st("2026-12-22T00:00:00Z"),
+  } };
+  const html = cardHtml("seneye-status-card",
+    { entities }, hassObj).shadowRoot.innerHTML;
+  const noneHtml = cardHtml("seneye-status-card",
+    { entities: { status: "sensor.reef_status" } },
+    hassObj).shadowRoot.innerHTML;
+  return {
+    disconnectedWarn: html.includes(
+      'data-problem="disconnected"') &&
+      html.includes("Disconnected: unavailable"),
+    outUnknown: html.includes("Out of water: unknown"),
+    wrongMissing: html.includes("Wrong slide: entity not found"),
+    expiredOffAbsent: !html.includes(
+      'data-problem="slide_expired"'),
+    staleFromAttrs: html.includes(
+      'data-problem="stale_readings" data-source="status-attributes"') &&
+      html.includes("reading age 200 min"),
+    noneNotSetUp: noneHtml.includes(
+      "Problem sensors not set up"),
+    lastFooter: html.includes("Last reading:"),
+  };
+})();
+
+// Alerts: unavailable reading/range is not in-range.
+out.alertUnknown = (() => {
+  function readingsHtml(entities, statesObj, extra) {
+    return cardHtml("seneye-readings-card",
+      { entities, readings: ["temperature"], ...(extra || {}) },
+      { language: "en", states: statesObj }).shadowRoot.innerHTML;
+  }
+  const rangeEntities = {
+    temperature: "sensor.t",
+    temperature_safe_min: "sensor.tmin",
+    temperature_safe_max: "sensor.tmax",
+  };
+  const inRange = readingsHtml(rangeEntities, {
+    "sensor.t": st("25", { unit_of_measurement: "°C" }),
+    "sensor.tmin": st("24"), "sensor.tmax": st("27") });
+  const rangeUnavailable = readingsHtml(rangeEntities, {
+    "sensor.t": st("25"), "sensor.tmin": st("unavailable"),
+    "sensor.tmax": st("27") });
+  const readingUnavailable = readingsHtml(rangeEntities, {
+    "sensor.t": st("unavailable"), "sensor.tmin": st("24"),
+    "sensor.tmax": st("27") });
+  const noRange = readingsHtml(
+    { temperature: "sensor.t" }, { "sensor.t": st("25") });
+  const partial = readingsHtml(
+    { temperature: "sensor.t",
+      temperature_safe_min: "sensor.tmin" },
+    { "sensor.t": st("25"), "sensor.tmin": st("24") });
+  const outRange = readingsHtml(rangeEntities, {
+    "sensor.t": st("30"), "sensor.tmin": st("24"),
+    "sensor.tmax": st("27") });
+  const statusAlert = cardHtml("seneye-status-card",
+    { entities: { ...rangeEntities,
+        status: "sensor.reef_status" },
+      show_alert: true },
+    { language: "en", states: {
+      "sensor.t": st("30"), "sensor.tmin": st("24"),
+      "sensor.tmax": st("27"),
+      "sensor.reef_status": st("Connected") } })
+    .shadowRoot.innerHTML;
+  return {
+    inRangeGood: inRange.includes('class="tile good"'),
+    inRangeNoUnknown: !inRange.includes("Safe range not checked"),
+    rangeUnavailableUnknown:
+      rangeUnavailable.includes('class="tile unknown"') &&
+      rangeUnavailable.includes("Safe range not checked") &&
+      !rangeUnavailable.includes('class="tile good"'),
+    readingUnavailableUnknown:
+      readingUnavailable.includes("Safe range not checked") &&
+      readingUnavailable.includes("unavailable"),
+    noRangeUnknown: noRange.includes("Safe range not checked") &&
+      noRange.includes("entity not picked"),
+    partialUnknown: partial.includes('class="tile unknown"') &&
+      !partial.includes('class="tile good"'),
+    outRangeBad: outRange.includes('class="tile bad"') &&
+      outRange.includes("Out of safe range"),
+    statusNoAlert: !statusAlert.includes('class="alert"'),
+  };
+})();
+
+// Placeholder tiles on every kind, with the real reason.
+out.placeholders = (() => {
+  const tempOnly = { temperature: "sensor.reef_temperature" };
+  const hassObj = { language: "en", states: {
+    "sensor.reef_temperature": st("25") } };
+  const full = cardHtml("seneye-card",
+    { entities: tempOnly, readings: ["temperature", "par"] },
+    hassObj).shadowRoot.innerHTML;
+  const readings = cardHtml("seneye-readings-card",
+    { entities: tempOnly }, hassObj).shadowRoot.innerHTML;
+  const light = cardHtml("seneye-light-card",
+    { entities: { par: "sensor.reef_par" } },
+    { language: "en", states: {
+      "sensor.reef_par": st("100") } }).shadowRoot.innerHTML;
+  const rings = cardHtml("seneye-readings-card",
+    { entities: tempOnly, look: "rings" },
+    hassObj).shadowRoot.innerHTML;
+  const compactMissing = cardHtml("seneye-compact-card",
+    { entities: { temperature: "sensor.gone" },
+      readings: ["temperature"] },
+    hassObj).shadowRoot.innerHTML;
+  const statusSlide = cardHtml("seneye-status-card",
+    { entities: { status: "sensor.reef_status" } },
+    { language: "en", states: {
+      "sensor.reef_status": st("Connected") } })
+    .shadowRoot.innerHTML;
+  return {
+    fullPar: full.includes('data-key="par"') &&
+      full.includes("entity not picked"),
+    readingsPh: readings.includes('data-key="ph"') &&
+      readings.includes("entity not picked"),
+    lightLux: light.includes('data-key="lux"') &&
+      light.includes("entity not picked"),
+    ringsPh: rings.includes('data-key="ph"'),
+    compactNotFound: compactMissing.includes(
+      "entity not found (sensor.gone)"),
+    slideMissing: statusSlide.includes("slide-missing") &&
+      statusSlide.includes("slide_days_left: entity not picked"),
+  };
+})();
+
+// Slide: expiry rendered, days derived, negative honest.
+out.slideInfo = (() => {
+  const day = 86400000;
+  const future = new Date(Date.now() + 10 * day).toISOString();
+  const past25h = new Date(Date.now() - 25 * 3600000).toISOString();
+  function slideHtml(entities, statesObj, extra) {
+    return cardHtml("seneye-status-card",
+      { entities, ...(extra || {}) },
+      { language: "en", states: statesObj }).shadowRoot.innerHTML;
+  }
+  const derived = slideHtml(
+    { slide_days_left: "sensor.days",
+      slide_expires: "sensor.expires",
+      status: "sensor.reef_status" },
+    { "sensor.days": st("unavailable"),
+      "sensor.expires": st(future),
+      "sensor.reef_status": st("Connected") });
+  const negative = slideHtml(
+    { slide_days_left: "sensor.days",
+      slide_expires: "sensor.expires" },
+    { "sensor.days": st("-3"),
+      "sensor.expires": st(past25h) });
+  const expiredDerived = slideHtml(
+    { slide_expires: "sensor.expires" },
+    { "sensor.expires": st(past25h) });
+  const fromAttrs = slideHtml(
+    { status: "sensor.reef_status" },
+    { "sensor.reef_status": st("Connected",
+        { slide_expires: future }) });
+  const ringNegative = slideHtml(
+    { slide_days_left: "sensor.days" },
+    { "sensor.days": st("-3") }, { look: "rings" });
+  return {
+    derivedDays: derived.includes("10 days left"),
+    derivedExpiry: derived.includes(
+      `expires ${future.slice(0, 10)}`),
+    derivedNote: derived.includes("days derived from expiry"),
+    negativeText: negative.includes("expired by 3 days"),
+    negativeExpiry: negative.includes(
+      `expired ${past25h.slice(0, 10)}`),
+    negativeWidth: negative.includes('style="width:0%"'),
+    expiredDerived: expiredDerived.includes("expired by 1 day"),
+    fromAttrs: fromAttrs.includes("10 days left"),
+    ringNegative: ringNegative.includes("expired by 3 days") &&
+      ringNegative.includes('class="slide-ring bad"'),
+  };
+})();
+
+// Graph: picked missing reading, no substitution.
+out.graphMissing = await (async () => {
+  const calls = [];
+  const hassObj = { language: "en",
+    states: { "sensor.reef_temperature": st("25") },
+    callApi: async (...args) => { calls.push(args); return [[]]; } };
+  const c = cardHtml("seneye-graph-card",
+    { reading: "ph",
+      entities: { temperature: "sensor.reef_temperature" } },
+    hassObj);
+  await tick();
+  const html = c.shadowRoot.innerHTML;
+  const home = cardHtml("seneye-graph-card",
+    { reading: "par", model: "home",
+      entities: { light: "sensor.reef_light" } },
+    { language: "en", states: {
+        "sensor.reef_light": st("50") },
+      callApi: async () => [[]] });
+  await tick();
+  const homeHtml = home.shadowRoot.innerHTML;
+  return {
+    pickedPh: html.includes('data-graph-key="ph"') &&
+      html.includes("pH:") &&
+      html.includes("entity not picked"),
+    chipPhActive: html.includes(
+      'data-graph-reading="ph"') &&
+      html.includes("chip active unavailable"),
+    noTempSubstitution: !html.includes(
+      'data-graph-key="temperature"'),
+    noHistoryCall: calls.length === 0,
+    historyReason: html.includes("no other reading substituted"),
+    homeParUnsupported: homeHtml.includes(
+      'data-graph-key="par"') &&
+      homeHtml.includes("not a home reading"),
+  };
+})();
+
+// Buttons: missing/disabled with reason, domain check,
+// service errors surfaced, activate code kept on failure.
+out.buttons = await (async () => {
+  const missing = cardHtml("seneye-status-card",
+    { entities: {
+        maintenance_switch: "switch.gone",
+        activate_slide: "text.gone" },
+      feed_entity: "button.gone" },
+    { language: "en", states: {} }).shadowRoot.innerHTML;
+  const calls = [];
+  const feedCard = (feedId) => cardHtml("seneye-status-card",
+    { entities: { status: "sensor.reef_status" },
+      feed_entity: feedId },
+    { language: "en",
+      states: { "sensor.reef_status": st("Connected"),
+        [feedId]: st("off") },
+      callService: (...args) => { calls.push(args); } });
+  const lock = feedCard("lock.door");
+  const lockHtml = lock.shadowRoot.innerHTML;
+  lock.shadowRoot.querySelector("[data-feed]")
+    .fire("click", {});
+  const lockCalls = calls.length;
+  for (const feedId of ["button.feeder", "switch.pump",
+      "input_boolean.feed", "script.feed", "timer.feed"]) {
+    const c = feedCard(feedId);
+    c.shadowRoot.querySelector("[data-feed]").fire("click", {});
+  }
+  // Service failure: maintenance.
+  const failCard = cardHtml("seneye-status-card",
+    { entities: { maintenance_switch: "switch.maint" } },
+    { language: "en",
+      states: { "switch.maint": st("off") },
+      callService: () => Promise.reject(new Error("boom")) });
+  failCard.shadowRoot.querySelector("[data-maintenance]")
+    .fire("click", {});
+  await tick(); await tick();
+  const failHtml = failCard.shadowRoot.innerHTML;
+  // Activate failure keeps code; success clears it.
+  let activateFails = true;
+  const actCard = cardHtml("seneye-status-card",
+    { entities: { activate_slide: "text.activate" } },
+    { language: "en",
+      states: { "text.activate": st("") },
+      callService: () => activateFails
+        ? Promise.reject(new Error("bad code"))
+        : Promise.resolve() });
+  let code = actCard.shadowRoot.querySelector("#slide-code");
+  code.value = "ABC123";
+  code.fire("input", {});
+  actCard.shadowRoot.querySelector("[data-activate]")
+    .fire("click", {});
+  await tick(); await tick();
+  const actFailHtml = actCard.shadowRoot.innerHTML;
+  const actFailCode =
+    actCard.shadowRoot.querySelector("#slide-code")?.value;
+  activateFails = false;
+  actCard.shadowRoot.querySelector("[data-activate]")
+    .fire("click", {});
+  await tick(); await tick();
+  const actOkCode =
+    actCard.shadowRoot.querySelector("#slide-code")?.value;
+  return {
+    missingDisabled:
+      (missing.match(/disabled/g) || []).length >= 3,
+    missingReason: missing.includes(
+      "entity not found (switch.gone)") &&
+      missing.includes("entity not found (text.gone)") &&
+      missing.includes("entity not found (button.gone)"),
+    lockDisabled: lockHtml.includes("unsupported feed entity") &&
+      lockHtml.includes("disabled"),
+    lockNoCall: lockCalls === 0,
+    feedServices: calls.map((c) => `${c[0]}.${c[1]}`),
+    serviceError: failHtml.includes("service-error") &&
+      failHtml.includes("Maintenance failed: boom"),
+    activateError: actFailHtml.includes(
+      "Activate slide failed: bad code"),
+    activateCodeKept: actFailCode === "ABC123",
+    activateCodeCleared: actOkCode === "",
+  };
+})();
+
+// Editor: late hass retry, device list, saved picker values.
+out.editorLate = (() => {
+  const e = document.createElement("seneye-card-editor");
+  e.hass = { language: "en", states: {}, entities: {},
+    devices: {} };
+  e.setConfig({ type: "custom:seneye-card" });
+  const beforeHtml = e.shadowRoot.innerHTML;
+  e.hass = hass;
+  const changed = e.events.filter(
+    (ev) => ev.type === "config-changed");
+  const config = changed.length
+    ? changed[changed.length - 1].detail.config : e._config;
+  const picker = e.shadowRoot
+    .querySelectorAll("ha-entity-picker[data-entity-key]")
+    .find((pk) => pk.dataset.entityKey === "temperature");
+  return {
+    beforeNoDevice: beforeHtml.includes(
+      "No Seneye device found yet"),
+    afterDevice: e.shadowRoot.innerHTML.includes("Seneye Reef"),
+    filled: config.entities?.temperature || null,
+    pickerSaved: picker?.value || null,
+    pickerEqualsSaved: picker?.value ===
+      config.entities?.temperature,
+  };
+})();
+out.editorLateEntity = (() => {
+  const mk = (keys) => {
+    const statesObj = {}; const entities = {};
+    for (const key of keys) {
+      statesObj[`sensor.reef_${key}`] = st("1");
+      entities[`sensor.reef_${key}`] =
+        { platform: "seneye", device_id: "dev-reef" };
+    }
+    return { language: "en", states: statesObj, entities,
+      devices: hass.devices };
+  };
+  const e = document.createElement("seneye-card-editor");
+  e.hass = mk(["temperature"]);
+  e.setConfig({ type: "custom:seneye-card" });
+  const first = e._config.entities?.temperature || null;
+  e.hass = mk(["temperature", "ph"]);
+  return { first, ph: e._config.entities?.ph || null };
+})();
+
+// Editor fields = what the kind renders.
+out.editorFields = {};
+for (const tag of ["seneye-card", "seneye-readings-card",
+    "seneye-light-card", "seneye-status-card",
+    "seneye-compact-card", "seneye-graph-card"]) {
+  const e = document.createElement(`${tag}-editor`);
+  e.hass = hass;
+  e.setConfig({ type: `custom:${tag}` });
+  const html = e.shadowRoot.innerHTML;
+  const keys = e.shadowRoot
+    .querySelectorAll("ha-entity-picker[data-entity-key]")
+    .map((pk) => pk.dataset.entityKey);
+  out.editorFields[tag] = {
+    keys,
+    alert: html.includes('id="show_alert"'),
+    statusToggle: html.includes('id="show_status"'),
+    feed: html.includes('id="feed_entity"'),
+    buttonsToggle: html.includes('id="show_buttons"'),
+    spectrum: html.includes('id="show_spectrum"'),
+    readings: html.includes("data-reading="),
+  };
+}
+
+// readings: [] honoured in editor and card.
+out.readingsEmpty = (() => {
+  const e = document.createElement("seneye-readings-card-editor");
+  e.hass = hass;
+  e.setConfig({ type: "custom:seneye-readings-card",
+    readings: ["temperature"] });
+  const box = e.shadowRoot.querySelectorAll("[data-reading]")
+    .find((b) => b.dataset.reading === "temperature");
+  box.checked = false;
+  box.fire("change", { target: box });
+  const config = e.events[e.events.length - 1].detail.config;
+  const reopened = document.createElement(
+    "seneye-readings-card-editor");
+  reopened.hass = hass;
+  reopened.setConfig(JSON.parse(JSON.stringify(config)));
+  const checked = reopened.shadowRoot
+    .querySelectorAll("[data-reading]")
+    .filter((b) => b.checked).length;
+  const card = cardHtml("seneye-readings-card",
+    { readings: [], entities: {
+        temperature: "sensor.reef_temperature" } },
+    hass).shadowRoot.innerHTML;
+  // Model pruning to empty keeps [].
+  const reef = document.createElement("seneye-card-editor");
+  reef.hass = hass;
+  reef.setConfig({ type: "custom:seneye-card", model: "reef",
+    readings: ["light"],
+    entities: { temperature: "sensor.reef_temperature" } });
+  reef._changed({ name: "Reef" });
+  const reefConfig =
+    reef.events[reef.events.length - 1].detail.config;
+  return {
+    saved: config.readings,
+    reopenedChecked: checked,
+    cardTiles: (card.match(/class="tile/g) || []).length,
+    reefPruned: reefConfig.readings,
+  };
+})();
+
+// Feed picker fallback select + domain explanation.
+out.feedFallback = (() => {
+  registry.delete("ha-entity-picker");
+  const e = document.createElement("seneye-card-editor");
+  const feedHass = { language: "en",
+    states: { ...states, "button.feeder": st("off"),
+      "switch.pump": st("off"), "lock.door": st("locked") },
+    entities, devices: hass.devices };
+  e.hass = feedHass;
+  e.setConfig({ type: "custom:seneye-card",
+    entities: { temperature: "sensor.reef_temperature" },
+    feed_entity: "lock.door" });
+  const html = e.shadowRoot.innerHTML;
+  const select = e.shadowRoot.querySelector("#feed_entity");
+  const options = (select?.options || []).map((o) => o.value);
+  select.value = "switch.pump";
+  select.fire("change", { target: select });
+  const config = e.events[e.events.length - 1].detail.config;
+  registry.set("ha-entity-picker", class {});
+  return {
+    hasSelect: html.includes('data-feed-select'),
+    options,
+    unsupportedNote: html.includes("unsupported domain"),
+    saved: config.feed_entity || null,
+  };
+})();
+
 console.log(JSON.stringify(out));
+})();
 """
+
 
 
 DEFINE_HARNESS = r"""
@@ -1088,6 +1629,131 @@ class CardEditorTests(unittest.TestCase):
         self.assertTrue(src["partialOver"])
         self.assertTrue(src["partialPar"])
         self.assertTrue(src["noWidgetNeutral"])
+
+    # ---- Group 5: vanishing / all-clear (simulated) ----
+
+    def test_status_pill_exact_connected_only(self):
+        pill = self.out["statusPill"]
+        self.assertTrue(pill["connected"]["good"])
+        self.assertTrue(pill["connectedAttrs"]["good"])
+        for name in ("stale", "freshUnknown", "unknown",
+                     "unavailable", "offline", "connectedish",
+                     "outOfWater", "missingEntity", "notPicked"):
+            with self.subTest(name=name):
+                self.assertFalse(pill[name]["good"], pill[name])
+                self.assertTrue(pill[name]["warn"], pill[name])
+        for name in ("disconnected", "attrDisconnected"):
+            self.assertTrue(pill[name]["bad"], pill[name])
+            self.assertFalse(pill[name]["good"], pill[name])
+        self.assertIn("stale", pill["stale"]["text"].lower())
+        self.assertIn("180", pill["stale"]["text"])
+        self.assertIn("not picked", pill["notPicked"]["text"])
+        self.assertIn("entity not found",
+                      pill["missingEntity"]["text"])
+        # Hidden status section stays hidden, no placeholder.
+        self.assertIsNone(pill["hidden"]["text"])
+
+    def test_problem_pills_never_silent_all_clear(self):
+        problems = self.out["problems"]
+        for key in ("disconnectedWarn", "outUnknown",
+                    "wrongMissing", "expiredOffAbsent",
+                    "staleFromAttrs", "noneNotSetUp",
+                    "lastFooter"):
+            self.assertTrue(problems[key], key)
+
+    def test_alert_unknown_not_in_range(self):
+        alerts = self.out["alertUnknown"]
+        for key, value in alerts.items():
+            self.assertTrue(value, key)
+
+    def test_placeholder_tiles_all_kinds(self):
+        for key, value in self.out["placeholders"].items():
+            self.assertTrue(value, key)
+
+    def test_slide_expiry_derived_and_negative(self):
+        for key, value in self.out["slideInfo"].items():
+            self.assertTrue(value, key)
+
+    def test_graph_picked_missing_no_substitution(self):
+        for key, value in self.out["graphMissing"].items():
+            self.assertTrue(value, key)
+
+    def test_buttons_disabled_reasons_and_service_errors(self):
+        buttons = self.out["buttons"]
+        for key in ("missingDisabled", "missingReason",
+                    "lockDisabled", "lockNoCall", "serviceError",
+                    "activateError", "activateCodeKept",
+                    "activateCodeCleared"):
+            self.assertTrue(buttons[key], key)
+        self.assertEqual(
+            buttons["feedServices"],
+            ["button.press", "switch.toggle",
+             "input_boolean.toggle", "script.turn_on",
+             "timer.start"])
+
+    def test_editor_late_hass_retry_and_saved_picker(self):
+        late = self.out["editorLate"]
+        self.assertTrue(late["beforeNoDevice"])
+        self.assertTrue(late["afterDevice"])
+        self.assertEqual(late["filled"],
+                         "sensor.reef_temperature")
+        self.assertTrue(late["pickerEqualsSaved"])
+        late_entity = self.out["editorLateEntity"]
+        self.assertEqual(late_entity["first"],
+                         "sensor.reef_temperature")
+        self.assertEqual(late_entity["ph"], "sensor.reef_ph")
+
+    def test_editor_fields_match_rendered_kind(self):
+        fields = self.out["editorFields"]
+        compact = fields["seneye-compact-card"]
+        self.assertNotIn("maintenance_switch", compact["keys"])
+        self.assertNotIn("activate_slide", compact["keys"])
+        self.assertNotIn("disconnected", compact["keys"])
+        self.assertNotIn("slide_days_left", compact["keys"])
+        self.assertIn("status", compact["keys"])
+        self.assertFalse(compact["feed"])
+        self.assertFalse(compact["buttonsToggle"])
+        self.assertTrue(compact["alert"])
+        self.assertTrue(compact["statusToggle"])
+        status = fields["seneye-status-card"]
+        self.assertFalse(status["alert"])
+        self.assertTrue(status["feed"])
+        self.assertTrue(status["buttonsToggle"])
+        self.assertIn("maintenance_switch", status["keys"])
+        self.assertNotIn("temperature", status["keys"])
+        self.assertFalse(status["readings"])
+        readings = fields["seneye-readings-card"]
+        self.assertTrue(readings["alert"])
+        self.assertFalse(readings["feed"])
+        self.assertFalse(readings["statusToggle"])
+        self.assertNotIn("status", readings["keys"])
+        light = fields["seneye-light-card"]
+        self.assertFalse(light["alert"])
+        self.assertFalse(light["feed"])
+        self.assertTrue(light["spectrum"])
+        graph = fields["seneye-graph-card"]
+        self.assertFalse(graph["alert"])
+        self.assertFalse(graph["feed"])
+        self.assertFalse(graph["readings"])
+        self.assertNotIn("status", graph["keys"])
+
+    def test_readings_empty_honoured(self):
+        empty = self.out["readingsEmpty"]
+        self.assertEqual(empty["saved"], [])
+        self.assertEqual(empty["reopenedChecked"], 0)
+        self.assertEqual(empty["cardTiles"], 0)
+        self.assertEqual(empty["reefPruned"], [])
+
+    def test_feed_picker_fallback_and_domains(self):
+        feed = self.out["feedFallback"]
+        self.assertTrue(feed["hasSelect"])
+        self.assertIn("button.feeder", feed["options"])
+        self.assertIn("switch.pump", feed["options"])
+        # Saved unsupported entity stays visible to clear it,
+        # labelled; no other lock entities are offered.
+        self.assertIn("lock.door", feed["options"])
+        self.assertTrue(feed["unsupportedNote"])
+        self.assertEqual(feed["saved"], "switch.pump")
 
 
 if __name__ == "__main__":

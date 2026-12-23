@@ -28,7 +28,18 @@
  *     light_red / light_green / light_blue        (spectrum;
  *                               titled by its source widget)
  *     lux_light_red / lux_light_green / lux_light_blue
- *   show_alert: true           (out-of-range strip, default on)
+ *   show_alert: true           (out-of-range strip, default on;
+ *                               full/readings/compact only —
+ *                               the status card never duplicates
+ *                               it. A reading/range that cannot
+ *                               be checked says so, never an
+ *                               implied in-range all-clear)
+ *   show_status: true          (status pill / slide / problems,
+ *                               default on; full/status/compact.
+ *                               The generated dashboard sets it
+ *                               false when Status is unticked,
+ *                               so hidden stays hidden instead
+ *                               of a not-set-up placeholder)
  *   show_spectrum: true        (spectrum bars, default on;
  *                               full + light cards)
  *   demo: true                 (picker-preview sample data,
@@ -46,7 +57,9 @@
  *                               them — unsupported metrics are
  *                               never offered or shown)
  *   Customization (all optional, defaults clean):
- *   readings: [temperature, ph, o2]  pick + order of tiles
+ *   readings: [temperature, ph, o2]  pick + order of tiles;
+ *                               readings: [] is honoured (no
+ *                               tiles), never turned back on
  *   tile_size: small|medium|large    (default medium)
  *   look: tiles|rings|gauges         (default tiles, unchanged;
  *                                     rings = coloured ring per
@@ -60,7 +73,11 @@
  *   preset: reef|freshwater|pond     (default reef)
  *   photo: https://.../tank.jpg      (header photo URL)
  *   layout: full|compact             (default full)
- *   feed_entity: button.feeder       (optional shortcut button)
+ *   feed_entity: button.feeder       (optional shortcut button;
+ *                               only button/switch/input_boolean/
+ *                               script/timer — anything else is
+ *                               shown disabled with the reason,
+ *                               never toggled on spec)
  *   feed_label: Feed                 (optional)
  *   show_buttons: true               (maintenance/activate/feed)
  *   language: en|auto|es|fr|de|it|pt|nl|pl|ja|zh
@@ -72,7 +89,11 @@
  *   cleared_entities: [ph]   (pickers the user cleared on
  *                             purpose; auto-fill leaves them
  *                             empty, across editor reopens)
- *   reading: temperature   (graph card: which reading to graph)
+ *   reading: temperature   (graph card: which reading to graph;
+ *                               a picked reading that is missing
+ *                               shows its own placeholder, a
+ *                               different reading is never
+ *                               substituted for it)
  *   Tap a tile for its 24h graph in-card (safe-range lines).
  *
  * Spectrum bars are drawn in-card from the R/G/B entities:
@@ -160,20 +181,47 @@ const ENTITY_FIELDS = {
     ["wrong_slide", "Wrong slide problem entity", ["binary_sensor"], ["wrong_slide"]],
     ["slide_expired", "Slide expired problem entity", ["binary_sensor"], ["slide_expired"]],
     ["stale_readings", "Stale readings problem entity", ["binary_sensor"], ["stale_readings"]],
+  ],
+  buttons: [
     ["maintenance_switch", "Maintenance switch entity", ["switch"], ["maintenance", "maintenance_switch"]],
     ["activate_slide", "Activate slide entity", ["text"], ["activate_slide"]],
   ],
 };
-// Which entity groups each card's editor shows.
-const EDITOR_ENTITY_GROUPS = {
-  full: ["water", "light", "ranges", "status"],
-  readings: ["water", "light", "ranges"],
-  light: ["light"],
-  status: ["status"],
-  compact: ["water", "light", "ranges", "status"],
-  graph: ["water", "light", "ranges"],
-};
 const ALL_ENTITY_FIELDS = Object.values(ENTITY_FIELDS).flat();
+const ENTITY_FIELD_BY_KEY = Object.fromEntries(
+  ALL_ENTITY_FIELDS.map((field) => [field[0], field]));
+const groupKeys = (group) => ENTITY_FIELDS[group].map(([key]) => key);
+// Exactly the entities each card kind renders — no picker for
+// something that never shows (compact has no buttons, so no
+// maintenance/activate pickers; it reads only the status
+// entity for its pill), and no rendered entity without a
+// picker. The editor also prunes saved entities to this set.
+const EDITOR_ENTITY_KEYS = {
+  full: [...groupKeys("water"), ...groupKeys("light"),
+    ...groupKeys("ranges"), ...groupKeys("status"),
+    ...groupKeys("buttons")],
+  readings: [...groupKeys("water"), ...groupKeys("light"),
+    ...groupKeys("ranges")],
+  light: [...groupKeys("light")],
+  status: [...groupKeys("status"), ...groupKeys("buttons")],
+  compact: [...groupKeys("water"), ...groupKeys("light"),
+    ...groupKeys("ranges"), "status"],
+  graph: [...groupKeys("water"), ...groupKeys("light"),
+    ...groupKeys("ranges")],
+};
+// Feed shortcut: only domains with one obvious safe service.
+// Anything else from YAML (lock, alarm, cover, sensor, ...)
+// is never toggled on spec — the button shows disabled with
+// the reason. Script is turn_on (start it), not toggle
+// (which could stop a running feed script).
+const FEED_SERVICES = {
+  button: "press",
+  switch: "toggle",
+  input_boolean: "toggle",
+  script: "turn_on",
+  timer: "start",
+};
+const FEED_DOMAINS = Object.keys(FEED_SERVICES);
 
 // Model metric sets (reporter-confirmed live): Reef reports
 // PAR/Lux/Kelvin and has no Light reading; Home/Pond report
@@ -731,15 +779,38 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   _graphReading() {
-    if (this._graphPick && this._supported(this._graphPick)) {
+    // A picked reading stays picked even when its entity is
+    // missing/unavailable/unsupported on this model: its own
+    // placeholder shows, a different reading is never
+    // substituted. Only with nothing picked does the first
+    // configured reading (then temperature) apply.
+    if (this._graphPick && TITLES[this._graphPick]) {
       return this._graphPick;
     }
     const picked = this._config?.reading;
-    if (TITLES[picked] && this._supported(picked) &&
-        this._state(picked)) return picked;
+    if (TITLES[picked]) return picked;
     const first = ALL_READINGS.find(([key]) =>
-      this._supported(key) && this._state(key));
+      this._supported(key) && this._config?.entities?.[key]);
     return first ? first[0] : "temperature";
+  }
+
+  // Why a configured/picked thing cannot show a real value,
+  // or null when it can. The real reason, never a silent
+  // vanish and never a guessed value in its place.
+  _missingReason(key) {
+    if (this._demo()) return null;
+    const entityId = this._config?.entities?.[key];
+    if (!entityId) return "entity not picked";
+    if (!this._hass) return "waiting for Home Assistant";
+    const state = this._hass.states?.[entityId];
+    if (!state) return `entity not found (${entityId})`;
+    if (state.state === "unavailable") return "unavailable";
+    if (state.state === "unknown") return "unknown";
+    return null;
+  }
+
+  _showStatus() {
+    return this._config?.show_status !== false;
   }
 
   _demo() {
@@ -808,8 +879,12 @@ class SeneyeBaseCard extends HTMLElement {
     const entityId = this._config?.entities?.[key];
     if (!entityId || !this._hass) return null;
     const state = this._hass.states[entityId];
-    if (!state || ["unavailable", "unknown"].includes(state.state)) {
-      return state ? { value: null, unit: "", raw: state.state } : null;
+    if (!state) return null;
+    if (["unavailable", "unknown"].includes(state.state)) {
+      // Attributes still carry real flags (disconnected /
+      // stale / age) even when the state itself is unknown.
+      return { value: null, unit: "", raw: state.state,
+        attributes: state.attributes || {} };
     }
     const value = Number(state.state);
     const trend = Number(state.attributes?.trend);
@@ -827,6 +902,7 @@ class SeneyeBaseCard extends HTMLElement {
       // >0 rising, <0 falling, 0 steady. Absent = no arrow.
       trend: state.attributes?.trend === undefined ||
         !Number.isFinite(trend) ? null : trend,
+      attributes: state.attributes || {},
     };
   }
 
@@ -837,49 +913,124 @@ class SeneyeBaseCard extends HTMLElement {
     return state && state.value !== null ? state.value : null;
   }
 
+  // Safe-range bounds for a reading: which bounds the range
+  // definition has, their real values, and why any bound
+  // cannot be judged (not picked / not found / unavailable).
+  _rangeInfo(key) {
+    const [minKey, maxKey] = RANGES[key] || [null, null];
+    const bound = (boundKey) => {
+      if (!boundKey) return { defined: false, value: null };
+      const value = this._rangeState(boundKey);
+      return { defined: true, value,
+        reason: value === null
+          ? (this._missingReason(boundKey) || "not a number")
+          : null };
+    };
+    const min = bound(minKey);
+    const max = bound(maxKey);
+    return { min, max,
+      complete: (!min.defined || min.value !== null) &&
+        (!max.defined || max.value !== null) &&
+        (min.defined || max.defined) };
+  }
+
+  // "bad" only on a real bound crossed; "good" only when
+  // every defined bound is real and the value is inside;
+  // anything else is "unknown" — never an implied in-range.
   _judge(key, value) {
-    if (this._demo() || value === null || !RANGES[key]) return "";
-    const [minKey, maxKey] = RANGES[key];
-    const min = minKey ? this._rangeState(minKey) : null;
-    const max = maxKey ? this._rangeState(maxKey) : null;
-    if (min === null && max === null) return "";
-    if ((min !== null && value < min) || (max !== null && value > max)) {
-      return "bad";
+    if (this._demo() || !RANGES[key]) return "";
+    if (value === null || value === undefined) return "unknown";
+    const { min, max, complete } = this._rangeInfo(key);
+    if ((min.value !== null && value < min.value) ||
+        (max.value !== null && value > max.value)) return "bad";
+    return complete ? "good" : "unknown";
+  }
+
+  // Readings the alert strip is responsible for on this card:
+  // the picked tiles, else this kind's default tiles.
+  _alertKeys() {
+    if (Array.isArray(this._config?.readings)) {
+      return this._config.readings.filter((key) =>
+        RANGES[key] && this._supported(key));
     }
-    return "good";
+    const defaults = this.kind === "compact"
+      ? ["temperature", "ph", "nh3", "o2"]
+      : WATER.map(([key]) => key);
+    return defaults.filter((key) =>
+      RANGES[key] && this._supported(key));
+  }
+
+  _alertInfo() {
+    const alerts = [];
+    const unknown = [];
+    if (this._demo()) return { alerts, unknown };
+    for (const key of this._alertKeys()) {
+      const state = this._state(key);
+      const { min, max, complete } = this._rangeInfo(key);
+      if (!state || state.value === null) {
+        unknown.push(`${this._title(key)}: ` +
+          `${this._missingReason(key) || "not a number"}` +
+          " — safe range not checked");
+        continue;
+      }
+      let alerted = false;
+      if (min.value !== null && state.value < min.value) {
+        alerts.push(`${this._title(key)} ${this._t("low")}: ${state.raw} ${state.unit} (${this._t("safe_min")} ${min.value})`);
+        alerted = true;
+      } else if (max.value !== null && state.value > max.value) {
+        alerts.push(`${this._title(key)} ${this._t("high")}: ${state.raw} ${state.unit} (${this._t("safe_max")} ${max.value})`);
+        alerted = true;
+      }
+      if (!complete) {
+        const reasons = [min, max]
+          .filter((bound) => bound.defined && bound.value === null)
+          .map((bound) => bound.reason);
+        unknown.push(`${this._title(key)}: safe range ` +
+          `${reasons.length ? reasons.join(", ") : "not set up"}` +
+          (alerted ? " (other bound not checked)"
+            : " — not checked, not shown as in range"));
+      }
+    }
+    return { alerts, unknown };
   }
 
   _alerts() {
-    if (this._demo()) return [];
-    const alerts = [];
-    for (const key of Object.keys(RANGES)) {
-      const state = this._state(key);
-      if (!state || state.value === null) continue;
-      const [minKey, maxKey] = RANGES[key];
-      const min = minKey ? this._rangeState(minKey) : null;
-      const max = maxKey ? this._rangeState(maxKey) : null;
-      if (min !== null && state.value < min) {
-        alerts.push(`${this._title(key)} ${this._t("low")}: ${state.raw} ${state.unit} (${this._t("safe_min")} ${min})`);
-      } else if (max !== null && state.value > max) {
-        alerts.push(`${this._title(key)} ${this._t("high")}: ${state.raw} ${state.unit} (${this._t("safe_max")} ${max})`);
-      }
-    }
-    return alerts;
+    return this._alertInfo().alerts;
+  }
+
+  // Placeholder tile with the real reason: a picked/default
+  // reading never silently vanishes from any card kind.
+  _placeholderTile([key, title, icon], look) {
+    const reason = this._missingReason(key) || "no data";
+    const tag = this._demo() ? "div" : "button";
+    const dial = look && look !== "tiles";
+    return `<${tag} class="tile unavailable${dial ? ` dial ${look}` : ""}"
+        data-key="${key}" data-missing="${esc(reason)}"
+        aria-label="${esc(this._title(key))} ${esc(reason)}">
+      <span class="tile-icon" aria-hidden="true">${icon}</span>
+      <span class="tile-value unavailable-value">${esc(reason)}</span>
+      <span class="tile-title">${esc(this._title(key))}</span>
+    </${tag}>`;
   }
 
   _tile([key, title, icon]) {
     if (!this._supported(key)) return "";
     const state = this._state(key);
-    if (!state) return "";
+    if (!state) return this._placeholderTile([key, title, icon]);
     const judgement = this._judge(key, state.value);
-    const shown = state.value === null ? esc(state.raw)
-      : esc(state.raw);
+    const reason = state.value === null
+      ? (this._missingReason(key) || "not a number") : null;
+    const shown = esc(state.raw);
     const tag = this._demo() ? "div" : "button";
     return `<${tag} class="tile ${judgement}" data-key="${key}"
-        aria-label="${esc(this._title(key))} ${shown} ${esc(state.unit)}">
+        ${reason ? `data-missing="${esc(reason)}"` : ""}
+        aria-label="${esc(this._title(key))} ${shown} ${esc(state.unit)}${reason ? ` ${esc(reason)}` : ""}">
       <span class="tile-icon" aria-hidden="true">${icon}</span>
       <span class="tile-value">${shown}<small>${esc(state.unit)}</small></span>
       <span class="tile-title">${esc(this._title(key))}</span>
+      ${reason ? `<span class="tile-reason">${esc(reason)}</span>` : ""}
+      ${!reason && judgement === "unknown"
+        ? `<span class="tile-reason">safe range not checked</span>` : ""}
     </${tag}>`;
   }
 
@@ -892,18 +1043,21 @@ class SeneyeBaseCard extends HTMLElement {
   // safe range, orange near an edge, green safely inside.
   // No range entities = no judgement (accent colour).
   _judge3(key, value) {
-    if (this._demo() || value === null || !RANGES[key]) return "";
-    const [minKey, maxKey] = RANGES[key];
-    const min = minKey ? this._rangeState(minKey) : null;
-    const max = maxKey ? this._rangeState(maxKey) : null;
-    if (min === null && max === null) return "";
-    if ((min !== null && value < min) ||
-        (max !== null && value > max)) return "bad";
-    if (min !== null && max !== null) {
-      const edge = (max - min) * 0.12;
-      if (value < min + edge || value > max - edge) return "warn";
-    } else if (max !== null && value > max * 0.8) return "warn";
-    else if (min !== null && value < min * 1.12) return "warn";
+    if (this._demo() || !RANGES[key]) return "";
+    if (value === null || value === undefined) return "unknown";
+    const { min, max, complete } = this._rangeInfo(key);
+    if ((min.value !== null && value < min.value) ||
+        (max.value !== null && value > max.value)) return "bad";
+    if (!complete) return "unknown";
+    if (min.value !== null && max.value !== null) {
+      const edge = (max.value - min.value) * 0.12;
+      if (value < min.value + edge ||
+          value > max.value - edge) return "warn";
+    } else if (max.value !== null && value > max.value * 0.8) {
+      return "warn";
+    } else if (min.value !== null && value < min.value * 1.12) {
+      return "warn";
+    }
     return "good";
   }
 
@@ -939,7 +1093,7 @@ class SeneyeBaseCard extends HTMLElement {
   _dial([key, title, icon], look) {
     if (!this._supported(key)) return "";
     const state = this._state(key);
-    if (!state) return "";
+    if (!state) return this._placeholderTile([key, title, icon], look);
     const judgement = this._judge3(key, state.value);
     const fraction = this._dialFraction(key, state.value);
     const r = 34, c = 2 * Math.PI * r;
@@ -959,6 +1113,10 @@ class SeneyeBaseCard extends HTMLElement {
       <span class="dial-centre">
         <span class="tile-value">${shown}<small>${esc(state.unit)}</small>${esc(this._trendArrow(state))}</span>
         <span class="tile-title">${icon} ${esc(this._title(key))}</span>
+        ${state.value === null
+          ? `<span class="tile-reason">${esc(this._missingReason(key) || "not a number")}</span>`
+          : judgement === "unknown"
+            ? `<span class="tile-reason">safe range not checked</span>` : ""}
       </span>
     </${tag}>`;
   }
@@ -972,10 +1130,13 @@ class SeneyeBaseCard extends HTMLElement {
       : slideDays <= 7 ? "warn" : "good";
     const r = 34, c = 2 * Math.PI * r;
     const ariaNow = Math.max(0, Math.min(30, slideDays));
+    const ariaText = slideDays < 0
+      ? `expired by ${Math.abs(slideDays)} ${Math.abs(slideDays) === 1 ? "day" : "days"}`
+      : `${slideDays} ${this._t(slideDays === 1 ? "day_left" : "days_left")}`;
     return `<div class="slide-ring ${cls}" role="progressbar"
         aria-valuenow="${ariaNow}" aria-valuemin="0"
         aria-valuemax="30"
-        aria-label="${esc(this._t("slide_life"))}: ${slideDays} ${esc(this._t(slideDays === 1 ? "day_left" : "days_left"))}">
+        aria-label="${esc(this._t("slide_life"))}: ${esc(ariaText)}">
       <svg viewBox="0 0 84 84" aria-hidden="true">
         <circle class="dial-track" cx="42" cy="42" r="${r}"/>
         <circle class="dial-value" cx="42" cy="42" r="${r}"
@@ -1090,6 +1251,208 @@ class SeneyeBaseCard extends HTMLElement {
     return primary + this._spectrum("lux_light_");
   }
 
+
+  // Slide life from every real source: days-left entity,
+  // expiry entity, and the status entity's slide attributes.
+  // Days are derived in-card from the expiry date when the
+  // days entity is missing/unavailable; negative days stay
+  // negative (expired by N days), never clamped to 0. No
+  // source at all = a placeholder with the real reason.
+  _slideInfo() {
+    if (this._demo()) {
+      return { days: 23, expires: null, reason: null,
+        derived: false, note: null };
+    }
+    const daysState = this._state("slide_days_left");
+    const expiresState = this._state("slide_expires");
+    const statusAttrs = this._state("status")?.attributes || {};
+    let expires = null;
+    let expiresRaw = null;
+    for (const candidate of [expiresState?.raw,
+        statusAttrs.slide_expires]) {
+      if (candidate && !["unavailable", "unknown"]
+          .includes(String(candidate))) {
+        const parsed = Date.parse(candidate);
+        if (Number.isFinite(parsed)) {
+          expires = parsed;
+          expiresRaw = String(candidate);
+          break;
+        }
+      }
+    }
+    let days = null;
+    let derived = false;
+    if (daysState && daysState.value !== null) {
+      days = daysState.value;
+    } else if (Number.isFinite(Number(statusAttrs.slide_days_left)) &&
+        statusAttrs.slide_days_left !== null &&
+        statusAttrs.slide_days_left !== undefined &&
+        statusAttrs.slide_days_left !== "") {
+      days = Number(statusAttrs.slide_days_left);
+    } else if (expires !== null) {
+      const diff = expires - Date.now();
+      // Partial days left round up (23h left = 1, as the
+      // sensor does); whole days past expiry count down
+      // (25h past = expired by 1 day, 1h past = 0 with the
+      // expiry date beside it saying it has passed).
+      days = diff > 0 ? Math.ceil(diff / 86400000)
+        : -Math.floor(-diff / 86400000);
+      derived = true;
+    }
+    if (days === null && expires === null) {
+      const reasons = [];
+      for (const key of ["slide_days_left", "slide_expires"]) {
+        const reason = this._missingReason(key);
+        if (reason) reasons.push(`${key}: ${reason}`);
+      }
+      return { days: null, expires: null, derived: false,
+        reason: reasons.length ? reasons.join("; ")
+          : "no slide data reported", note: null };
+    }
+    const note = derived
+      ? `days derived from expiry date (${this._missingReason("slide_days_left") || "days entity not reported"})`
+      : daysState && daysState.value === null
+        ? `days entity ${this._missingReason("slide_days_left") || "not a number"}`
+        : null;
+    return { days, expires, expiresRaw, derived,
+      reason: null, note };
+  }
+
+  _slideText(info) {
+    const parts = [];
+    if (info.days !== null && info.days !== undefined) {
+      if (info.days < 0) {
+        parts.push(`expired by ${Math.abs(info.days)} ` +
+          `${Math.abs(info.days) === 1 ? "day" : "days"}`);
+      } else if (info.days === 0) {
+        parts.push(info.expires !== null &&
+            info.expires <= Date.now()
+          ? "expired" : "0 days left");
+      } else {
+        parts.push(`${info.days} ` +
+          this._t(info.days === 1 ? "day_left" : "days_left"));
+      }
+    }
+    if (info.expires !== null && info.expires !== undefined) {
+      const date = new Date(info.expires).toISOString().slice(0, 10);
+      parts.push(`${info.expires <= Date.now() ? "expired" : "expires"} ${date}`);
+    }
+    return parts.join(" · ");
+  }
+
+  // Status pill: green only for the exact reported
+  // "Connected" with no known disconnected/stale flag.
+  // Anything else — unknown, unavailable, missing entity,
+  // any other text, stale/disconnected attributes, unknown
+  // freshness — is warn/bad with the real state shown.
+  _statusPill() {
+    if (this._demo() || !this._showStatus() ||
+        !["full", "status", "compact"].includes(this.kind)) {
+      return "";
+    }
+    const reason = this._missingReason("status");
+    const status = this._state("status");
+    if (!status) {
+      return `<span class="pill warn" data-status="missing">○ Status: ${esc(reason || "not set up")}</span>`;
+    }
+    const attrs = status.attributes || {};
+    const age = Number(attrs.reading_age_minutes);
+    const ageText = Number.isFinite(age)
+      ? `reading age ${age} min` : null;
+    const flags = [];
+    if (attrs.out_of_water === true) {
+      flags.push(this._t("out_of_water"));
+    }
+    if (attrs.wrong_slide === true) {
+      flags.push(this._t("wrong_slide"));
+    }
+    const slide = this._slideInfo();
+    if ((slide.days !== null && slide.days <= 0) ||
+        (slide.expires !== null && slide.expires <= Date.now())) {
+      flags.push(this._t("slide_expired"));
+    }
+    const suffix = flags.length ? ` · ${flags.join(" · ")}` : "";
+    if (attrs.disconnected === true || status.raw === "Disconnected") {
+      return `<span class="pill bad" data-status="disconnected">○ ${esc(this._t("disconnected"))}${esc(suffix)}</span>`;
+    }
+    if (status.raw === "Connected") {
+      if (attrs.stale === true) {
+        return `<span class="pill warn" data-status="stale">○ ${esc(this._t("connected"))} · ${esc(this._t("stale_readings"))}${ageText ? ` (${esc(ageText)})` : ""}${esc(suffix)}</span>`;
+      }
+      const freshnessUnknown =
+        ("stale" in attrs && attrs.stale === null) ||
+        ("disconnected" in attrs && attrs.disconnected === null);
+      if (freshnessUnknown || flags.length) {
+        const why = flags.length ? suffix.slice(3)
+          : `freshness unknown${ageText ? ` (${ageText})` : ""}`;
+        return `<span class="pill warn" data-status="unknown-freshness">○ ${esc(this._t("connected"))} · ${esc(why)}</span>`;
+      }
+      return `<span class="pill good" data-status="connected">● ${esc(this._t("connected"))}</span>`;
+    }
+    // unavailable / unknown / any other reported text:
+    // shown as-is, never painted green.
+    const shown = reason && ["unavailable", "unknown"].includes(status.raw)
+      ? `Status: ${status.raw}` : status.raw;
+    const staleNote = attrs.stale === true
+      ? ` · ${this._t("stale_readings")}${ageText ? ` (${ageText})` : ""}` : "";
+    return `<span class="pill warn" data-status="unknown">○ ${esc(shown)}${esc(staleNote)}${esc(suffix)}</span>`;
+  }
+
+  // Problem pills: on = bad, off = no pill (real all-clear
+  // for that flag), unavailable/unknown/missing/not picked
+  // = warn pill saying so — never a silent all-clear.
+  // Status attributes add flags the problem entities missed.
+  _problemPills() {
+    if (this._demo() || !this._showStatus() ||
+        !["full", "status"].includes(this.kind)) return "";
+    const pills = [];
+    const shownOn = new Set();
+    const notPicked = [];
+    for (const [key] of PROBLEMS) {
+      if (!this._config?.entities?.[key]) {
+        notPicked.push(this._t(key));
+        continue;
+      }
+      const state = this._state(key);
+      if (state && state.raw === "on") {
+        shownOn.add(key);
+        pills.push(`<span class="pill bad" data-problem="${key}">⚠️ ${esc(this._t(key))}</span>`);
+      } else if (state && state.raw === "off") {
+        // Real reported no-problem: no pill.
+      } else {
+        const reason = this._missingReason(key) ||
+          `unexpected state ${state?.raw ?? ""}`;
+        pills.push(`<span class="pill warn" data-problem="${key}" data-missing="${esc(reason)}">? ${esc(this._t(key))}: ${esc(reason)}</span>`);
+      }
+    }
+    if (notPicked.length) {
+      pills.push(`<span class="pill warn" data-problem="not-set-up">? Problem sensors not set up: ${esc(notPicked.join(", "))}</span>`);
+    }
+    const attrs = this._state("status")?.attributes || {};
+    const attrFlags = [
+      ["disconnected", attrs.disconnected],
+      ["out_of_water", attrs.out_of_water],
+      ["wrong_slide", attrs.wrong_slide],
+      ["stale_readings", attrs.stale],
+    ];
+    const slide = this._slideInfo();
+    if (((slide.days !== null && slide.days <= 0) ||
+        (slide.expires !== null && slide.expires <= Date.now())) &&
+        !shownOn.has("slide_expired")) {
+      pills.push(`<span class="pill bad" data-problem="slide_expired" data-source="slide-expiry">⚠️ ${esc(this._t("slide_expired"))}</span>`);
+    }
+    for (const [key, value] of attrFlags) {
+      if (value === true && !shownOn.has(key)) {
+        const age = Number(attrs.reading_age_minutes);
+        const ageText = key === "stale_readings" &&
+            Number.isFinite(age) ? ` (reading age ${age} min)` : "";
+        pills.push(`<span class="pill bad" data-problem="${key}" data-source="status-attributes">⚠️ ${esc(this._t(key))}${esc(ageText)}</span>`);
+      }
+    }
+    return pills.length
+      ? `<div class="problems">${pills.join("")}</div>` : "";
+  }
+
   _language() {
     const picked = this._config?.language;
     if (picked && picked !== "auto" && I18N[picked]) return picked;
@@ -1133,12 +1496,31 @@ class SeneyeBaseCard extends HTMLElement {
   async _loadHistory(key) {
     if (this._demo()) return;
     this._historyKey = key;
+    if (!this._supported(key)) {
+      this._history = { error:
+        `${this._title(key)} is not a ${this._model() || ""} ` +
+        "reading on this tank — no graph substituted." };
+      this._render();
+      return;
+    }
+    const entityId = this._config.entities?.[key];
+    if (!entityId) {
+      this._history = { error:
+        `${this._title(key)}: entity not picked — ` +
+        "no history to load, no other reading substituted." };
+      this._render();
+      return;
+    }
+    if (!this._hass?.callApi) {
+      this._history = { error: this._t("history_error") };
+      this._render();
+      return;
+    }
     this._history = { loading: true };
     this._render();
     try {
       let points;
       {
-        const entityId = this._config.entities?.[key];
         const start = new Date(Date.now() - 86400000).toISOString();
         const result = await this._hass.callApi(
           "GET",
@@ -1178,6 +1560,19 @@ class SeneyeBaseCard extends HTMLElement {
       body = historySvg(this._history.points, min, max, this._accent());
     } else body = "";
     const entityId = this._config.entities?.[key];
+    const rangeNote = RANGES[key] && this._history?.points
+      ? (() => {
+          const { complete, min, max } = this._rangeInfo(key);
+          if (complete) return "";
+          const reasons = [min, max]
+            .filter((b) => b.defined && b.value === null)
+            .map((b) => b.reason);
+          return `<p class="history-note">Safe range ` +
+            `${esc(reasons.join(", ") || "not set up")} — ` +
+            `range lines not shown, graph is not judged ` +
+            `in range.</p>`;
+        })()
+      : "";
     return `<div class="history">
       <div class="history-head"><strong>${esc(this._title(key))} — ${esc(this._t("last_24h"))}</strong>
         <span>
@@ -1185,37 +1580,103 @@ class SeneyeBaseCard extends HTMLElement {
           ${this.kind === "graph" ? "" :
             `<button class="action" data-close-history aria-label="Close graph">✕</button>`}
         </span></div>
-      ${body}</div>`;
+      ${body}${rangeNote}</div>`;
+  }
+
+  // Call a service and surface failure in the card: a
+  // rejected promise or a sync throw becomes a visible
+  // error, never a click that silently does nothing.
+  async _callService(domain, service, data, label) {
+    const hadError = !!this._serviceError;
+    this._serviceError = null;
+    try {
+      const result = this._hass.callService(domain, service, data);
+      if (result && typeof result.then === "function") {
+        await result;
+      }
+      if (hadError) this._render();
+      return true;
+    } catch (err) {
+      const message = err?.message || String(err);
+      this._serviceError = `${label} failed: ${message}`;
+      this._render();
+      return false;
+    }
   }
 
   _buttons() {
     // No buttons in demo: maintenance/activate/feed would
-    // act on real entities behind sample readings.
-    if (this._demo() ||
-        this._config.show_buttons === false) return "";
+    // act on real entities behind sample readings. Only the
+    // full and status cards render buttons at all.
+    if (this._demo() || this._config.show_buttons === false ||
+        !["full", "status"].includes(this.kind)) return "";
     const buttons = [];
-    const maintenance = this._state("maintenance_switch");
-    if (maintenance || this._config.entities?.maintenance_switch) {
-      const on = maintenance?.raw === "on";
-      const known = on || maintenance?.raw === "off";
-      buttons.push(`<button class="action big ${on ? "active" : ""}"
-        data-maintenance aria-pressed="${on}">
-        🔧 ${esc(this._t("maintenance"))} ${esc(this._t(known ? (on ? "on" : "off") : "unknown"))}</button>`);
+    const maintenanceId = this._config.entities?.maintenance_switch;
+    if (maintenanceId) {
+      const maintenance = this._state("maintenance_switch");
+      const reason = this._missingReason("maintenance_switch") ||
+        (maintenance && !["on", "off"].includes(maintenance.raw)
+          ? `unexpected state ${maintenance.raw}` : null);
+      if (reason) {
+        buttons.push(`<span class="button-wrap">
+          <button class="action big" data-maintenance disabled
+            aria-disabled="true">
+            🔧 ${esc(this._t("maintenance"))} ${esc(this._t("unknown"))}</button>
+          <span class="button-reason">${esc(reason)}</span></span>`);
+      } else {
+        const on = maintenance.raw === "on";
+        buttons.push(`<button class="action big ${on ? "active" : ""}"
+          data-maintenance aria-pressed="${on}">
+          🔧 ${esc(this._t("maintenance"))} ${esc(this._t(on ? "on" : "off"))}</button>`);
+      }
     }
-    if (this._config.entities?.activate_slide) {
-      buttons.push(`<span class="activate">
-        <input id="slide-code" type="text" placeholder="${esc(this._t("slide_code"))}"
-          aria-label="${esc(this._t("slide_code"))}" autocomplete="off"
-          value="${esc(this._slideCode || "")}">
-        <button class="action big" data-activate>${esc(this._t("activate_slide"))}</button>
-      </span>`);
+    const activateId = this._config.entities?.activate_slide;
+    if (activateId) {
+      const reason = this._missingReason("activate_slide");
+      if (reason) {
+        buttons.push(`<span class="button-wrap">
+          <button class="action big" data-activate disabled
+            aria-disabled="true">${esc(this._t("activate_slide"))}</button>
+          <span class="button-reason">${esc(reason)}</span></span>`);
+      } else {
+        buttons.push(`<span class="activate">
+          <input id="slide-code" type="text" placeholder="${esc(this._t("slide_code"))}"
+            aria-label="${esc(this._t("slide_code"))}" autocomplete="off"
+            value="${esc(this._slideCode || "")}">
+          <button class="action big" data-activate>${esc(this._t("activate_slide"))}</button>
+        </span>`);
+      }
     }
-    if (this._config.feed_entity) {
-      buttons.push(`<button class="action big" data-feed>
-        🍽 ${esc(this._config.feed_label || this._t("feed"))}</button>`);
+    const feedId = this._config.feed_entity;
+    if (feedId) {
+      const domain = String(feedId).split(".")[0];
+      const label = this._config.feed_label || this._t("feed");
+      let reason = null;
+      if (!FEED_SERVICES[domain]) {
+        reason = `unsupported feed entity domain "${domain}" — ` +
+          `only ${FEED_DOMAINS.join("/")} can be a feed ` +
+          "shortcut, so nothing is toggled on spec";
+      } else if (!this._hass?.states?.[feedId]) {
+        reason = `entity not found (${feedId})`;
+      } else if (["unavailable", "unknown"]
+          .includes(this._hass.states[feedId].state)) {
+        reason = this._hass.states[feedId].state;
+      }
+      if (reason) {
+        buttons.push(`<span class="button-wrap">
+          <button class="action big" data-feed disabled
+            aria-disabled="true">🍽 ${esc(label)}</button>
+          <span class="button-reason">${esc(reason)}</span></span>`);
+      } else {
+        buttons.push(`<button class="action big" data-feed>
+          🍽 ${esc(label)}</button>`);
+      }
     }
-    return buttons.length
-      ? `<div class="buttons">${buttons.join("")}</div>` : "";
+    const error = this._serviceError
+      ? `<div class="service-error" role="alert">⚠️ ${esc(this._serviceError)}</div>`
+      : "";
+    return buttons.length || error
+      ? `<div class="buttons">${buttons.join("")}</div>${error}` : "";
   }
 
   _render() {
@@ -1224,7 +1685,7 @@ class SeneyeBaseCard extends HTMLElement {
     // A hass update re-renders the whole card; never wipe a
     // slide code the user is part-way through typing.
     const oldCode = this.shadowRoot.querySelector?.("#slide-code");
-    if (oldCode) {
+    if (oldCode && !this._clearSlideCode) {
       this._slideCode = oldCode.value;
       this._slideCodeFocus =
         this.shadowRoot.activeElement === oldCode;
@@ -1242,23 +1703,22 @@ class SeneyeBaseCard extends HTMLElement {
       ? config.tile_size : "medium";
     const demo = this._demo();
     const name = config.name || (demo ? DEMO.name : "Seneye");
-    const status = demo ? null : this._state("status");
-    const connected = status && !/disconnect|offline|unavailable/i
-      .test(status.raw);
-    const alerts = config.show_alert === false ||
-      ["light", "graph"].includes(kind) ? [] : this._alerts();
-    const problems = demo ? [] : PROBLEMS.filter(([key]) => {
-      const state = this._state(key);
-      return state && state.raw === "on";
-    });
-    const slide = this._state("slide_days_left");
-    const slideDays = slide && slide.value !== null
-      ? Math.max(0, slide.value) : null;
+    // Alert strip only where readings render: full/readings/
+    // compact. The status card never duplicates it (its
+    // editor has no reading/range pickers to feed it).
+    const alertInfo = config.show_alert === false ||
+      !["full", "readings", "compact"].includes(kind)
+      ? { alerts: [], unknown: [] } : this._alertInfo();
+    const alerts = alertInfo.alerts;
+    const alertUnknown = alertInfo.unknown;
+    const slideInfo = this._slideInfo();
+    const slideDays = slideInfo.days;
     const slidePct = slideDays === null ? 0
       : Math.max(0, Math.min(100, (slideDays / 30) * 100));
     const slideClass = demo ? "demo"
       : slideDays === null ? ""
-      : slideDays < 7 ? "bad" : slideDays < 14 ? "warn" : "good";
+      : slideDays <= 0 ? "bad" : slideDays < 7 ? "bad"
+      : slideDays < 14 ? "warn" : "good";
     // Picked readings + order. Defaults per card: full = water
     // tiles then light row, readings = water, light = light
     // row, compact = temp/pH/NH3/O2 strip. Status/graph show
@@ -1292,36 +1752,101 @@ class SeneyeBaseCard extends HTMLElement {
     const photo = ["full", "status", "compact"].includes(kind) &&
       typeof config.photo === "string" &&
       /^https?:\/\//.test(config.photo) ? config.photo : "";
-    const showStatusPill =
-      ["full", "status", "compact"].includes(kind) && status;
-    const showSlide = slideDays !== null &&
+    const statusPill = this._statusPill();
+    // Slide section shows whenever the status section is on
+    // for a kind that renders it — placeholder with the real
+    // reason when no days/expiry source exists, expiry date
+    // and derived/negative days when it does. Demo shows its
+    // sample slide as before.
+    const showSlide = (demo || this._showStatus()) &&
       (kind === "status" || (kind === "full" && layout !== "compact"));
-    const showProblems = ["full", "status"].includes(kind);
+    const problemPills = this._problemPills();
     const strip = kind === "compact" ? tileRows.map(([key]) => {
       const state = this._state(key);
       // A ticked metric with no entity/state must still
-      // show, as unavailable — never silently vanish
+      // show, with the real reason — never silently vanish
       // (tester ticked all metrics, light ones missing).
       const tag = demo ? "div" : "button";
-      if (!state) return `<${tag} class="strip-item unavailable"
-          data-key="${key}" aria-label="${esc(this._title(key))} ${esc(this._t("unavailable"))}">
+      if (!state) {
+        const reason = this._missingReason(key) || "no data";
+        return `<${tag} class="strip-item unavailable"
+          data-key="${key}" data-missing="${esc(reason)}"
+          aria-label="${esc(this._title(key))} ${esc(reason)}">
         <span class="strip-title">${esc(this._title(key))}</span>
-        <span class="strip-value">${esc(this._t("unavailable"))}</span>
+        <span class="strip-value">${esc(reason)}</span>
       </${tag}>`;
-      return `<${tag} class="strip-item ${this._judge(key, state.value)}"
-          data-key="${key}" aria-label="${esc(this._title(key))}">
+      }
+      const reason = state.value === null
+        ? (this._missingReason(key) || "not a number") : null;
+      const judgement = this._judge(key, state.value);
+      return `<${tag} class="strip-item ${judgement}"
+          data-key="${key}" ${reason ? `data-missing="${esc(reason)}"` : ""}
+          aria-label="${esc(this._title(key))} ${esc(state.raw)}${reason ? ` ${esc(reason)}` : ""}">
         <span class="strip-title">${esc(this._title(key))}</span>
         <span class="strip-value">${esc(state.raw)}<small>${esc(state.unit)}</small></span>
+        ${reason ? `<span class="strip-reason">${esc(reason)}</span>`
+          : judgement === "unknown"
+            ? `<span class="strip-reason">safe range not checked</span>` : ""}
       </${tag}>`;
     }).join("") : "";
     const graphKey = kind === "graph" && !demo
       ? this._graphReading() : null;
-    const graphChips = kind === "graph" && !demo ? ALL_READINGS
-      .filter(([key]) => this._supported(key) && this._state(key))
-      .map(([key]) => `<button class="chip ${key === graphKey ? "active" : ""}"
-          data-graph-reading="${key}">${esc(this._title(key))}</button>`)
-      .join("") : "";
+    // Chips: configured readings plus the picked one even
+    // when missing — a missing picked reading is marked,
+    // never swapped for a different reading.
+    const graphChipKeys = kind === "graph" && !demo
+      ? ALL_READINGS.map(([key]) => key).filter((key) =>
+          key === graphKey ||
+          (this._supported(key) && config.entities?.[key]))
+      : [];
+    const graphChips = graphChipKeys.map((key) => {
+      const reason = !this._supported(key)
+        ? `not a ${this._model() || ""} reading`
+        : this._missingReason(key) ||
+          (this._state(key)?.value === null ? "not a number" : null);
+      return `<button class="chip ${key === graphKey ? "active" : ""}${reason ? " unavailable" : ""}"
+          data-graph-reading="${key}"
+          ${reason ? `data-missing="${esc(reason)}" title="${esc(reason)}"` : ""}
+          aria-label="${esc(this._title(key))}${reason ? ` ${esc(reason)}` : ""}">${esc(this._title(key))}${reason ? " ?" : ""}</button>`;
+    }).join("");
     const graphState = graphKey ? this._state(graphKey) : null;
+    const graphReason = graphKey
+      ? (!this._supported(graphKey)
+          ? `not a ${this._model() || ""} reading on this tank`
+          : this._missingReason(graphKey) ||
+            (graphState && graphState.value === null
+              ? "not a number" : null))
+      : null;
+    const graphNow = kind === "graph" && !demo && graphKey
+      ? `<div class="graph-now" data-graph-key="${graphKey}">${esc(this._title(graphKey))}: ${graphState && graphState.value !== null
+          ? `${esc(graphState.raw)}<small>${esc(graphState.unit)}</small>`
+          : `<span class="graph-missing">${esc(graphReason || "no data")}</span>`}</div>`
+      : "";
+    const lastReason = !demo && this._showStatus() &&
+        ["full", "status"].includes(kind)
+      ? this._missingReason("last_reading") : null;
+    const lastFooter = !demo && this._showStatus() &&
+        ["full", "status"].includes(kind)
+      ? `<footer>${esc(this._t("last_reading"))}: ${last && !lastReason
+          ? esc(last.raw) : esc(lastReason || "unknown")}</footer>`
+      : "";
+    const slideSection = !showSlide ? "" : slideInfo.reason
+      ? `<div class="slide slide-missing" data-missing="${esc(slideInfo.reason)}">
+          <div class="slide-row"><span>${esc(this._t("slide_life"))}</span>
+            <span>${esc(slideInfo.reason)}</span></div></div>`
+      : look !== "tiles"
+        ? `<div class="slide slide-dial">${slideDays !== null ? this._slideRing(slideDays) : ""}
+            <div class="slide-note">${esc(this._slideText(slideInfo))}${slideInfo.note ? `<br>${esc(slideInfo.note)}` : ""}</div></div>`
+        : `<div class="slide">
+            <div class="slide-row"><span>${esc(this._t("slide_life"))}</span>
+              <span>${esc(this._slideText(slideInfo))}</span></div>
+            ${slideDays !== null ? `<div class="bar" role="progressbar" aria-valuenow="${Math.max(0, Math.min(30, slideDays))}"
+              aria-valuemin="0" aria-valuemax="30"
+              aria-label="${esc(this._t("slide_life"))}: ${esc(this._slideText(slideInfo))}">
+              <div class="${slideClass}" style="width:${slidePct}%"></div>
+            </div>` : ""}
+            ${slideInfo.note ? `<div class="slide-note">${esc(slideInfo.note)}</div>` : ""}
+          </div>`;
 
     this.shadowRoot.innerHTML = `
     <style>
@@ -1356,6 +1881,7 @@ class SeneyeBaseCard extends HTMLElement {
       .pill.bad { background: rgba(219,68,55,.22); color: #e57373; }
       .card.light .pill.bad { color: #c62828; }
       .pill.warn { background: rgba(244,180,0,.2); color: #ffd54f; }
+      .card.light .pill.warn { color: #8d6e00; }
       .demo-badge { margin-top: 14px; padding: 12px 16px;
         border-radius: 14px; font-weight: 800; line-height: 1.5;
         background: rgba(244,180,0,.2);
@@ -1366,6 +1892,28 @@ class SeneyeBaseCard extends HTMLElement {
       .alert { margin-top: 14px; padding: 14px 16px; border-radius: 14px;
         background: rgba(219,68,55,.16); border: 1px solid rgba(229,115,115,.55);
         font-weight: 650; line-height: 1.55; }
+      .alert.unknown { background: rgba(244,180,0,.14);
+        border-color: rgba(244,180,0,.55); }
+      .service-error { margin-top: 12px; padding: 12px 16px;
+        border-radius: 14px; font-weight: 650; line-height: 1.5;
+        background: rgba(219,68,55,.16);
+        border: 1px solid rgba(229,115,115,.55); }
+      .button-wrap { display: inline-flex; flex-direction: column;
+        gap: 4px; align-items: flex-start; }
+      .button-reason { font-size: .8rem; opacity: .75;
+        max-width: 22rem; line-height: 1.4; }
+      .action:disabled { opacity: .55; cursor: not-allowed; }
+      .tile.unavailable { opacity: .65; border-style: dashed; }
+      .tile.unknown { border-color: rgba(244,180,0,.7);
+        box-shadow: inset 0 -4px 0 rgba(244,180,0,.8); }
+      .tile-reason, .strip-reason { font-size: .74rem; opacity: .8;
+        font-weight: 650; line-height: 1.3; }
+      .unavailable-value { font-size: .95rem !important; }
+      .slide-note, .history-note { font-size: .82rem; opacity: .75;
+        margin-top: 6px; line-height: 1.45; }
+      .slide-missing { opacity: .8; }
+      .chip.unavailable { opacity: .65; border-style: dashed; }
+      .graph-missing { font-size: 1rem; opacity: .8; }
       .grid { display: grid; gap: 12px; margin-top: 16px;
         grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
       .grid.small { grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; }
@@ -1443,6 +1991,7 @@ class SeneyeBaseCard extends HTMLElement {
         padding: 8px 14px; min-height: 48px; display: flex;
         flex-direction: column; align-items: center; gap: 1px; }
       .strip-item.good { border-color: rgba(102,187,106,.65); }
+      .strip-item.unknown { border-color: rgba(244,180,0,.7); }
       .strip-item.bad { border-color: rgba(239,83,80,.8);
         background: rgba(219,68,55,.13); }
       .strip-item.selected { outline: 3px solid var(--accent); }
@@ -1478,6 +2027,8 @@ class SeneyeBaseCard extends HTMLElement {
       .dial.good .dial-value, .slide-ring.good .dial-value { stroke: #43a047; }
       .dial.warn .dial-value, .slide-ring.warn .dial-value { stroke: #fb8c00; }
       .dial.bad .dial-value, .slide-ring.bad .dial-value { stroke: #e53935; }
+      .dial.unknown .dial-value { stroke: #f4b400;
+        stroke-dasharray: 6 6; }
       .dial-centre { position: absolute; inset: 0; display: flex;
         flex-direction: column; align-items: center;
         justify-content: center; gap: 2px; padding: 18px 10px;
@@ -1496,14 +2047,12 @@ class SeneyeBaseCard extends HTMLElement {
       ${photo ? `<div class="photo"><header>
           <h2>${preset.icon} ${esc(name)}</h2>
           <span class="preset">${esc(this._t(this._config.preset in PRESETS ? this._config.preset : "reef"))}</span>
-          ${showStatusPill ? `<span class="pill ${connected ? "good" : "bad"}">
-            ${connected ? "●" : "○"} ${esc(/connect/i.test(status.raw) && connected ? this._t("connected") : status.raw)}</span>` : ""}
+          ${statusPill}
         </header></div>`
       : `<header>
           <h2>${preset.icon} ${esc(name)}</h2>
           <span class="preset">${esc(this._t(this._config.preset in PRESETS ? this._config.preset : "reef"))}</span>
-          ${showStatusPill ? `<span class="pill ${connected ? "good" : "bad"}">
-            ${connected ? "●" : "○"} ${esc(/connect/i.test(status.raw) && connected ? this._t("connected") : status.raw)}</span>` : ""}
+          ${statusPill}
         </header>`}
       ${demo ? `<div class="demo-badge" role="note">DEMO — sample
         data, not your tank. Edit this card and pick your
@@ -1514,29 +2063,20 @@ class SeneyeBaseCard extends HTMLElement {
         edit this card and pick your Seneye device.</div>` : ""}
       ${alerts.length ? `<div class="alert" role="alert">⚠️ ${esc(this._t("out_of_range"))}<br>
         ${alerts.map(esc).join("<br>")}</div>` : ""}
+      ${alertUnknown.length ? `<div class="alert unknown" role="note">? Safe range not checked<br>
+        ${alertUnknown.map(esc).join("<br>")}</div>` : ""}
       ${pickedTiles ? `<div class="grid ${tileSize}">${pickedTiles}</div>` : ""}
       ${waterTiles ? `<div class="grid ${tileSize}">${waterTiles}</div>` : ""}
       ${lightTiles ? `${kind === "full" && this._supported("light") ? `<div class="section">${esc(this._t("light"))}</div>` : ""}
         <div class="grid ${tileSize}">${lightTiles}</div>` : ""}
       ${strip ? `<div class="strip">${strip}</div>` : ""}
-      ${kind === "graph" && !demo ? `<div class="chips">${graphChips}</div>
-        ${graphState ? `<div class="graph-now">${esc(graphState.raw)}<small>${esc(graphState.unit)}</small></div>` : ""}` : ""}
+      ${kind === "graph" && !demo ? `<div class="chips">${graphChips}</div>${graphNow}` : ""}
       ${this._historyPanel()}
       ${spectrumBars ? `<div class="spectrum-graphs">${spectrumBars}</div>` : ""}
-      ${showSlide && look !== "tiles"
-        ? `<div class="slide slide-dial">${this._slideRing(slideDays)}</div>` : ""}
-      ${showSlide && look === "tiles" ? `<div class="slide">
-        <div class="slide-row"><span>${esc(this._t("slide_life"))}</span>
-          <span>${slideDays} ${esc(this._t(slideDays === 1 ? "day_left" : "days_left"))}</span></div>
-        <div class="bar" role="progressbar" aria-valuenow="${Math.max(0, Math.min(30, slideDays))}"
-          aria-valuemin="0" aria-valuemax="30">
-          <div class="${slideClass}" style="width:${slidePct}%"></div>
-        </div></div>` : ""}
-      ${showProblems && problems.length ? `<div class="problems">${problems.map(
-        ([key]) => `<span class="pill bad">⚠️ ${esc(this._t(key))}</span>`
-      ).join("")}</div>` : ""}
-      ${["full", "status"].includes(kind) ? this._buttons() : ""}
-      ${!demo && last && ["full", "status"].includes(kind) ? `<footer>${esc(this._t("last_reading"))}: ${esc(last.raw)}</footer>` : ""}
+      ${slideSection}
+      ${problemPills}
+      ${this._buttons()}
+      ${lastFooter}
     </div>`;
 
     // Tap a tile (or strip item): its 24h graph opens in-card.
@@ -1576,9 +2116,9 @@ class SeneyeBaseCard extends HTMLElement {
       this.shadowRoot.querySelector("[data-maintenance]");
     if (maintenanceBtn) maintenanceBtn.addEventListener("click", () => {
       const entityId = this._config.entities?.maintenance_switch;
-      if (entityId && this._hass) {
-        this._hass.callService("switch", "toggle", { entity_id: entityId });
-      }
+      if (!entityId || !this._hass || maintenanceBtn.disabled) return;
+      this._callService("switch", "toggle",
+        { entity_id: entityId }, this._t("maintenance"));
     });
     const codeInput = this.shadowRoot.querySelector("#slide-code");
     if (codeInput) {
@@ -1595,29 +2135,35 @@ class SeneyeBaseCard extends HTMLElement {
       }
     }
     const activateBtn = this.shadowRoot.querySelector("[data-activate]");
-    if (activateBtn) activateBtn.addEventListener("click", () => {
+    if (activateBtn) activateBtn.addEventListener("click", async () => {
       const code = this.shadowRoot.querySelector("#slide-code")?.value.trim();
       const entityId = this._config.entities?.activate_slide;
-      if (!code) return;
+      if (!code || !entityId || !this._hass ||
+          activateBtn.disabled) return;
       if (!window.confirm(
         "Activate this slide? This uses the code on the packet."
       )) return;
-      if (entityId && this._hass) {
-        this._hass.callService("text", "set_value", {
-          entity_id: entityId, value: code,
-        });
+      const ok = await this._callService("text", "set_value", {
+        entity_id: entityId, value: code,
+      }, this._t("activate_slide"));
+      if (ok) {
+        // Only a successful activate clears the typed code;
+        // a failure keeps it beside the visible error.
         this._slideCode = "";
-        if (codeInput) codeInput.value = "";
+        this._clearSlideCode = true;
+        this._render();
+        this._clearSlideCode = false;
       }
     });
     const feedBtn = this.shadowRoot.querySelector("[data-feed]");
     if (feedBtn) feedBtn.addEventListener("click", () => {
       const entityId = this._config.feed_entity;
-      if (!entityId || !this._hass) return;
-      const domain = entityId.split(".")[0];
-      const service = domain === "button" ? "press"
-        : domain === "timer" ? "start" : "toggle";
-      this._hass.callService(domain, service, { entity_id: entityId });
+      if (!entityId || !this._hass || feedBtn.disabled) return;
+      const domain = String(entityId).split(".")[0];
+      const service = FEED_SERVICES[domain];
+      if (!service) return;  // disabled with reason in render
+      this._callService(domain, service, { entity_id: entityId },
+        this._config.feed_label || this._t("feed"));
     });
   }
 }
@@ -1627,8 +2173,8 @@ class SeneyeCardEditor extends HTMLElement {
 
   setConfig(config) {
     this._config = { ...config };
-    this._discovered = null;
     this._modelCache = null;
+    this._editorSignature = null;
     if (!this._maybeAutofill()) this._render();
   }
 
@@ -1679,39 +2225,79 @@ class SeneyeCardEditor extends HTMLElement {
       this._model(), key, this._reportedKeys());
   }
 
-  // First open with no (or partial) entities: fill the map
-  // from one Seneye device's entities and save it into the
-  // config, so the card shows readings without YAML. With
-  // several tanks and nothing picked, nothing fills — the
-  // device picker above decides, tanks never mix. Pickers
-  // the user cleared on purpose are remembered in
-  // config.cleared_entities, so they stay empty in the UI
-  // and across editor reopens — auto-fill never refills them.
+  // Fill missing entity fields from one Seneye device and
+  // save them into the config, so the card shows readings
+  // without YAML. Retried on every hass update until the
+  // fields are filled or cleared: an editor opened before
+  // HA finished loading (empty states/registries) or before
+  // a late entity appeared must still pick it up, never
+  // latch "done" on an empty first look. With several tanks
+  // and nothing picked, nothing fills — the device picker
+  // decides, tanks never mix. Pickers the user cleared on
+  // purpose are remembered in config.cleared_entities, so
+  // they stay empty in the UI and across editor reopens —
+  // auto-fill never refills them.
   _maybeAutofill() {
-    if (this._autofillDone || !this._config || !this._hass ||
-      this._demoActive()) return false;
-    this._autofillDone = true;
-    const discovered = seneyeDiscoverEntities(
-      this._hass, this._config.entities, this._config.device_id);
+    if (!this._config || !this._hass || this._demoActive()) {
+      return false;
+    }
     const relevant = new Set(this._entityFields().map(([k]) => k));
     const cleared = this._clearedEntities();
+    const missing = [...relevant].filter((key) =>
+      !this._config.entities?.[key] && !cleared.has(key));
+    if (!missing.length) return false;
+    const discovered = seneyeDiscoverEntities(
+      this._hass, this._config.entities, this._config.device_id);
     const fill = Object.fromEntries(Object.entries(discovered)
-      .filter(([key]) => relevant.has(key) && !cleared.has(key)));
+      .filter(([key]) => relevant.has(key) && !cleared.has(key) &&
+        !this._config.entities?.[key]));
     if (!Object.keys(fill).length) return false;
-    this._changed({
-      entities: { ...fill, ...(this._config.entities || {}) },
-    });
+    // Auto-fill on open only adds entities: it must not
+    // prune a saved reading/option pick as a side effect.
+    // Pruning happens on the user's next explicit change.
+    this._autofillSave = true;
+    try {
+      this._changed({
+        entities: { ...fill, ...(this._config.entities || {}) },
+      });
+    } finally {
+      this._autofillSave = false;
+    }
     return true;
+  }
+
+  // What the editor structure depends on: the Seneye device
+  // list, the model-filtered entity fields, whether
+  // ha-entity-picker has loaded, and (fallback selects only)
+  // which entities exist to pick from. A hass update that
+  // changes any of these re-renders, so a late device/entity
+  // is never stuck behind a stale "no device" editor; a
+  // plain state-value update does not rebuild the editor
+  // under the user's typing.
+  _structureSignature() {
+    const pickerReady = typeof customElements !== "undefined" &&
+      !!customElements.get("ha-entity-picker");
+    const devices = seneyeDevices(this._hass)
+      .map((d) => `${d.id}:${d.label}:${d.model || ""}`).join(",");
+    const fields = this._config
+      ? this._entityFields().map(([key]) => key).join(",") : "";
+    const fallbackIds = pickerReady ? ""
+      : Object.keys(this._hass?.states || {}).sort().join(",");
+    return `${pickerReady}|${devices}|${fields}|${fallbackIds}`;
   }
 
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
     this._modelCache = null;
-    if (this._config && this._maybeAutofill()) {
+    if (!this._config) return;
+    if (this._maybeAutofill()) {
       // _changed rendered with the filled entity map.
-    } else if (this._config &&
-      (first || !this.shadowRoot?.innerHTML)) {
+      return;
+    }
+    const signature = this._structureSignature();
+    if (first || !this.shadowRoot?.innerHTML ||
+        signature !== this._editorSignature) {
       this._render();
     } else if (this.shadowRoot) {
       // Keep pickers live without rebuilding the editor.
@@ -1721,9 +2307,10 @@ class SeneyeCardEditor extends HTMLElement {
   }
 
   _entityFields() {
-    const groups = EDITOR_ENTITY_GROUPS[this.kind] || ["water"];
+    const keys = EDITOR_ENTITY_KEYS[this.kind] ||
+      EDITOR_ENTITY_KEYS.full;
     const model = this._model();
-    return groups.flatMap((group) => ENTITY_FIELDS[group])
+    return keys.map((key) => ENTITY_FIELD_BY_KEY[key])
       .filter(([key]) => this._supported(key))
       .map((field) => {
         // Home/Pond spectrum entities are the Lux spectrum;
@@ -1739,21 +2326,13 @@ class SeneyeCardEditor extends HTMLElement {
   }
 
   _entityValue(key) {
-    if (this._config?.entities?.[key]) {
-      return this._config.entities[key];
-    }
-    // Cleared on purpose: show empty, not the discovered
-    // entity the user just removed.
-    if (this._clearedEntities().has(key)) return "";
-    // Demo pickers start empty: the device/entity pick is
-    // what turns demo off, so nothing looks pre-picked.
-    if (this._demoActive()) return "";
-    if (!this._discovered) {
-      this._discovered = seneyeDiscoverEntities(
-        this._hass, this._config?.entities,
-        this._config?.device_id);
-    }
-    return this._discovered[key] || "";
+    // The picker shows the saved config, exactly. A
+    // discovered-but-unsaved entity is never displayed as
+    // if picked: auto-fill saves what it finds (and retries
+    // until it can), so saved and shown always agree.
+    // Cleared/demo pickers are empty in the config, so they
+    // show empty here too.
+    return this._config?.entities?.[key] || "";
   }
 
   _entityChanged(key, entityId) {
@@ -1766,7 +2345,6 @@ class SeneyeCardEditor extends HTMLElement {
       delete entities[key];
       cleared.add(key);
     }
-    this._discovered = null;
     // Picking a real entity means real data: demo off, so
     // the card shows that entity instead of sample values.
     this._changed({
@@ -1785,8 +2363,6 @@ class SeneyeCardEditor extends HTMLElement {
     // cleared picks, name) leaks into the new one.
     const device = seneyeDevices(this._hass)
       .find((d) => d.id === deviceId);
-    this._discovered = null;
-    this._autofillDone = true;
     this._changed({
       device_id: deviceId,
       model: device?.model || undefined,
@@ -1807,7 +2383,7 @@ class SeneyeCardEditor extends HTMLElement {
     if (Object.values(this._config.entities || {}).some(Boolean)) {
       delete this._config.demo;
     }
-    if (this._model()) {
+    if (this._model() && !this._autofillSave) {
       const reported = this._reportedKeys();
       if (this._config.entities) {
         this._config.entities = Object.fromEntries(
@@ -1815,12 +2391,12 @@ class SeneyeCardEditor extends HTMLElement {
             seneyeSupportedKey(this._model(), key, reported)));
       }
       if (Array.isArray(this._config.readings)) {
+        // readings: [] is a real pick (no tiles), honoured
+        // even when model pruning empties the list — never
+        // deleted back into "all readings on".
         this._config.readings = this._config.readings.filter(
           (key) => seneyeSupportedKey(
             this._model(), key, reported));
-        if (!this._config.readings.length) {
-          delete this._config.readings;
-        }
       }
       if (this._config.reading &&
           !seneyeSupportedKey(
@@ -1831,12 +2407,44 @@ class SeneyeCardEditor extends HTMLElement {
     if (!seneyeModelKey(this._config.model)) {
       delete this._config.model;
     }
+    // Editor fields are exactly what this kind renders:
+    // entities/options for other kinds are pruned on save
+    // instead of lingering invisibly (compact maintenance/
+    // feed picks, a status-card alert toggle, ...).
+    const kind = this.kind || "full";
+    if (!this._autofillSave) {
+    const relevantKeys = new Set(
+      (EDITOR_ENTITY_KEYS[kind] || []).filter((key) =>
+        this._supported(key)));
+    if (this._config.entities) {
+      this._config.entities = Object.fromEntries(
+        Object.entries(this._config.entities)
+          .filter(([key]) => relevantKeys.has(key)));
+    }
+    const kindOptions = {
+      photo: ["full", "status", "compact"],
+      layout: ["full"],
+      tile_size: ["full", "readings", "light"],
+      look: ["full", "readings", "light", "status"],
+      readings: ["full", "readings", "light", "compact"],
+      reading: ["graph"],
+      feed_entity: ["full", "status"],
+      feed_label: ["full", "status"],
+      show_buttons: ["full", "status"],
+      show_alert: ["full", "readings", "compact"],
+      show_spectrum: ["full", "light"],
+      show_status: ["full", "status", "compact"],
+    };
+    for (const [key, kinds] of Object.entries(kindOptions)) {
+      if (!kinds.includes(kind)) delete this._config[key];
+    }
+    }
     // Clean defaults: drop keys back at their default so the
     // saved config stays small.
     const defaults = {
       tile_size: "medium", look: "tiles", theme: "auto", preset: "reef",
       layout: "full", show_alert: true, show_buttons: true,
-      show_spectrum: true,
+      show_spectrum: true, show_status: true,
       language: "en", reading: "temperature",
       demo: false,
     };
@@ -1891,6 +2499,20 @@ class SeneyeCardEditor extends HTMLElement {
 
   _render() {
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    // A structure re-render (late device/entity/picker) must
+    // not wipe text the user is part-way through typing.
+    const preserved = {};
+    for (const id of ["name", "photo", "feed_label"]) {
+      const el = this.shadowRoot.querySelector?.(`#${id}`);
+      if (el && typeof el.value === "string") {
+        preserved[id] = {
+          value: el.value,
+          focused: this.shadowRoot.activeElement === el,
+          selection: [el.selectionStart, el.selectionEnd],
+        };
+      }
+    }
+    this._preservedInputs = preserved;
     const c = this._config || {};
     const kind = this.kind || "full";
     const { picked, rest } = this._readings();
@@ -1901,7 +2523,11 @@ class SeneyeCardEditor extends HTMLElement {
     const showReadings =
       ["full", "readings", "light", "compact"].includes(kind);
     const showFeed = ["full", "status"].includes(kind);
-    const showAlert = ["full", "readings", "status", "compact"]
+    // Alert strip renders on full/readings/compact only; the
+    // status editor offers no dead toggle for it.
+    const showAlert = ["full", "readings", "compact"]
+      .includes(kind);
+    const showStatus = ["full", "status", "compact"]
       .includes(kind);
     const showSpectrum = ["full", "light"].includes(kind);
     const select = (id, label, options, value) => `
@@ -1944,6 +2570,24 @@ class SeneyeCardEditor extends HTMLElement {
       : `<label for="entity-${key}">${esc(label)}</label>
         <select id="entity-${key}" data-entity-select="${key}">
           ${fallbackOptions(key, domains)}</select>`;
+    const feedDomain = String(c.feed_entity || "").split(".")[0];
+    const feedUnsupported = !!c.feed_entity &&
+      !FEED_SERVICES[feedDomain];
+    const feedField = !showFeed ? "" : pickerReady
+      ? `<ha-entity-picker id="feed_entity"
+          label="Feed timer / feeder shortcut entity (optional)"></ha-entity-picker>`
+      : `<label for="feed_entity">Feed timer / feeder shortcut entity (optional)</label>
+        <select id="feed_entity" data-feed-select>
+          <option value="">— none —</option>
+          ${Object.keys(this._hass?.states || {})
+            .filter((id) => FEED_DOMAINS.includes(id.split(".")[0]))
+            .sort().map((id) =>
+              `<option value="${esc(id)}" ${id === c.feed_entity ? "selected" : ""}>${esc(id)}</option>`)
+            .join("")}
+          ${feedUnsupported
+            ? `<option value="${esc(c.feed_entity)}" selected>${esc(c.feed_entity)} (unsupported domain)</option>`
+            : ""}
+        </select>`;
     const readingRow = (key, index, shown) => `
       <div class="row">
         <label class="grow"><input type="checkbox" data-reading="${key}"
@@ -1977,6 +2621,9 @@ class SeneyeCardEditor extends HTMLElement {
         ${demoActive || needsDevicePick
           ? 'required aria-required="true"' : ""}>
         <option value="">Pick your Seneye device…</option>
+        ${c.device_id && !devices.some((d) => d.id === c.device_id)
+          ? `<option value="${esc(c.device_id)}" selected>Picked device not found (${esc(c.device_id)})</option>`
+          : ""}
         ${devices.map((device) =>
           `<option value="${esc(device.id)}" ${device.id === c.device_id ? "selected" : ""}>${esc(device.label)}</option>`
         ).join("")}
@@ -2039,10 +2686,13 @@ class SeneyeCardEditor extends HTMLElement {
         ["gauges", "Gauges (value in the middle)"],
       ], ["rings", "gauges"].includes(c.look) ? c.look : "tiles") : ""}
       ${kind === "graph" ? select("reading", "Reading to graph",
-        ALL_READINGS.filter(([key]) => this._supported(key))
+        [...ALL_READINGS.filter(([key]) => this._supported(key))
           .map(([key]) => [key, TITLES[key]]),
-        TITLES[c.reading] && this._supported(c.reading)
-          ? c.reading : "temperature") : ""}
+         ...(TITLES[c.reading] && !this._supported(c.reading)
+           ? [[c.reading,
+               `${TITLES[c.reading]} (not on this model)`]]
+           : [])],
+        TITLES[c.reading] ? c.reading : "temperature") : ""}
       <label for="accent">Accent colour</label>
       <div class="row">
         <input id="accent" type="color"
@@ -2050,17 +2700,30 @@ class SeneyeCardEditor extends HTMLElement {
             ? c.accent : PRESETS[c.preset]?.accent || PRESETS.reef.accent)}">
         <button id="accent-reset">Use preset colour</button>
       </div>
-      ${showReadings ? `<label>Readings shown (tick + arrows set order)</label>
+      ${showReadings ? `<label>Readings shown (tick + arrows set order; unticking every reading shows no tiles)</label>
       ${picked.map((key, i) => readingRow(key, i, true)).join("")}
       ${rest.map((key) => readingRow(key, -1, false)).join("")}` : ""}
-      ${showFeed ? `<ha-entity-picker id="feed_entity"
-        label="Feed timer / feeder shortcut entity (optional)"></ha-entity-picker>
+      ${showFeed ? `${feedField}
+      <p>Feed shortcut: only ${FEED_DOMAINS.join(" / ")}
+      entities — button presses, switch/input_boolean toggles,
+      script starts, timer starts. Any other domain is shown
+      disabled on the card with the reason, never toggled.</p>
+      ${feedUnsupported ? `<p><strong>Saved feed entity
+      ${esc(c.feed_entity)} has an unsupported domain</strong>
+      — pick a ${FEED_DOMAINS.join("/")} entity or clear it;
+      the card button stays disabled until then.</p>` : ""}
       <label for="feed_label">Feed button label</label>
       <input id="feed_label" type="text" placeholder="Feed"
         value="${esc(c.feed_label || "")}">` : ""}
       ${showAlert ? `<label><input id="show_alert" type="checkbox"
         ${c.show_alert !== false ? "checked" : ""}>
-        Out-of-range alert strip</label>` : ""}
+        Out-of-range alert strip (a reading or safe range that
+        cannot be checked is shown as not checked, never as
+        in range)</label>` : ""}
+      ${showStatus ? `<label><input id="show_status" type="checkbox"
+        ${c.show_status !== false ? "checked" : ""}>
+        ${kind === "compact" ? "Status pill"
+          : "Status / slide / problem section"}</label>` : ""}
       ${showSpectrum ? `<label><input id="show_spectrum" type="checkbox"
         ${c.show_spectrum !== false ? "checked" : ""}>
         Spectrum graphs (${this._model() === "home" ||
@@ -2095,10 +2758,20 @@ class SeneyeCardEditor extends HTMLElement {
     on("accent-reset", "click", () => this._changed({ accent: "" }));
     on("feed_entity", "value-changed", (e) =>
       this._changed({ feed_entity: e.detail?.value || "" }));
+    on("feed_entity", "change", (e) => {
+      // Fallback select only; the picker fires value-changed.
+      if (e.target?.dataset?.feedSelect !== undefined ||
+          e.target?.tagName === "SELECT" ||
+          e.target?.tagName === "select") {
+        this._changed({ feed_entity: e.target.value || "" });
+      }
+    });
     on("feed_label", "change", (e) =>
       this._changed({ feed_label: e.target.value.trim() }));
     on("show_alert", "change", (e) =>
       this._changed({ show_alert: e.target.checked }));
+    on("show_status", "change", (e) =>
+      this._changed({ show_status: e.target.checked }));
     on("show_buttons", "change", (e) =>
       this._changed({ show_buttons: e.target.checked }));
     on("show_spectrum", "change", (e) =>
@@ -2108,7 +2781,6 @@ class SeneyeCardEditor extends HTMLElement {
       this._changed({ demo: false });
       // Leaving demo: fill real entities straight away when
       // one tank (or the picked device) makes that safe.
-      this._autofillDone = false;
       this._maybeAutofill();
     });
     on("seneye_device", "change", (e) =>
@@ -2138,8 +2810,7 @@ class SeneyeCardEditor extends HTMLElement {
       feedPicker.hass = this._hass;
       feedPicker.label =
         "Feed timer / feeder shortcut entity (optional)";
-      feedPicker.includeDomains =
-        ["button", "switch", "timer", "input_boolean", "script"];
+      feedPicker.includeDomains = FEED_DOMAINS;
       feedPicker.value = c.feed_entity || "";
     }
     this.shadowRoot.querySelectorAll("[data-reading]").forEach((box) => {
@@ -2148,7 +2819,9 @@ class SeneyeCardEditor extends HTMLElement {
         const next = box.checked
           ? [...picked, key]
           : picked.filter((k) => k !== key);
-        this._changed({ readings: next.length ? next : undefined });
+        // Unticking the last reading saves readings: [] —
+        // honoured as no tiles, never all back on.
+        this._changed({ readings: next });
       });
     });
     this.shadowRoot.querySelectorAll("[data-move]").forEach((button) => {
@@ -2162,6 +2835,34 @@ class SeneyeCardEditor extends HTMLElement {
         this._changed({ readings: next });
       });
     });
+    for (const [id, saved] of
+        Object.entries(this._preservedInputs || {})) {
+      const el = this.shadowRoot.querySelector(`#${id}`);
+      if (!el) continue;
+      // Only restore over the config value when the user had
+      // typed something not yet saved (change fires on blur).
+      if (saved.value !== (c[id] || "")) el.value = saved.value;
+      if (saved.focused) {
+        el.focus?.();
+        const [start, end] = saved.selection || [];
+        if (start != null) {
+          try { el.setSelectionRange?.(start, end); }
+          catch { /* selection restore is best-effort */ }
+        }
+      }
+    }
+    this._editorSignature = this._structureSignature();
+    if (!pickerReady && !this._pickerWait &&
+        typeof customElements !== "undefined" &&
+        customElements.whenDefined) {
+      this._pickerWait = true;
+      customElements.whenDefined("ha-entity-picker").then(() => {
+        this._pickerWait = false;
+        if (customElements.get("ha-entity-picker")) {
+          this._render();
+        }
+      }).catch(() => { this._pickerWait = false; });
+    }
   }
 }
 

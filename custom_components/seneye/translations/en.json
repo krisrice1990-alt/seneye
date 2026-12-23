@@ -121,7 +121,7 @@
           "dashboard_layout": "Full (default) shows spectrum curves and slide life. Compact shows tiles and buttons only, good for a wall tablet.",
           "dashboard_photo": "Optional photo shown behind the tank name on the card. Paste an image link (http or https); leave empty for no photo.",
           "dashboard_buttons": "Maintenance toggle, Activate slide and feed shortcut buttons on the card (on by default).",
-          "dashboard_feed_entity": "Optional feeder, timer or button entity shown as a Feed button on the card. Leave empty for no feed button.",
+          "dashboard_feed_entity": "Optional feeder entity shown as a Feed button on the card. Only button, switch, input_boolean, script or timer entities — anything else is ignored, never toggled. Leave empty for no feed button.",
           "dashboard_card_look": "How readings draw on the card: Tiles (default), Rings (coloured ring per reading, green/orange/red against your safe ranges, slide ring empties and warns in the last 7 days), or Gauges (value in the middle). Light, lux, PAR, Kelvin and NH4 have no safe range, so they draw in your accent colour. Rings/gauges design inspired by Elwinmage ha-reef-card."
         }
       },

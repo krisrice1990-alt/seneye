@@ -1152,43 +1152,67 @@ def _custom_card(
     """One shipped card's config with the real entity map filled in.
 
     Settings respected: unticked readings/status/spectrum are
-    left out of the map (the card renders only what it is
-    given), the out-of-range strip follows the banner pick,
-    and safe-range lines are only handed over when the banner
-    or the graph overlay wants them. The card-set cards share
-    this config; ``readings`` narrows the tile pick per card
-    (water for readings, light for light), ``extra`` carries
+    left out of the map, and the card is told explicitly
+    (readings pick, show_status/show_spectrum false) so a
+    hidden section stays hidden instead of rendering a
+    not-set-up placeholder, while a shown-but-missing entity
+    does placeholder with its real reason. The entity map
+    holds only what this card kind renders (compact: no
+    button/problem/slide entities; status: no readings or
+    ranges), the out-of-range strip follows the banner pick
+    on full/readings/compact only (the status card never
+    duplicates it), and safe-range lines are only handed
+    over when the banner or the graph overlay wants them.
+    ``readings`` narrows the tile pick per card (water for
+    readings, light for light), ``extra`` carries
     card-specific keys such as the graph card's reading.
     """
+    kind = {
+        "custom:seneye-card": "full",
+        "custom:seneye-readings-card": "readings",
+        "custom:seneye-light-card": "light",
+        "custom:seneye-status-card": "status",
+        "custom:seneye-compact-card": "compact",
+        "custom:seneye-graph-card": "graph",
+    }.get(card_type, "full")
     entities = device["entities"]
     card_entities: dict[str, str] = {}
-    for key in WATER_KEYS + LIGHT_KEYS:
-        if (
-            key in entities
-            and settings.shows(key)
-            and _supported_key(device, key)
-        ):
-            card_entities[key] = entities[key]
-    if settings.shows("status"):
+    if kind in ("full", "readings", "light", "compact", "graph"):
+        for key in WATER_KEYS + LIGHT_KEYS:
+            if kind == "light" and key in WATER_KEYS:
+                continue
+            if (
+                key in entities
+                and settings.shows(key)
+                and _supported_key(device, key)
+            ):
+                card_entities[key] = entities[key]
+    if settings.shows("status") and kind in ("full", "status"):
         for key in STATUS_KEYS + PROBLEM_KEYS:
             if key in entities:
                 card_entities[key] = entities[key]
-    if settings.shows("spectrum"):
+    elif settings.shows("status") and kind == "compact":
+        # The strip reads only the status entity for its pill.
+        if "status" in entities:
+            card_entities["status"] = entities["status"]
+    if settings.shows("spectrum") and kind in ("full", "light"):
         for key in SPECTRUM_KEYS + LUX_SPECTRUM_KEYS:
             if key in entities and _supported_key(device, key):
                 card_entities[key] = entities[key]
-    # Card action buttons: maintenance toggle + activate slide.
-    for key in ("maintenance_switch", "activate_slide"):
-        if key in entities:
-            card_entities[key] = entities[key]
-    for reading_key, line_keys in RANGE_LINES.items():
-        if not (
-            settings.banner or settings.overlays_lines(reading_key)
-        ):
-            continue
-        for line_key in line_keys:
-            if line_key in entities:
-                card_entities[line_key] = entities[line_key]
+    # Card action buttons render on full/status only.
+    if kind in ("full", "status"):
+        for key in ("maintenance_switch", "activate_slide"):
+            if key in entities:
+                card_entities[key] = entities[key]
+    if kind in ("full", "readings", "compact", "graph"):
+        for reading_key, line_keys in RANGE_LINES.items():
+            if not (
+                settings.banner or settings.overlays_lines(reading_key)
+            ):
+                continue
+            for line_key in line_keys:
+                if line_key in entities:
+                    card_entities[line_key] = entities[line_key]
     card = {
         "type": card_type,
         "name": device["name"],
@@ -1199,27 +1223,64 @@ def _custom_card(
         "tile_size": settings.tile_size,
         "layout": layout or settings.layout,
         "entities": card_entities,
+        # Alert strip only where readings render; status,
+        # light and graph never duplicate it.
         "show_alert": (
-            settings.banner if show_alert is None else show_alert
+            (settings.banner if show_alert is None else show_alert)
+            if kind in ("full", "readings", "compact")
+            else False
         ),
-        "show_buttons": settings.buttons,
     }
-    # Readings pick + order: omitted at the default (every
-    # reading, seneye.me order) so the card keeps its water
-    # tiles + light row grouping. A custom pick is passed
-    # exactly, filtered to readings whose card is shown.
+    if kind in ("full", "status"):
+        card["show_buttons"] = settings.buttons
+    if kind in ("full", "status", "compact") and not settings.shows(
+        "status"
+    ):
+        card["show_status"] = False
+    if kind in ("full", "light") and not settings.shows("spectrum"):
+        card["show_spectrum"] = False
+    # Readings pick + order: omitted only at the true
+    # default (every supported reading shown, seneye.me
+    # order) so the card keeps its water tiles + light row
+    # grouping. Any hidden/unticked reading makes the pick
+    # explicit, so hidden tiles stay hidden and only
+    # shown-but-missing readings placeholder. An explicitly
+    # empty pick is honoured: no tiles.
     if readings is not None:
         card["readings"] = [
             key
             for key in readings
             if settings.shows(key) and _supported_key(device, key)
         ]
-    elif settings.readings != DEFAULT_DASHBOARD_READINGS:
-        card["readings"] = [
+    elif kind == "full":
+        desired = [
             key
             for key in settings.readings
             if settings.shows(key) and _supported_key(device, key)
         ]
+        default_desired = [
+            key
+            for key in DEFAULT_DASHBOARD_READINGS
+            if _supported_key(device, key)
+        ]
+        if desired != default_desired:
+            card["readings"] = desired
+    elif kind == "compact":
+        if settings.readings != DEFAULT_DASHBOARD_READINGS:
+            card["readings"] = [
+                key
+                for key in settings.readings
+                if settings.shows(key)
+                and _supported_key(device, key)
+            ]
+        else:
+            strip = [
+                key
+                for key in ("temperature", "ph", "nh3", "o2")
+                if settings.shows(key)
+            ]
+            if len(strip) != 4:
+                card["readings"] = strip
     # The card/editor filter unsupported metrics by model
     # even if the config is later hand-edited.
     model = _model_key(device)
@@ -1227,9 +1288,9 @@ def _custom_card(
         card["model"] = model
     if settings.card_look != DEFAULT_DASHBOARD_CARD_LOOK:
         card["look"] = settings.card_look
-    if settings.photo:
+    if settings.photo and kind in ("full", "status", "compact"):
         card["photo"] = settings.photo
-    if settings.feed_entity:
+    if settings.feed_entity and kind in ("full", "status"):
         card["feed_entity"] = settings.feed_entity
     if extra:
         card.update(extra)

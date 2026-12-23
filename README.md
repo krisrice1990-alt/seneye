@@ -237,12 +237,25 @@ hand. There are six, all sharing the same look settings:
 - **Seneye readings card** — reading tiles only.
 - **Seneye light card** — PAR/Lux/Kelvin/Light tiles with both
   spectrum bars.
-- **Seneye status card** — status, slide life, problem pills
-  and the buttons.
+- **Seneye status card** — status, slide life (days and expiry
+  date; expired slides say by how many days), problem pills
+  and the buttons. It never duplicates the out-of-range
+  alert strip.
 - **Seneye compact card** — one-line strip: name, status and
   the key readings, good for a wall tablet.
 - **Seneye graph card** — 24-hour graph with a reading picker
   and safe-range lines.
+
+Missing or unavailable readings, problems and slide data
+show a placeholder with the real reason (entity not picked,
+entity not found, unavailable, unknown) instead of silently
+vanishing or looking like an all-clear: the status pill is
+green only for an exact reported Connected with no known
+disconnected/stale flag, an unavailable problem sensor is
+shown as not checked, and a reading or safe range that
+cannot be checked is labelled not checked, never in range.
+The graph card keeps a picked-but-missing reading as its own
+placeholder — it never substitutes a different reading.
 
 **Tap a tile** for its 24-hour graph in the card, safe-range
 lines included. The Dashboard form pick above chooses **Full
@@ -254,10 +267,14 @@ Use them on your own dashboard too: add a card, pick any
 **Seneye device** picker — pick your tank and its entities
 fill in (switching device replaces the entity picks and
 tank name with that device's). The **Entities** section
-below has a picker for every entity the card reads
-(temperature, pH, NH3, light, spectrum, status, slide,
-problems, safe ranges, maintenance, activate slide). With
-one Seneye device its entities are filled in for you; with
+below has a picker for exactly the entities that card kind
+reads (the compact editor, for example, has no maintenance,
+activate or feed pickers because the strip never renders
+buttons). With
+one Seneye device its entities are filled in for you — and
+auto-fill keeps retrying as Home Assistant finishes loading,
+so an editor opened early still picks up late devices and
+entities; with
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
 taken from another integration. No YAML needed; picks save
@@ -282,7 +299,9 @@ covers the same options for hand-made cards:
 - **Entities** — picker for every entity the card reads,
   filled in from the Seneye device you pick (never from
   another tank or another integration).
-- **Readings** — tick which tiles show and arrow them into order.
+- **Readings** — tick which tiles show and arrow them into
+  order. Unticking every reading shows no tiles; it is never
+  turned back into all readings.
 - **Tile size** — small, medium (default) or large.
 - **Look** — Tiles (default, unchanged), **Rings** (a coloured
   ring per reading: green inside your safe range, orange near
@@ -309,9 +328,16 @@ covers the same options for hand-made cards:
 - **Tank photo URL** — photo header behind the tank name.
 - **Layout** — Full (default) or Compact (tiles and buttons, no
   spectrum bars or slide bar).
-- **Feed shortcut** — optional feeder/timer/button entity shown
-  as a button on the card.
-- Alert strip and buttons can each be turned off.
+- **Feed shortcut** — optional entity shown as a button on
+  the full/status cards. Only button, switch, input_boolean,
+  script or timer entities (press / toggle / toggle / start /
+  start); any other domain from YAML is shown disabled with
+  the reason, never toggled. A button whose entity is
+  missing or unavailable is disabled with the reason, and a
+  failed service call shows its error on the card.
+- Alert strip, status section and buttons can each be
+  turned off (each editor only offers the toggles its card
+  actually renders).
 - **Language** — English (default), Auto (your Home Assistant
   language), Spanish, French, German, Italian, Portuguese, Dutch,
   Polish, Japanese or Chinese for the card labels, English
