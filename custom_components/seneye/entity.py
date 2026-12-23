@@ -17,6 +17,41 @@ _LOGGER = logging.getLogger(__name__)
 from .coordinator import SeneyeCoordinator
 
 
+def current_model_allows(
+    type_code: str | None,
+    key: str | None = None,
+    *,
+    distinct_lux: bool = False,
+) -> bool:
+    """Whether the tank's *current* model has metric ``key``.
+
+    Entities are created from the model known at creation,
+    which may be unknown (the full standard set) or may
+    change on a later poll. Creation-time filtering alone
+    leaks then: a Light sensor created while the type was
+    unknown stayed available on a tank now known to be a
+    Reef, and PAR / distinct-Lux entities leaked onto a
+    Home/Pond. Availability therefore re-checks the current
+    type every poll: Reef has no Light; Home/Pond have no
+    PAR, no PUR, and no distinct Lux spectrum (their Lux
+    spectrum is the primary one) — even if a foreign
+    payload or a stale spectrum point carries the data.
+    Lux/Kelvin on Home/Pond are not gated here: they count
+    when actually reported, which the reading-presence
+    check in the sensor already enforces. Unknown type =
+    no filter, as at creation.
+    """
+    if type_code == "3":  # Reef
+        return key != "light"
+    if type_code in ("1", "2"):  # Home / Pond
+        if distinct_lux:
+            return False
+        return key not in ("par", "pur") and not (
+            key or ""
+        ).startswith("lux_light_")
+    return True
+
+
 class SeneyeEntity(CoordinatorEntity[SeneyeCoordinator]):
     """Base entity tied to one Seneye device (one tank)."""
 

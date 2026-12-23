@@ -44,7 +44,11 @@ from .const import (
     validate_temperature_unit,
 )
 from .coordinator import SeneyeCoordinator
-from .entity import SeneyeEntity, async_add_discovered_entities
+from .entity import (
+    SeneyeEntity,
+    async_add_discovered_entities,
+    current_model_allows,
+)
 from .ranges import range_value, to_display
 from .web import spectrum_is_fresh
 
@@ -290,11 +294,7 @@ async def async_setup_entry(
         # check already enforces). A foreign reading key in a
         # payload never becomes a sensor for the wrong model.
         def model_allows(key: str) -> bool:
-            if device.type_code == "3":  # Reef
-                return key != "light"
-            if device.type_code in ("1", "2"):  # Home / Pond
-                return key not in ("par", "pur")
-            return True
+            return current_model_allows(device.type_code, key)
 
         # Standard set per model, created up front: Reef
         # PAR/Lux/Kelvin + water (no Light); Home/Pond Light
@@ -473,6 +473,15 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
         device = self.device
         reading = self._reading
         if not super().available or device is None or reading is None:
+            return False
+        # Current-model gate: an entity created while the
+        # type was unknown (or before it changed) must not
+        # leak a metric this model does not have — Reef
+        # Light, Home/Pond PAR/PUR — even when a foreign
+        # payload carries that reading.
+        if not current_model_allows(
+            device.type_code, self.entity_description.key
+        ):
             return False
         if reading.curr is None:
             return False
@@ -694,6 +703,16 @@ class SeneyeSpectrumSensor(SeneyeEntity, SensorEntity):
             or device.is_stale() is True
         ):
             return False
+        # Current-model gate: distinct Lux channels created
+        # while the type was unknown go unavailable once the
+        # tank is known Home/Pond (their Lux spectrum is the
+        # primary one), whatever point is cached.
+        if not current_model_allows(
+            device.type_code,
+            self.entity_description.key,
+            distinct_lux=self._lux,
+        ):
+            return False
         # Home/Pond spectrum is Lux only: a PAR-widget point
         # is never shown for them, even though the standard
         # entities exist up front.
@@ -866,6 +885,54 @@ class SeneyeStatusSensor(SeneyeEntity, SensorEntity):
         device = self.device
         return device.status_text if device is not None else None
 
+    def _reported_readings(self, device: SeneyeDevice) -> list[str]:
+        """Keys Seneye actually reported for this tank.
+
+        The card editor's reported-set comes from here (and
+        from each entity's own state/attributes): standard
+        entities exist hidden up front, so existence alone
+        must never make the editor offer Home/Pond
+        Lux/Kelvin that were never reported. A reported key
+        stays listed while its sensor is unavailable (a
+        disconnected monitor), and a metric the current
+        model does not have is never listed.
+        """
+        reported = {
+            key
+            for key in device.readings
+            if current_model_allows(device.type_code, key)
+        }
+        spectrum = (
+            getattr(self.coordinator, "spectrum", None) or {}
+        ).get(self._device_id)
+        if spectrum is not None and spectrum_is_fresh(spectrum):
+            if not (
+                device.type_code in ("1", "2")
+                and spectrum.source != "lux"
+            ):
+                for key, channel in SPECTRUM_CHANNELS.items():
+                    if key.startswith("lux_light_"):
+                        continue
+                    if getattr(spectrum, channel, None) is not None:
+                        reported.add(key)
+            lux_reading = getattr(spectrum, "lux_reading", None)
+            if (
+                lux_reading is not None
+                and spectrum_is_fresh(lux_reading)
+                and current_model_allows(
+                    device.type_code, distinct_lux=True
+                )
+            ):
+                for key, channel in SPECTRUM_CHANNELS.items():
+                    if not key.startswith("lux_light_"):
+                        continue
+                    if (
+                        getattr(lux_reading, channel, None)
+                        is not None
+                    ):
+                        reported.add(key)
+        return sorted(reported)
+
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         device = self.device
@@ -873,6 +940,7 @@ class SeneyeStatusSensor(SeneyeEntity, SensorEntity):
             return {}
         attributes: dict[str, Any] = {
             "device_type": device.type_code or None,
+            "reported_readings": self._reported_readings(device),
             "disconnected": device.disconnected,
             "stale": device.is_stale(),
             "reading_age_minutes": (

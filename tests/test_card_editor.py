@@ -161,7 +161,10 @@ for (const key of ["disconnected","out_of_water","wrong_slide",
   states[`binary_sensor.reef_${key}`] = { state: "off", attributes: {} };
 }
 states["switch.reef_maintenance"] = { state: "off", attributes: {} };
-states["text.reef_activate_slide"] = { state: "", attributes: {} };
+// Write-only text entity: native value None, so the real
+// HA state is "unknown", never "".
+states["text.reef_activate_slide"] =
+  { state: "unknown", attributes: {} };
 // One Reef tank (with a stale Light entity on it: Reef has
 // no Light, so it must never fill or be offered).
 const entities = {};
@@ -742,6 +745,134 @@ out.homeLuxEditor = (() => {
     luxReading: r.html.includes('data-reading="lux"'),
     kelvinReading: r.html.includes('data-reading="kelvin"') };
 })();
+// Simulated real HA shapes: standard Lux/Kelvin/distinct-Lux
+// entities exist hidden on this Home but were never
+// reported (unavailable/unknown, no reading attributes;
+// status reported_readings does not list them), so the
+// editor must not offer or fill them. Existence is not a
+// report. Kelvin unknown *with* its kelvin_note (0 in
+// darkness) and Lux unavailable while disconnected but
+// listed in reported_readings do count as reported.
+out.homeReportedEditor = (() => {
+  const hidden = homeHass(["lux", "kelvin", "lux_light_red",
+    "lux_light_green", "lux_light_blue"]);
+  hidden.states["sensor.home_lux"] =
+    { state: "unavailable", attributes: {} };
+  hidden.states["sensor.home_kelvin"] =
+    { state: "unknown", attributes: {} };
+  for (const key of ["lux_light_red", "lux_light_green",
+      "lux_light_blue"]) {
+    hidden.states[`sensor.home_${key}`] =
+      { state: "unavailable", attributes: {} };
+  }
+  hidden.states["sensor.home_status"] = { state: "Connected",
+    attributes: { reported_readings:
+      ["temperature", "ph", "nh3", "light"] } };
+  const r = editorWith(hidden,
+    { type: "custom:seneye-card", device_id: "dev-home" });
+  const reported = homeHass(["lux", "kelvin"]);
+  reported.states["sensor.home_lux"] =
+    { state: "unavailable", attributes: {} };
+  reported.states["sensor.home_kelvin"] =
+    { state: "unknown",
+      attributes: { kelvin_note: "0 in darkness" } };
+  reported.states["sensor.home_status"] =
+    { state: "Disconnected",
+      attributes: { reported_readings:
+        ["temperature", "light", "lux", "kelvin"] } };
+  const r2 = editorWith(reported,
+    { type: "custom:seneye-card", device_id: "dev-home" });
+  // Generic PUR on Home/Pond: never a picker, reading or
+  // saved entity (PUR is a Reef light reading).
+  const pur = editorWith(homeHass([]),
+    { type: "custom:seneye-card", device_id: "dev-home",
+      readings: ["light", "pur"],
+      entities: { pur: "sensor.home_pur",
+        light: "sensor.home_light" } });
+  pur.editor._changed({ name: "Home Tank" });
+  const purEvents = pur.editor.events.filter(
+    (ev) => ev.type === "config-changed");
+  const purConfig = purEvents[purEvents.length - 1]
+    .detail.config;
+  return {
+    hiddenPickerKeys: r.pickerKeys,
+    hiddenEntities: r.config.entities || {},
+    hiddenLuxReading: r.html.includes('data-reading="lux"'),
+    hiddenKelvinReading:
+      r.html.includes('data-reading="kelvin"'),
+    reportedPickerKeys: r2.pickerKeys,
+    reportedEntities: r2.config.entities || {},
+    purPicker: pur.pickerKeys.includes("pur"),
+    purReading: pur.html.includes('data-reading="pur"'),
+    purSaved: "pur" in (purConfig.entities || {}) ||
+      (purConfig.readings || []).includes("pur"),
+  };
+})();
+// Card minors (simulated): mixed-widget spectrum channels
+// titled honestly, duplicate reading keys deduped, and an
+// unreported distinct Lux set not hiding the primary.
+out.cardMinors = (() => {
+  const mixed = document.createElement("seneye-light-card");
+  mixed.setConfig({ type: "custom:seneye-light-card",
+    entities: { light_red: "sensor.x_light_red",
+      light_green: "sensor.x_light_green",
+      light_blue: "sensor.x_light_blue" } });
+  mixed.hass = { language: "en", states: {
+    "sensor.x_light_red": { state: "50", attributes: {
+      widget: "par",
+      measured_at: "2026-12-22T00:00:00Z" } },
+    "sensor.x_light_green": { state: "60", attributes: {
+      widget: "lux",
+      measured_at: "2026-12-22T01:00:00Z" } },
+    "sensor.x_light_blue": { state: "70", attributes: {
+      widget: "par",
+      measured_at: "2026-12-22T00:00:00Z" } } } };
+  const mixedHtml = mixed.shadowRoot.innerHTML;
+  const dup = document.createElement("seneye-readings-card");
+  dup.setConfig({ type: "custom:seneye-readings-card",
+    readings: ["temperature", "temperature", "ph",
+      "temperature"],
+    entities: { temperature: "sensor.reef_temperature",
+      ph: "sensor.reef_ph" } });
+  dup.hass = { language: "en", states };
+  const dupHtml = dup.shadowRoot.innerHTML;
+  const homeDistinct = document.createElement(
+    "seneye-light-card");
+  homeDistinct.setConfig({ type: "custom:seneye-light-card",
+    model: "home",
+    entities: { light_red: "sensor.h_light_red",
+      light_green: "sensor.h_light_green",
+      light_blue: "sensor.h_light_blue",
+      lux_light_red: "sensor.h_lux_light_red",
+      lux_light_green: "sensor.h_lux_light_green",
+      lux_light_blue: "sensor.h_lux_light_blue" } });
+  const hdStates = {};
+  for (const [key, v] of [["light_red", "20"],
+      ["light_green", "40"], ["light_blue", "60"]]) {
+    hdStates[`sensor.h_${key}`] = { state: v,
+      attributes: { widget: "lux" } };
+  }
+  for (const key of ["lux_light_red", "lux_light_green",
+      "lux_light_blue"]) {
+    hdStates[`sensor.h_${key}`] =
+      { state: "unavailable", attributes: {} };
+  }
+  homeDistinct.hass = { language: "en", states: hdStates };
+  const hdHtml = homeDistinct.shadowRoot.innerHTML;
+  return {
+    mixedNeutralTitle:
+      mixedHtml.includes("<figcaption>Light spectrum</figcaption>"),
+    mixedNote: mixedHtml.includes("mixed widgets"),
+    mixedNoParTitle: !mixedHtml.includes(
+      "<figcaption>PAR spectrum</figcaption>"),
+    mixedDifferentTimes:
+      mixedHtml.includes("different times"),
+    duplicateTiles:
+      (dupHtml.match(/data-key="temperature"/g) || []).length,
+    homePrimaryBars: hdHtml.includes("R 20%") &&
+      hdHtml.includes("Lux spectrum"),
+  };
+})();
 // Compact strip by model: Reef drops ticked Light, Home
 // drops ticked PAR and unreported Lux.
 function compactKeys(config) {
@@ -1107,7 +1238,7 @@ out.buttons = await (async () => {
   const actCard = cardHtml("seneye-status-card",
     { entities: { activate_slide: "text.activate" } },
     { language: "en",
-      states: { "text.activate": st("") },
+      states: { "text.activate": st("unknown") },
       callService: () => activateFails
         ? Promise.reject(new Error("bad code"))
         : Promise.resolve() });
@@ -1126,7 +1257,56 @@ out.buttons = await (async () => {
   await tick(); await tick();
   const actOkCode =
     actCard.shadowRoot.querySelector("#slide-code")?.value;
+  // Real HA shapes (simulated): activate-slide is a
+  // write-only text entity, state "unknown"; maintenance
+  // is "unknown" until Seneye reports it. Neither disables
+  // its button. Maintenance unknown is an on/off pair
+  // calling turn_on/turn_off, never a blind toggle.
+  // Unavailable still disables both, with the reason.
+  const unknownCalls = [];
+  const unknownCard = cardHtml("seneye-status-card",
+    { entities: { maintenance_switch: "switch.maint",
+        activate_slide: "text.activate" } },
+    { language: "en",
+      states: { "switch.maint": st("unknown"),
+        "text.activate": st("unknown") },
+      callService: (...args) => unknownCalls.push(args) });
+  const unknownHtml = unknownCard.shadowRoot.innerHTML;
+  const maintBtns = unknownCard.shadowRoot
+    .querySelectorAll("[data-maintenance]");
+  for (const btn of maintBtns) btn.fire("click", {});
+  const unavailCard = cardHtml("seneye-status-card",
+    { entities: { maintenance_switch: "switch.maint",
+        activate_slide: "text.activate" } },
+    { language: "en",
+      states: { "switch.maint": st("unavailable"),
+        "text.activate": st("unavailable") },
+      callService: (...args) => unknownCalls.push(args) });
+  const unavailHtml = unavailCard.shadowRoot.innerHTML;
+  const unavailBtns = [
+    ...unavailCard.shadowRoot
+      .querySelectorAll("[data-maintenance]"),
+    ...unavailCard.shadowRoot
+      .querySelectorAll("[data-activate]")];
+  for (const btn of unavailBtns) btn.fire("click", {});
   return {
+    activateUnknownEnabled:
+      !!unknownCard.shadowRoot.querySelector("#slide-code") &&
+      !unknownCard.shadowRoot
+        .querySelector("[data-activate]").disabled,
+    maintenanceUnknownPair:
+      maintBtns.length === 2 &&
+      maintBtns.every((btn) => !btn.disabled) &&
+      unknownHtml.includes("Maintenance on") &&
+      unknownHtml.includes("Maintenance off") &&
+      unknownHtml.includes("unknown"),
+    maintenanceUnknownCalls: unknownCalls.map(
+      (c) => `${c[0]}.${c[1]}`),
+    unavailableDisabled:
+      unavailBtns.length === 2 &&
+      unavailBtns.every((btn) => btn.disabled) &&
+      !unavailCard.shadowRoot.querySelector("#slide-code") &&
+      unavailHtml.includes("unavailable"),
     missingDisabled:
       (missing.match(/disabled/g) || []).length >= 3,
     missingReason: missing.includes(
@@ -1903,6 +2083,37 @@ class CardEditorTests(unittest.TestCase):
         self.assertNotIn("kelvin", home_lux["pickerKeys"])
         self.assertFalse(home_lux["kelvinReading"])
 
+        # Simulated real HA shapes: hidden standard
+        # Lux/Kelvin/distinct-Lux entities that never
+        # reported are not offered or filled; reported
+        # state/attributes (kelvin_note, reported_readings)
+        # are. Generic PUR never shows on Home.
+        reported = self.out["homeReportedEditor"]
+        for key in ("lux", "kelvin", "lux_light_red",
+                    "lux_light_green", "lux_light_blue"):
+            self.assertNotIn(key, reported["hiddenPickerKeys"])
+            self.assertNotIn(key, reported["hiddenEntities"])
+        self.assertFalse(reported["hiddenLuxReading"])
+        self.assertFalse(reported["hiddenKelvinReading"])
+        self.assertIn("lux", reported["reportedPickerKeys"])
+        self.assertIn("kelvin", reported["reportedPickerKeys"])
+        self.assertEqual(
+            reported["reportedEntities"]["lux"],
+            "sensor.home_lux")
+        self.assertEqual(
+            reported["reportedEntities"]["kelvin"],
+            "sensor.home_kelvin")
+        self.assertFalse(reported["purPicker"])
+        self.assertFalse(reported["purReading"])
+        self.assertFalse(reported["purSaved"])
+
+        minors = self.out["cardMinors"]
+        for key in ("mixedNeutralTitle", "mixedNote",
+                    "mixedNoParTitle", "mixedDifferentTimes",
+                    "homePrimaryBars"):
+            self.assertTrue(minors[key], key)
+        self.assertEqual(minors["duplicateTiles"], 1)
+
         # Compact strip drops ticked unsupported metrics.
         self.assertEqual(
             self.out["compactReef"], ["temperature", "par"])
@@ -1987,8 +2198,17 @@ class CardEditorTests(unittest.TestCase):
         for key in ("missingDisabled", "missingReason",
                     "lockDisabled", "lockNoCall", "serviceError",
                     "activateError", "activateCodeKept",
-                    "activateCodeCleared"):
+                    "activateCodeCleared",
+                    # Simulated real HA shapes: unknown
+                    # activate/maintenance stay enabled;
+                    # unavailable disables both.
+                    "activateUnknownEnabled",
+                    "maintenanceUnknownPair",
+                    "unavailableDisabled"):
             self.assertTrue(buttons[key], key)
+        self.assertEqual(
+            buttons["maintenanceUnknownCalls"],
+            ["switch.turn_on", "switch.turn_off"])
         self.assertEqual(
             buttons["feedServices"],
             ["button.press", "switch.toggle",

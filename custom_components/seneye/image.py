@@ -22,7 +22,11 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .api import SeneyeDevice
 from .const import CONF_SPECTRUM, validate_spectrum
 from .coordinator import SeneyeCoordinator
-from .entity import SeneyeEntity, async_add_discovered_entities
+from .entity import (
+    SeneyeEntity,
+    async_add_discovered_entities,
+    current_model_allows,
+)
 from .web import spectrum_is_fresh, spectrum_svg
 
 
@@ -155,6 +159,14 @@ class SeneyeSpectrumImage(SeneyeEntity, ImageEntity):
             device.disconnected is True
             or device.out_of_water is True
             or device.is_stale() is True
+        ):
+            return False
+        # Current-model gate: a distinct Lux picture created
+        # while the type was unknown goes unavailable once
+        # the tank is known Home/Pond (their Lux spectrum is
+        # the primary picture), whatever point is cached.
+        if not current_model_allows(
+            device.type_code, distinct_lux=self._lux
         ):
             return False
         if device.type_code in ("1", "2") and spectrum.source != "lux":

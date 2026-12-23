@@ -1096,9 +1096,12 @@ class WiringTests(unittest.TestCase):
         # real experiment age disclosed; pH/NH3 go unavailable.
         now = datetime.now(timezone.utc)
         last_experiment = now - timedelta(hours=3)
+        # Model-consistent shape: this Reef carries
+        # PAR/Lux/Kelvin and no Light (Light is Home/Pond,
+        # covered on the Home device below).
         curr = {
             "temperature": 25.0, "ph": 8.0, "nh3": 0.001,
-            "nh4": 14.49, "o2": 8.2, "light": 12.0,
+            "nh4": 14.49, "o2": 8.2,
             "lux": 130.0, "par": 40.0, "kelvin": 6500.0,
         }
         device = api.SeneyeDevice(
@@ -1132,7 +1135,7 @@ class WiringTests(unittest.TestCase):
             )
 
         for key in (
-            "temperature", "light", "lux", "par", "kelvin",
+            "temperature", "lux", "par", "kelvin",
             "nh4", "o2",
         ):
             entity = entity_for(device, key)
@@ -1140,6 +1143,24 @@ class WiringTests(unittest.TestCase):
             self.assertEqual(entity.native_value, curr[key], key)
         for key in ("ph", "nh3"):
             self.assertFalse(entity_for(device, key).available, key)
+        # Light is the Home/Pond non-slide reading: same
+        # stale experiment, still available there.
+        home = api.SeneyeDevice(
+            device_id="4",
+            description="Home Tank",
+            type_code="1",
+            disconnected=False,
+            out_of_water=False,
+            wrong_slide=False,
+            slide_days_left_reported=0,
+            last_experiment=last_experiment,
+            readings={
+                "light": api.Reading("light", curr=12.0),
+            },
+        )
+        self.assertTrue(entity_for(home, "light").available)
+        self.assertEqual(
+            entity_for(home, "light").native_value, 12.0)
 
         temperature = entity_for(device, "temperature")
         attributes = temperature.extra_state_attributes
@@ -5165,6 +5186,94 @@ class SpectrumTests(unittest.TestCase):
         )
         self.assertEqual(len(spectrum), 3)
         self.assertEqual(images[0]._attr_name, "Lux spectrum")
+
+    def test_current_model_gate_after_type_known_or_changes(self):
+        # Simulated: entities created while the type was
+        # unknown (full standard set), then the type becomes
+        # known/changes. Availability follows the current
+        # model, so no metric leaks across models even with
+        # foreign readings / a cached spectrum point present.
+        device = api.SeneyeDevice(
+            device_id="1",
+            description="Tank",
+            type_code="",
+            last_experiment=datetime.now(timezone.utc),
+            readings={
+                key: api.Reading(key, curr=10.0)
+                for key in (
+                    "temperature", "light", "par", "pur",
+                    "lux", "kelvin",
+                )
+            },
+        )
+        reading = self._reading()
+        reading.lux_reading = web_mod.SpectrumReading(
+            red=20, green=40, blue=60, source="lux",
+            measured_at=datetime.now(timezone.utc),
+        )
+        coordinator, added, spectrum, images = (
+            self._spectrum_entities(device, reading)
+        )
+        readings = {
+            e.entity_description.key: e
+            for e in added
+            if isinstance(e, sensor_mod.SeneyeReadingSensor)
+        }
+        status = next(
+            e for e in added
+            if isinstance(e, sensor_mod.SeneyeStatusSensor)
+        )
+        primary_image = next(i for i in images if not i._lux)
+        lux_image = next(i for i in images if i._lux)
+        # Unknown type: no filter.
+        for key in ("light", "par", "pur", "lux", "kelvin"):
+            self.assertTrue(readings[key].available, key)
+        self.assertTrue(spectrum["lux_light_red"].available)
+        self.assertTrue(primary_image.available)
+        self.assertTrue(lux_image.available)
+        reported = status.extra_state_attributes[
+            "reported_readings"]
+        self.assertTrue(
+            {"light", "par", "pur", "lux_light_red"}
+            <= set(reported))
+        # Known Reef: no Light, everything else stays.
+        device.type_code = "3"
+        self.assertFalse(readings["light"].available)
+        for key in ("par", "pur", "lux", "kelvin"):
+            self.assertTrue(readings[key].available, key)
+        self.assertTrue(spectrum["lux_light_red"].available)
+        self.assertTrue(lux_image.available)
+        self.assertNotIn(
+            "light",
+            status.extra_state_attributes["reported_readings"])
+        # Changed to Home: no PAR/PUR/distinct Lux, and the
+        # PAR primary spectrum/image go unavailable; Light
+        # and reported Lux/Kelvin stay.
+        device.type_code = "1"
+        for key in ("par", "pur"):
+            self.assertFalse(readings[key].available, key)
+        for key in ("light", "lux", "kelvin"):
+            self.assertTrue(readings[key].available, key)
+        self.assertFalse(spectrum["light_red"].available)
+        self.assertFalse(spectrum["lux_light_red"].available)
+        self.assertFalse(primary_image.available)
+        self.assertFalse(lux_image.available)
+        self.assertIsNone(
+            asyncio.run(lux_image.async_image()))
+        reported = status.extra_state_attributes[
+            "reported_readings"]
+        for key in ("par", "pur", "lux_light_red"):
+            self.assertNotIn(key, reported)
+        self.assertTrue(
+            {"light", "lux", "kelvin"} <= set(reported))
+        # A Lux primary point is the Home spectrum; the
+        # distinct set stays unavailable beside it.
+        reading.source = "lux"
+        coordinator.spectrum = {"1": reading}
+        self.assertTrue(spectrum["light_red"].available)
+        self.assertTrue(primary_image.available)
+        self.assertFalse(spectrum["lux_light_red"].available)
+        self.assertFalse(lux_image.available)
 
     def test_coordinator_prunes_ineligible_spectrum(self):
         entry = FakeEntry()

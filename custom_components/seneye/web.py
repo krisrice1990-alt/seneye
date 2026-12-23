@@ -814,8 +814,17 @@ _BAR_CHANNELS = (
 
 
 def _exact(value: float) -> str:
-    """A reported number as reported: no rounding, no clamp."""
-    return f"{value:.10g}"
+    """A reported number as reported: no rounding, no clamp.
+
+    Full repr, never a fixed-precision format: .10g rounded
+    a reported 12.345678901234 to 12.3456789 in the label
+    while the bar drew the real value. An integral float
+    drops only its trailing ".0" (50.0 labels 50, exactly).
+    """
+    text = repr(value)
+    if text.endswith(".0"):
+        text = text[:-2]
+    return text
 
 
 def spectrum_svg(

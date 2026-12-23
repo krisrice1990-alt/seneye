@@ -434,6 +434,20 @@ class WebParsingTests(unittest.TestCase):
         self.assertIn(">G not reported</text>", text)
         self.assertIn(">120</text>", text)  # rescaled axis
         self.assertIn("measured ", text)
+        # Full repr: more than 10 significant digits survive
+        # in label and axis (a .10g format rounded them).
+        red = 12.345678901234567
+        blue = 100.12345678901234
+        text = web.spectrum_svg(
+            web.SpectrumReading(
+                red=red, green=50.0, blue=blue, source="par",
+            ),
+            "PAR spectrum",
+        ).decode()
+        self.assertIn(f">R {red!r}%</text>", text)
+        self.assertIn(f">B {blue!r}%</text>", text)
+        self.assertIn(f">{blue!r}</text>", text)
+        self.assertIn(">G 50%</text>", text)
 
 class WebClientTests(unittest.TestCase):
     def test_saml_login_and_fetch(self):

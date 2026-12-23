@@ -280,9 +280,10 @@ const FEED_DOMAINS = Object.keys(FEED_SERVICES);
 // Model metric sets (reporter-confirmed live): Reef reports
 // PAR/Lux/Kelvin and has no Light reading; Home/Pond report
 // Light and have no PAR. Lux/Kelvin on Home/Pond count only
-// when that tank actually reports them (entity present), so
-// they are never offered on spec. Unknown model = no filter
-// (a hand-made card with no device picked yet).
+// when that tank actually reports them, so they are never
+// offered on spec: the standard hidden entities exist up
+// front, and existence is not a report. Unknown model = no
+// filter (a hand-made card with no device picked yet).
 function seneyeModelKey(value) {
   const text = String(value ?? "").trim().toLowerCase();
   if (text === "3" || text.includes("reef")) return "reef";
@@ -295,16 +296,67 @@ function seneyeSupportedKey(model, key, reported) {
   if (!model) return true;
   const has = (k) => !!reported?.has?.(k);
   if (model === "reef") return key !== "light";
-  // Home/Pond: no PAR, ever. The light_red/green/blue
-  // spectrum entities on a Home/Pond are its Lux spectrum
-  // (the primary spectrum widget is LUX when PAR is absent),
-  // so they stay — labelled Lux, never PAR (see _spectrum).
-  if (key === "par") return false;
+  // Home/Pond: no PAR and no PUR, ever (PUR is a Reef light
+  // reading; a generic pur tile/picker never shows here).
+  // The light_red/green/blue spectrum entities on a
+  // Home/Pond are its Lux spectrum (the primary spectrum
+  // widget is LUX when PAR is absent), so they stay —
+  // labelled Lux, never PAR (see _spectrum). The distinct
+  // lux_light_* set is a second Lux spectrum beside a PAR
+  // primary, so on Home/Pond it counts only when those
+  // channels themselves were actually reported, never just
+  // because Lux was.
+  if (key === "par" || key === "pur") return false;
   if (key === "lux" || key === "kelvin") return has(key);
-  if (key.startsWith("lux_light_")) {
-    return has("lux") || has(key);
-  }
+  if (key.startsWith("lux_light_")) return has(key);
   return true;
+}
+
+// Was this reading actually reported, from its real HA
+// state/attributes? A standard entity created hidden up
+// front sits unavailable (never reported) or unknown with
+// no reading attributes; that existence proves nothing. A
+// real value proves it, and so do the attributes only a
+// reported reading carries (Kelvin 0 in darkness is
+// unknown with its kelvin_note, not a fake 0 K). The
+// status entity's reported_readings attribute lists the
+// keys Seneye's payload actually carried, so a reported
+// Lux whose sensor is unavailable while the monitor is
+// disconnected still counts as reported.
+const SENEYE_REPORTED_ATTRS = [
+  "trend", "avg", "max_value", "critical_in", "advises",
+  "kelvin_note", "widget", "measured_at", "fetched_at",
+  "kelvin_colour", "last_experiment", "reading_age_minutes",
+];
+function seneyeStateReported(state) {
+  if (!state) return false;
+  const raw = String(state.state ?? "").trim();
+  if (raw && raw !== "unknown" && raw !== "unavailable") {
+    return true;
+  }
+  const attrs = state.attributes || {};
+  return SENEYE_REPORTED_ATTRS.some((key) => {
+    const value = attrs[key];
+    return value !== undefined && value !== null &&
+      value !== "" &&
+      !(Array.isArray(value) && !value.length);
+  });
+}
+function seneyeReportedFromStates(hass, entityIds) {
+  const reported = new Set();
+  const states = hass?.states || {};
+  for (const entityId of entityIds || []) {
+    const list = states[entityId]?.attributes
+      ?.reported_readings;
+    if (Array.isArray(list)) {
+      for (const key of list) {
+        if (typeof key === "string" && key) {
+          reported.add(key.trim().toLowerCase());
+        }
+      }
+    }
+  }
+  return reported;
 }
 
 // Seneye devices from the entity/device registries HA hands
@@ -378,7 +430,12 @@ function seneyeMatchFields(hass, entityIds, model) {
   const states = hass?.states || {};
   const registry = hass?.entities || {};
   const matched = {};
-  const reported = new Set();
+  // Reported = actually reported state/attributes on this
+  // device (its status entity lists the payload's keys),
+  // never mere entity existence: standard Lux/Kelvin
+  // entities sit hidden/unavailable on a Home/Pond that
+  // never reported them.
+  const reported = seneyeReportedFromStates(hass, entityIds);
   for (const [key, , domains, suffixes] of ALL_ENTITY_FIELDS) {
     const candidates = new Map();
     for (const entityId of entityIds) {
@@ -414,7 +471,10 @@ function seneyeMatchFields(hass, entityIds, model) {
         (domains.length - domainIndex) * 100 + best);
     }
     if (!candidates.size) continue;
-    reported.add(key);
+    if ([...candidates.keys()].some(
+        (entityId) => seneyeStateReported(states[entityId]))) {
+      reported.add(key);
+    }
     const top = Math.max(...candidates.values());
     const winners = [...candidates.entries()]
       .filter(([, score]) => score === top)
@@ -834,17 +894,23 @@ function seneyeNormalizeConfig(config) {
     normalized.language = SENEYE_LANGUAGE_NAMES[text] ||
       text.split("-")[0];
   }
+  // Duplicate reading keys dedupe (first pick wins the
+  // order): a hand-written readings list must not render
+  // the same tile twice.
   if (typeof normalized.readings === "string") {
-    normalized.readings = normalized.readings.split(",")
-      .map((key) => key.trim().toLowerCase()).filter(Boolean);
+    normalized.readings = [...new Set(
+      normalized.readings.split(",")
+        .map((key) => key.trim().toLowerCase())
+        .filter(Boolean))];
   } else if (Array.isArray(normalized.readings)) {
-    normalized.readings = normalized.readings.map((key) =>
-      String(key).trim().toLowerCase());
+    normalized.readings = [...new Set(
+      normalized.readings.map((key) =>
+        String(key).trim().toLowerCase()).filter(Boolean))];
   }
   if (Array.isArray(normalized.cleared_entities)) {
-    normalized.cleared_entities =
+    normalized.cleared_entities = [...new Set(
       normalized.cleared_entities.map((key) =>
-        String(key).trim().toLowerCase());
+        String(key).trim().toLowerCase()).filter(Boolean))];
   }
   return normalized;
 }
@@ -1463,16 +1529,30 @@ class SeneyeBaseCard extends HTMLElement {
     </div>`;
   }
 
+  // Widgets that supplied the present channels. A
+  // hand-configured set can mix widgets (red from PAR,
+  // green from Lux): that is not one spectrum, so it is
+  // never titled by whichever channel came first.
+  _spectrumWidgets(states) {
+    return [...new Set(states
+      .map((state) => state?.widget)
+      .filter((widget) => widget === "par" ||
+        widget === "lux"))];
+  }
+
   // Title for a spectrum graph from the widget that
   // supplied the point (the sensor's widget attribute):
   // PAR bars only from the PAR widget, Lux bars only from
-  // the LUX widget. No attribute (old/hand-made entity) is
-  // the neutral Light spectrum, never a guessed PAR. Demo
-  // samples PAR and says so in its note.
+  // the LUX widget. Mixed widgets get the neutral title
+  // plus a mixed-widget note (see _spectrum). No attribute
+  // (old/hand-made entity) is the neutral Light spectrum,
+  // never a guessed PAR. Demo samples PAR and says so in
+  // its note.
   _spectrumTitle(states) {
-    const widget = states.find((state) => state?.widget)?.widget;
-    if (widget === "par") return this._t("par_spectrum");
-    if (widget === "lux") return this._t("lux_spectrum");
+    const widgets = this._spectrumWidgets(states);
+    if (widgets.length > 1) return this._t("light_spectrum");
+    if (widgets[0] === "par") return this._t("par_spectrum");
+    if (widgets[0] === "lux") return this._t("lux_spectrum");
     // Home/Pond spectrum is Lux by model, widget or not.
     const model = this._model();
     if (model === "home" || model === "pond") {
@@ -1483,9 +1563,16 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   _spectrumAgeNote(states) {
-    const measuredAt = states.find(
-      (state) => state?.measuredAt)?.measuredAt;
+    const measuredAts = [...new Set(states
+      .map((state) => state?.measuredAt).filter(Boolean))];
     const base = "As reported by Seneye (R/G/B % only)";
+    // Channels measured at different times have no single
+    // honest age; say so instead of ageing them all by
+    // the first channel.
+    if (measuredAts.length > 1) {
+      return `${base} · channels measured at different times`;
+    }
+    const measuredAt = measuredAts[0];
     if (!measuredAt) return base;
     const ageMs = Date.now() - Date.parse(measuredAt);
     if (!Number.isFinite(ageMs)) return base;
@@ -1508,7 +1595,7 @@ class SeneyeBaseCard extends HTMLElement {
     const rgb = {};
     const labels = {};
     const states = [];
-    let present = 0;
+    const presentStates = [];
     for (const channel of ["red", "green", "blue"]) {
       const state = this._state(`${prefix}${channel}`);
       states.push(state);
@@ -1519,10 +1606,11 @@ class SeneyeBaseCard extends HTMLElement {
       }
       rgb[channel] = state.value;
       labels[channel] = state.raw;
-      present += 1;
+      presentStates.push(state);
     }
-    const title = this._spectrumTitle(states);
-    if (!present) {
+    const title = this._spectrumTitle(
+      presentStates.length ? presentStates : states);
+    if (!presentStates.length) {
       // Spectrum entities are set up but have no current
       // data (website fetch pending/unavailable/stale): say
       // so in place instead of the graph silently vanishing.
@@ -1530,9 +1618,14 @@ class SeneyeBaseCard extends HTMLElement {
              <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}</p>
              </figure>`;
     }
+    const widgets = this._spectrumWidgets(presentStates);
+    const mixed = widgets.length > 1
+      ? " · channels from mixed widgets (PAR + Lux), " +
+        "not one spectrum"
+      : "";
     return spectrumBarsSvg(rgb, title, this._demo()
       ? "Demo sample data — not reported by Seneye"
-      : this._spectrumAgeNote(states), labels);
+      : this._spectrumAgeNote(presentStates) + mixed, labels);
   }
 
   // Which spectrum graphs this tank gets, titled by source
@@ -1543,16 +1636,26 @@ class SeneyeBaseCard extends HTMLElement {
   // PAR-widget point is never shown for them.
   _spectrumGraphs() {
     const model = this._model();
-    const widgetOf = (prefix) => ["red", "green", "blue"]
-      .map((channel) => this._state(`${prefix}${channel}`)?.widget)
-      .find(Boolean) || null;
+    const presentStates = (prefix) => ["red", "green", "blue"]
+      .map((channel) => this._state(`${prefix}${channel}`))
+      .filter((state) => state && state.value !== null);
+    const widgetsOf = (prefix) =>
+      this._spectrumWidgets(presentStates(prefix));
     if (model === "home" || model === "pond") {
       const hasLux = ["red", "green", "blue"].some((channel) =>
         this._entities()[`lux_light_${channel}`]);
-      const prefix = hasLux ? "lux_light_" : "light_";
-      if (widgetOf(prefix) === "par") {
+      // A configured-but-unreported distinct Lux set must
+      // not hide the primary Lux spectrum that did report.
+      const prefix = hasLux &&
+          (presentStates("lux_light_").length ||
+           !presentStates("light_").length)
+        ? "lux_light_" : "light_";
+      const widgets = widgetsOf(prefix);
+      if (widgets.length === 1 && widgets[0] === "par") {
         // Only PAR data exists for a Lux-only model: no
         // spectrum graph, and never PAR bars relabelled Lux.
+        // (Mixed PAR+Lux hand-config falls through to the
+        // neutral mixed-widget title in _spectrum.)
         return `<figure class="spectrum-bars"><figcaption>${esc(this._t("lux_spectrum"))}</figcaption>
              <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}</p>
              </figure>`;
@@ -1560,7 +1663,9 @@ class SeneyeBaseCard extends HTMLElement {
       return this._spectrum(prefix);
     }
     const primary = this._spectrum("light_");
-    if (widgetOf("light_") === "lux") return primary;
+    const primaryWidgets = widgetsOf("light_");
+    if (primaryWidgets.length === 1 &&
+        primaryWidgets[0] === "lux") return primary;
     return primary + this._spectrum("lux_light_");
   }
 
@@ -1954,6 +2059,19 @@ class SeneyeBaseCard extends HTMLElement {
     }
   }
 
+  // Why a button cannot act, or null when it can. Unknown
+  // is normal for these two and never disables them: the
+  // activate-slide text entity is write-only (native value
+  // None, so HA state is "unknown" until a code is set,
+  // and the code is never echoed back), and maintenance is
+  // unknown until Seneye reports it or the switch is used.
+  // Only not picked / not found / unavailable (or waiting
+  // for HA) disables them.
+  _buttonReason(key) {
+    const reason = this._missingReason(key);
+    return reason === "unknown" ? null : reason;
+  }
+
   _buttons() {
     // No buttons in demo: maintenance/activate/feed would
     // act on real entities behind sample readings. Only the
@@ -1964,8 +2082,9 @@ class SeneyeBaseCard extends HTMLElement {
     const maintenanceId = this._entities().maintenance_switch;
     if (maintenanceId) {
       const maintenance = this._state("maintenance_switch");
-      const reason = this._missingReason("maintenance_switch") ||
-        (maintenance && !["on", "off"].includes(maintenance.raw)
+      const reason = this._buttonReason("maintenance_switch") ||
+        (maintenance &&
+          !["on", "off", "unknown"].includes(maintenance.raw)
           ? `unexpected state ${maintenance.raw}` : null);
       if (reason) {
         buttons.push(`<span class="button-wrap">
@@ -1973,6 +2092,18 @@ class SeneyeBaseCard extends HTMLElement {
             aria-disabled="true">
             🔧 ${esc(this._t("maintenance"))} ${esc(this._t("unknown"))}</button>
           <span class="button-reason">${esc(reason)}</span></span>`);
+      } else if (maintenance.raw === "unknown") {
+        // State unknown: an explicit on/off pair, never a
+        // blind toggle whose result the user cannot predict
+        // and never a disabled button (using the switch is
+        // how the state gets learned). The pair says the
+        // current state is unknown beside it.
+        buttons.push(`<span class="button-wrap"><span class="button-pair">
+          <button class="action big" data-maintenance="on">
+            🔧 ${esc(this._t("maintenance"))} ${esc(this._t("on"))}</button>
+          <button class="action big" data-maintenance="off">
+            🔧 ${esc(this._t("maintenance"))} ${esc(this._t("off"))}</button></span>
+          <span class="button-reason">${esc(this._t("unknown"))}</span></span>`);
       } else {
         const on = maintenance.raw === "on";
         buttons.push(`<button class="action big ${on ? "active" : ""}"
@@ -1982,7 +2113,7 @@ class SeneyeBaseCard extends HTMLElement {
     }
     const activateId = this._entities().activate_slide;
     if (activateId) {
-      const reason = this._missingReason("activate_slide");
+      const reason = this._buttonReason("activate_slide");
       if (reason) {
         buttons.push(`<span class="button-wrap">
           <button class="action big" data-activate disabled
@@ -2268,6 +2399,8 @@ class SeneyeBaseCard extends HTMLElement {
         border: 1px solid rgba(229,115,115,.55); }
       .button-wrap { display: inline-flex; flex-direction: column;
         gap: 4px; align-items: flex-start; }
+      .button-pair { display: inline-flex; gap: 8px;
+        flex-wrap: wrap; }
       .button-reason { font-size: .8rem; opacity: .75;
         max-width: 22rem; line-height: 1.4; }
       .action:disabled { opacity: .55; cursor: not-allowed; }
@@ -2487,14 +2620,21 @@ class SeneyeBaseCard extends HTMLElement {
         detail: { entityId: more.dataset.moreInfo },
       }));
     });
-    const maintenanceBtn =
-      this.shadowRoot.querySelector("[data-maintenance]");
-    if (maintenanceBtn) maintenanceBtn.addEventListener("click", () => {
-      const entityId = this._entities().maintenance_switch;
-      if (!entityId || !this._hass || maintenanceBtn.disabled) return;
-      this._callService("switch", "toggle",
-        { entity_id: entityId }, this._t("maintenance"));
-    });
+    // Known state: one toggle button. Unknown state: the
+    // on/off pair carries its desired state, so the call
+    // is turn_on/turn_off, never a blind toggle.
+    this.shadowRoot.querySelectorAll("[data-maintenance]")
+      .forEach((maintenanceBtn) =>
+        maintenanceBtn.addEventListener("click", () => {
+          const entityId = this._entities().maintenance_switch;
+          if (!entityId || !this._hass ||
+              maintenanceBtn.disabled) return;
+          const desired = maintenanceBtn.dataset.maintenance;
+          const service = desired === "on" ? "turn_on"
+            : desired === "off" ? "turn_off" : "toggle";
+          this._callService("switch", service,
+            { entity_id: entityId }, this._t("maintenance"));
+        }));
     const codeInput = this.shadowRoot.querySelector("#slide-code");
     if (codeInput) {
       codeInput.addEventListener("input", () => {
@@ -2571,15 +2711,34 @@ class SeneyeCardEditor extends HTMLElement {
     const deviceId = this._config?.device_id ||
       seneyeAnchorDeviceId(this._hass, this._config?.entities);
     let model = null;
-    const reported = new Set(Object.entries(
-      this._config?.entities || {})
-      .filter(([, value]) => value).map(([key]) => key));
-    if (deviceId) {
-      model = seneyeDevices(this._hass)
-        .find((d) => d.id === deviceId)?.model || null;
-      for (const key of Object.keys(
-        seneyeEntitiesForDevice(this._hass, deviceId))) {
+    // Reported from actual reported state/attributes only:
+    // a config key or a standard hidden entity existing is
+    // not a report (Home/Pond Lux/Kelvin sit unavailable
+    // until Seneye actually sends them).
+    const configEntities = this._config?.entities || {};
+    const reported = seneyeReportedFromStates(
+      this._hass, Object.values(configEntities));
+    for (const [key, entityId] of Object.entries(
+        configEntities)) {
+      if (entityId && seneyeStateReported(
+          this._hass?.states?.[entityId])) {
         reported.add(key);
+      }
+    }
+    if (deviceId) {
+      const device = seneyeDevices(this._hass)
+        .find((d) => d.id === deviceId);
+      model = device?.model || null;
+      for (const key of seneyeReportedFromStates(
+          this._hass, device?.entityIds)) {
+        reported.add(key);
+      }
+      for (const [key, entityId] of Object.entries(
+          seneyeEntitiesForDevice(this._hass, deviceId))) {
+        if (seneyeStateReported(
+            this._hass?.states?.[entityId])) {
+          reported.add(key);
+        }
       }
     }
     if (!model) model = seneyeModelKey(this._config?.model);
@@ -2800,7 +2959,8 @@ class SeneyeCardEditor extends HTMLElement {
     const relevantKeys = new Set([
       ...(EDITOR_ENTITY_KEYS[kind] || []).filter((key) =>
         this._supported(key)),
-      ...seneyeGenericKeys(this._config.entities),
+      ...seneyeGenericKeys(this._config.entities)
+        .filter((key) => this._supported(key)),
     ]);
     if (this._config.entities) {
       this._config.entities = Object.fromEntries(

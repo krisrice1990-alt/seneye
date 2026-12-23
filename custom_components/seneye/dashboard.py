@@ -153,7 +153,9 @@ _SPECTRUM_NAMES = {
 # Model metric sets (reporter-confirmed live): Reef reports
 # PAR/Lux/Kelvin and has no Light reading; Home/Pond report
 # Light and have no PAR. Lux/Kelvin on Home/Pond count only
-# when that tank actually reports them (entity present).
+# when that tank actually reports them (a reported entity
+# in the device dict, which is built from reported
+# readings — standard hidden entities never enter it).
 # The light_red/green/blue spectrum entities on a Home/Pond
 # are its Lux spectrum, so they stay; the card labels them
 # Lux there, never PAR.
@@ -189,8 +191,10 @@ def _supported_key(device: dict, key: str) -> bool:
     if key in ("lux", "kelvin"):
         return key in device.get("entities", {})
     if key.startswith("lux_light_"):
-        entities = device.get("entities", {})
-        return "lux" in entities or key in entities
+        # Distinct Lux channels count only when those
+        # channels themselves were reported, never just
+        # because Lux was (matches the card editor).
+        return key in device.get("entities", {})
     return True
 
 
