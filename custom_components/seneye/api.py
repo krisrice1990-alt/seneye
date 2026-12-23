@@ -189,8 +189,10 @@ READING_RANGES: dict[str, tuple[float, float]] = {
 
 # Entity keys the integration itself owns. A generic reading
 # Seneye reports under one of these names (or a *_setting
-# limit-setting name) is namespaced reading_<key> so it can
-# never collide with, or hijack, the real entity's unique id.
+# limit-setting name) is namespaced reading_<key> (repeated
+# until unique, so a literal reading_<key> reading beside it
+# is kept too) so it can never collide with, or hijack, the
+# real entity's unique id.
 RESERVED_READING_KEYS = frozenset({
     "status", "slide_expires", "slide_serial", "slide_days_left",
     "last_reading", "maintenance_active", "maintenance_ends",
@@ -774,6 +776,7 @@ def _parse_device(raw: Any) -> SeneyeDevice:
             if reading is not None:
                 readings[key] = reading
     # Every other reading the device reports, whatever it is called.
+    seen_generic_keys: set[str] = set()
     for raw_key in sorted(exps, key=lambda name: str(name).lower()):
         key = str(raw_key).strip().lower()
         if key in READING_KEYS:
@@ -787,6 +790,16 @@ def _parse_device(raw: Any) -> SeneyeDevice:
                 "reading key with unusable characters skipped"
             )
             continue
+        if key in seen_generic_keys:
+            # Same normalised key reported twice (case
+            # variants): one reading, first value kept. This
+            # is not a namespacing collision between two
+            # different keys, which is kept distinct below.
+            _log_parse_problem(
+                f"duplicate reading key {key} skipped; "
+                "first reported value kept"
+            )
+            continue
         if len(readings) >= 50:
             _log_parse_problem(
                 "more than 50 readings reported; extra "
@@ -795,22 +808,39 @@ def _parse_device(raw: Any) -> SeneyeDevice:
             break
         # Reserved entity keys are namespaced, never allowed
         # to collide with the real status/slide/limit entity.
+        # Namespace until unique: a literal reading_<key>
+        # reading reported beside the reserved <key> (e.g.
+        # status + reading_status) is a different reading,
+        # so neither is dropped — the later one takes
+        # another reading_ prefix, whichever order they
+        # arrive in, and the renaming is logged.
         stored_key = key
-        if key in RESERVED_READING_KEYS or key.endswith("_setting"):
+        reserved = (
+            key in RESERVED_READING_KEYS
+            or key.endswith("_setting")
+        )
+        if reserved:
             stored_key = f"reading_{key}"
+        while stored_key in readings:
+            stored_key = f"reading_{stored_key}"
+        if stored_key != key:
             _log_parse_problem(
                 f"generic reading {key} namespaced to "
-                f"{stored_key} (reserved entity key)"
+                f"{stored_key} ("
+                + (
+                    "reserved entity key"
+                    if reserved
+                    else "reading key already in use"
+                )
+                + ")"
             )
-        if stored_key in readings:
-            _log_parse_problem(
-                f"duplicate reading key {key} skipped; "
-                "first reported value kept"
-            )
-            continue
         reading = _parse_reading(stored_key, exps[raw_key])
         if reading is not None and reading.curr is not None:
             readings[stored_key] = reading
+            # Only a stored reading claims its normalised
+            # key: an unusable first report must not block
+            # a usable duplicate of the same key.
+            seen_generic_keys.add(key)
     # Maintenance state shapes: {"maintenance": {"is_active":..,
     # "ends":..}} (assumed v2), the toggle answer's {"a":..,"e":..},
     # a bare bool/number/string, the same nested in status/state,

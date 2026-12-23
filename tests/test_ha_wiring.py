@@ -1494,7 +1494,11 @@ class WriteWiringTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_maintenance_toggle_updates_device(self):
-        coordinator, _entry, device, calls = self.make(False)
+        # Pre-refresh succeeds (simulated): cached off is
+        # current, so one toggle lands on desired.
+        coordinator, _entry, device, calls = self.make(
+            False, refresh_ok=True
+        )
         result = asyncio.run(coordinator.async_set_maintenance("555", True))
         self.assertTrue(result.active)
         self.assertTrue(device.maintenance_active)
@@ -1505,7 +1509,9 @@ class WriteWiringTests(unittest.TestCase):
         # add (payload carried no state). Switch is always
         # exposed now; from unknown, the toggle answer is the
         # truth and one correction lands on the desired state.
-        coordinator, _entry, device, calls = self.make(None)
+        coordinator, _entry, device, calls = self.make(
+            None, refresh_ok=True
+        )
         result = asyncio.run(
             coordinator.async_set_maintenance("555", True)
         )
@@ -1514,7 +1520,9 @@ class WriteWiringTests(unittest.TestCase):
         self.assertEqual(calls, [("toggle", "555")])
 
     def test_maintenance_unknown_wrong_way_corrects(self):
-        coordinator, _entry, device, calls = self.make(None)
+        coordinator, _entry, device, calls = self.make(
+            None, refresh_ok=True
+        )
         answers = iter([False, True])
 
         async def toggle(device_id):
@@ -1529,6 +1537,173 @@ class WriteWiringTests(unittest.TestCase):
         )
         self.assertTrue(result.active)
         self.assertTrue(device.maintenance_active)
+        self.assertEqual(len(calls), 2)
+
+    def _maintenance_refresh_steps(self, coordinator, device, steps):
+        """Refresh stub (simulated): (success, state-or-"keep")."""
+        remaining = list(steps)
+        calls = []
+
+        async def refresh():
+            calls.append(True)
+            success, state = (
+                remaining.pop(0) if remaining else (True, "keep")
+            )
+            coordinator.last_update_success = success
+            if state != "keep":
+                device.maintenance_active = state
+
+        coordinator.async_request_refresh = refresh
+        return calls
+
+    def test_maintenance_pre_refresh_fail_no_blind_toggle(self):
+        # Re-audit2 1 (simulated): pre-refresh fails and the
+        # cached state differs from desired (known or unknown).
+        # The server may already be at desired, so toggling
+        # blind could flip it the wrong way: unverified error,
+        # nothing changed, no POST.
+        for cached in (False, None):
+            coordinator, _entry, device, calls = self.make(
+                cached, refresh_ok=False
+            )
+            with self.assertRaises(api.SeneyeWriteError) as caught:
+                asyncio.run(
+                    coordinator.async_set_maintenance("555", True)
+                )
+            self.assertIn("unverified", str(caught.exception))
+            self.assertIn(
+                "nothing was changed", str(caught.exception)
+            )
+            self.assertEqual(calls, [])
+            self.assertIs(device.maintenance_active, cached)
+
+    def test_maintenance_accepted_no_state_recovers_by_poll(self):
+        # Re-audit2 1 (simulated): toggle accepted (HTTP 200)
+        # but the answer carries no state. It may have landed,
+        # so recovery-refresh and report the polled truth.
+        coordinator, _entry, device, calls = self.make(
+            False, refresh_ok=True
+        )
+        refresh_calls = self._maintenance_refresh_steps(
+            coordinator, device,
+            [(True, False), (True, True), (True, True)],
+        )
+
+        async def toggle(device_id):
+            calls.append(("toggle", device_id))
+            raise api.SeneyeWriteError(
+                "Seneye answered the maintenance change without "
+                "the new state; check the next poll",
+                status=200,
+            )
+
+        coordinator.client.async_toggle_maintenance = toggle
+        result = asyncio.run(
+            coordinator.async_set_maintenance("555", True)
+        )
+        self.assertTrue(result.active)
+        self.assertTrue(device.maintenance_active)
+        self.assertEqual(calls, [("toggle", "555")])
+        # Pre-refresh + recovery refresh (+ verify poll).
+        self.assertGreaterEqual(len(refresh_calls), 2)
+
+    def test_maintenance_connection_error_unverified_unknown(self):
+        # Re-audit2 1 (simulated): connection error after the
+        # POST may mean it landed. Recovery refresh fails, so
+        # the old known state must not be kept: unknown.
+        coordinator, _entry, device, calls = self.make(
+            False, refresh_ok=True
+        )
+        device.maintenance_ends = datetime.now(timezone.utc)
+        self._maintenance_refresh_steps(
+            coordinator, device, [(True, False), (False, "keep")]
+        )
+
+        async def toggle(device_id):
+            calls.append(("toggle", device_id))
+            raise api.SeneyeConnectionError("connection dropped")
+
+        coordinator.client.async_toggle_maintenance = toggle
+        with self.assertRaises(api.SeneyeWriteError) as caught:
+            asyncio.run(
+                coordinator.async_set_maintenance("555", True)
+            )
+        self.assertIn("unverified", str(caught.exception))
+        self.assertIsNone(device.maintenance_active)
+        self.assertIsNone(device.maintenance_ends)
+
+    def test_maintenance_connection_error_poll_no_state_unknown(self):
+        # Recovery poll succeeds but its payload reports no
+        # maintenance state: still unverified, still unknown,
+        # never the old known state.
+        coordinator, _entry, device, _calls = self.make(
+            False, refresh_ok=True
+        )
+        device.maintenance_ends = datetime.now(timezone.utc)
+        self._maintenance_refresh_steps(
+            coordinator, device, [(True, False), (True, None)]
+        )
+
+        async def toggle(device_id):
+            raise api.SeneyeConnectionError("connection dropped")
+
+        coordinator.client.async_toggle_maintenance = toggle
+        with self.assertRaises(api.SeneyeWriteError) as caught:
+            asyncio.run(
+                coordinator.async_set_maintenance("555", True)
+            )
+        self.assertIn("unverified", str(caught.exception))
+        self.assertIsNone(device.maintenance_active)
+        self.assertIsNone(device.maintenance_ends)
+
+    def test_maintenance_connection_error_poll_shows_truth(self):
+        # Recovery poll reports a known opposite state: that
+        # truth is reported and kept, not hidden as unknown.
+        coordinator, _entry, device, _calls = self.make(
+            False, refresh_ok=True
+        )
+        self._maintenance_refresh_steps(
+            coordinator, device,
+            [(True, False), (True, False)],
+        )
+
+        async def toggle(device_id):
+            raise api.SeneyeConnectionError("connection dropped")
+
+        coordinator.client.async_toggle_maintenance = toggle
+        with self.assertRaises(api.SeneyeWriteError) as caught:
+            asyncio.run(
+                coordinator.async_set_maintenance("555", True)
+            )
+        self.assertIn("now off", str(caught.exception))
+        self.assertIs(device.maintenance_active, False)
+
+    def test_maintenance_correcting_toggle_error_unknown(self):
+        # Unknown start, first toggle lands wrong way (known
+        # False), correcting toggle drops the connection and
+        # recovery fails: the first known state is stale now,
+        # so it becomes unknown, never kept.
+        coordinator, _entry, device, calls = self.make(
+            None, refresh_ok=True
+        )
+        self._maintenance_refresh_steps(
+            coordinator, device, [(True, None), (False, "keep")]
+        )
+        answers = iter(["state", "drop"])
+
+        async def toggle(device_id):
+            calls.append(("toggle", device_id))
+            if next(answers) == "state":
+                return api.MaintenanceState(active=False, ends=None)
+            raise api.SeneyeConnectionError("connection dropped")
+
+        coordinator.client.async_toggle_maintenance = toggle
+        with self.assertRaises(api.SeneyeWriteError) as caught:
+            asyncio.run(
+                coordinator.async_set_maintenance("555", True)
+            )
+        self.assertIn("unverified", str(caught.exception))
+        self.assertIsNone(device.maintenance_active)
         self.assertEqual(len(calls), 2)
 
     def test_maintenance_state_shapes(self):
@@ -1654,7 +1829,10 @@ class WriteWiringTests(unittest.TestCase):
         self.assertEqual(result.slide_serial, "newserial")
 
     def test_switch_and_text_entities(self):
-        coordinator, entry, device, calls = self.make(False)
+        # Pre-refresh succeeds (simulated) for the switch write.
+        coordinator, entry, device, calls = self.make(
+            False, refresh_ok=True
+        )
         switch = switch_mod.SeneyeMaintenanceSwitch(coordinator, entry, "555")
         switch.async_write_ha_state = lambda: None
         self.assertFalse(switch.is_on)
@@ -4731,6 +4909,70 @@ class GraphRangeTests(unittest.TestCase):
         asyncio.run(bad.async_added_to_hass())
         self.assertEqual(bad.native_value, 7.8)
 
+    def _restore_pair(self, low, high, order):
+        device = self._device()
+        coordinator = self._coordinator(device)
+        numbers = self._build_numbers({}, coordinator, device)
+        values = {
+            "temperature_safe_min": low,
+            "temperature_safe_max": high,
+        }
+        for line_key in order:
+            entity = numbers[line_key]
+            entity._last_state = types.SimpleNamespace(
+                attributes={
+                    "canonical_value": values[line_key],
+                    "preset": "reef",
+                }
+            )
+            asyncio.run(entity.async_added_to_hass())
+        return (
+            numbers["temperature_safe_min"].native_value,
+            numbers["temperature_safe_max"].native_value,
+        )
+
+    def test_number_restore_shifted_pair_jointly(self):
+        # Re-audit2 2 (simulated): a valid shifted pair
+        # 28-29 under preset 24-27 must restore jointly in
+        # either add order; checking min alone against the
+        # preset max used to drop it to 24-29.
+        for order in (
+            ("temperature_safe_min", "temperature_safe_max"),
+            ("temperature_safe_max", "temperature_safe_min"),
+        ):
+            self.assertEqual(
+                self._restore_pair(28.0, 29.0, order), (28.0, 29.0)
+            )
+        # A single crossing line with no sibling restore
+        # still cannot invert the preset pair.
+        device = self._device()
+        coordinator = self._coordinator(device)
+        numbers = self._build_numbers({}, coordinator, device)
+        temp_min = numbers["temperature_safe_min"]
+        temp_min._last_state = types.SimpleNamespace(
+            attributes={"canonical_value": 28.0, "preset": "reef"}
+        )
+        asyncio.run(temp_min.async_added_to_hass())
+        self.assertEqual(temp_min.native_value, 24.0)
+        self.assertEqual(
+            numbers["temperature_safe_max"].native_value, 27.0
+        )
+
+    def test_number_restore_inverted_pair_rejected(self):
+        # Re-audit2 2 (simulated): inverted/equal restored
+        # pairs are rejected jointly in either add order,
+        # back to the preset pair, never applied backwards
+        # or half-applied.
+        for low, high in ((29.0, 28.0), (28.0, 28.0)):
+            for order in (
+                ("temperature_safe_min", "temperature_safe_max"),
+                ("temperature_safe_max", "temperature_safe_min"),
+            ):
+                self.assertEqual(
+                    self._restore_pair(low, high, order),
+                    (24.0, 27.0),
+                )
+
     def test_dashboard_lines_only_when_entities_present(self):
         base = {
             key: f"sensor.reef_6_foot_{key}"
@@ -6048,6 +6290,20 @@ class ReauditGroupCTests(unittest.TestCase):
             }),
             {},
         )
+        # Valid shifted pair (28-29, preset 24-27) survives
+        # jointly in the backup payload too.
+        shifted = {
+            "preset": "reef",
+            "values": {"1": {
+                "temperature_safe_min": 28.0,
+                "temperature_safe_max": 29.0,
+            }},
+        }
+        self.assertEqual(
+            const.range_tweaks_for_preset(shifted, "reef"),
+            {("1", "temperature_safe_min"): 28.0,
+             ("1", "temperature_safe_max"): 29.0},
+        )
         # Valid pair survives; seeding cannot invert either.
         good = {
             "preset": "reef",
@@ -6106,6 +6362,92 @@ class ReauditGroupCTests(unittest.TestCase):
         self.assertIsNone(
             const.parse_entity_unique_id("v2:9:short:1:1:x")
         )
+
+    def test_unique_id_legacy_v2_collision_free(self):
+        # Re-audit2 3 (simulated): the v2 encoding of
+        # ("a_b", "c") must not collide with the legacy
+        # join of ("v2:3:a", "b:1:c"). Legacy form is only
+        # for a safe charset (no colon / underscore / etc),
+        # so a legacy string can never look like v2.
+        probe_a = const.device_identifier("a_b", "c")
+        probe_b = const.device_identifier("v2:3:a", "b:1:c")
+        self.assertNotEqual(probe_a, probe_b)
+        self.assertEqual(
+            const.parse_device_identifier(probe_a), ("a_b", "c")
+        )
+        self.assertEqual(
+            const.parse_device_identifier(probe_b),
+            ("v2:3:a", "b:1:c"),
+        )
+        entity_a = const.entity_unique_id(
+            "a_b", "c", "temperature"
+        )
+        entity_b = const.entity_unique_id(
+            "v2:3:a", "b:1:c", "temperature"
+        )
+        self.assertNotEqual(entity_a, entity_b)
+        self.assertEqual(
+            const.parse_entity_unique_id(entity_a),
+            ("a_b", "c", "temperature"),
+        )
+        self.assertEqual(
+            const.parse_entity_unique_id(entity_b),
+            ("v2:3:a", "b:1:c", "temperature"),
+        )
+        # Safe legacy ids are untouched (uuid/hash/entry-
+        # fallback identity, numeric device): no migration.
+        self.assertEqual(
+            const.device_identifier("entry-abc123", "42"),
+            "entry-abc123_42",
+        )
+        self.assertNotIn(
+            ":", const.device_identifier("abc123", "42")
+        )
+        # Collision-free + round-trip over tricky components.
+        identities = [
+            "a_b", "v2:3:a", "a", "v2", "v2:", "a:b", "a-b",
+            "ab", "a_b_c", "", "entry-1", "a.b", "a/b", "a b",
+            "abc123",
+        ]
+        device_ids = [
+            "c", "b:1:c", "1", "1_x", "x", "42", "", "a:b",
+            "a-b", "4.2",
+        ]
+        encoded = {}
+        for identity in identities:
+            for device_id in device_ids:
+                value = const.device_identifier(identity, device_id)
+                self.assertNotIn(
+                    value, encoded,
+                    f"{value!r} collides: {encoded.get(value)} "
+                    f"vs {(identity, device_id)}",
+                )
+                encoded[value] = (identity, device_id)
+                self.assertEqual(
+                    const.parse_device_identifier(value, identity),
+                    (identity, device_id),
+                )
+                # Legacy form never contains a colon, so it
+                # can never be mistaken for (or equal) v2.
+                if not value.startswith("v2:"):
+                    self.assertNotIn(":", value)
+        entity_encoded = {}
+        for identity in identities:
+            for device_id in device_ids:
+                for key in ("temperature", "x_y", "y", "a:b"):
+                    value = const.entity_unique_id(
+                        identity, device_id, key
+                    )
+                    self.assertNotIn(value, entity_encoded)
+                    entity_encoded[value] = (
+                        identity, device_id, key
+                    )
+                    self.assertEqual(
+                        const.parse_entity_unique_id(
+                            value, identity
+                        ),
+                        (identity, device_id, key),
+                    )
 
     def test_takeover_never_steals_active_create(self):
         token = config_flow._reserve_account("a@b.example")

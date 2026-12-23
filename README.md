@@ -182,8 +182,10 @@ Good to know:
   in a row has its entities/device cleaned up.
 - **Entity ids:** normal tanks keep their existing entity
   and device ids. Only a tank whose entry/device id itself
-  contains an underscore (which made the old joined id
-  ambiguous between tanks) moves to a length-prefixed id
+  falls outside the old joined id's safe charset (letters,
+  digits and hyphens — an underscore, colon or similar made
+  the old joined id ambiguous between tanks, or able to
+  collide with the new form) moves to a length-prefixed id
   form, so its entities/device appear as new registry
   entries and the old ambiguous ones are left to remove —
   flagged because reusing them could attach one tank's
@@ -192,7 +194,13 @@ Good to know:
   slide activation refresh and check Seneye's real state
   afterwards; if Seneye accepts but the follow-up poll
   cannot confirm it, that is said plainly instead of fake
-  success. The Activate slide code field is a password
+  success. Maintenance is a server-side toggle with no
+  set-to-value call, so if the refresh before a change
+  fails, nothing is toggled blind (Seneye may already be
+  in the state you asked for) and the change is reported
+  unverified; a toggle that may have landed without
+  reporting its state is checked by a recovery refresh,
+  or shown unknown until the next poll proves it. The Activate slide code field is a password
   field and keeps no state of its own; the code comes back
   from Seneye as the slide serial shown by that sensor.
 - **Bad option picks error** instead of silently saving a
@@ -688,9 +696,10 @@ user limit max setting**, and so on, under Configuration).
 Change it there and the graph line moves. Your tweaks survive
 restarts and confirming the same preset; picking a different
 preset in the options resets every line to that preset. A
-restored tweak that would invert a min/max pair (min at or
-above max) is rejected and that pair resets to the preset
-instead of reading backwards.
+restored min/max pair is judged jointly: a valid pair
+shifted wholly above or below the preset is kept whole,
+while an inverted pair (min at or above max) is rejected
+instead of reading backwards or half-applying.
 
 Good to know:
 

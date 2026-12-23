@@ -84,6 +84,60 @@ class ParsingTests(unittest.TestCase):
         self.assertIn("reading_ph_setting", device.readings)
         self.assertNotIn("status", device.readings)
 
+    def test_reserved_namespacing_until_unique_keeps_both(self):
+        # Re-audit2 4 (simulated): "status" namespaces to
+        # reading_status, but a literal reading_status
+        # reading is also reported. Namespace until unique:
+        # both are kept distinct, neither dropped, and the
+        # renaming is logged.
+        api._LOGGED_PARSE_PROBLEMS.clear()
+        raw = copy.deepcopy(REEF)
+        raw["exps"]["status"] = {"curr": "3"}
+        raw["exps"]["reading_status"] = {"curr": "7"}
+        raw["exps"]["reading_reading_status"] = {"curr": "9"}
+        with self.assertLogs(api._LOGGER, level="WARNING") as logs:
+            device = api.parse_devices([raw])[0]
+        self.assertEqual(
+            device.readings["reading_status"].curr, 7.0
+        )
+        self.assertEqual(
+            device.readings["reading_reading_status"].curr, 9.0
+        )
+        self.assertEqual(
+            device.readings[
+                "reading_reading_reading_status"
+            ].curr,
+            3.0,
+        )
+        self.assertTrue(
+            any("namespaced" in line for line in logs.output)
+        )
+        # Reverse order collision: the reserved key sorts
+        # before its namespaced form, so the literal
+        # reading_<key> arrives second. Both still kept.
+        raw = copy.deepcopy(REEF)
+        raw["exps"]["activate_slide"] = {"curr": "5"}
+        raw["exps"]["reading_activate_slide"] = {"curr": "6"}
+        raw["exps"]["ph_setting"] = {"curr": "8"}
+        raw["exps"]["reading_ph_setting"] = {"curr": "8.5"}
+        device = api.parse_devices([raw])[0]
+        self.assertEqual(
+            device.readings["reading_activate_slide"].curr, 5.0
+        )
+        self.assertEqual(
+            device.readings[
+                "reading_reading_activate_slide"
+            ].curr,
+            6.0,
+        )
+        self.assertEqual(
+            device.readings["reading_ph_setting"].curr, 8.0
+        )
+        self.assertEqual(
+            device.readings["reading_reading_ph_setting"].curr,
+            8.5,
+        )
+
     def test_case_variant_duplicate_first_wins(self):
         raw = copy.deepcopy(REEF)
         raw["exps"] = {

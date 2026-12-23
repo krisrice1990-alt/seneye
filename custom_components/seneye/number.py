@@ -41,6 +41,8 @@ from .const import (
     RANGE_LINE_BOUNDS,
     RANGE_LINE_PAIRS,
     RANGE_LINES,
+    RANGE_PRESET_VALUES,
+    graph_range_values_preset,
     graph_ranges_confirmed,
     range_limit_attributes,
     validate_concentration_unit,
@@ -246,49 +248,161 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
         restored = validate_range_value(
             self._line_key, attributes.get("canonical_value")
         )
-        if restored is not None:
-            # A restored tweak must not invert its pair: check
-            # against the sibling's current value (preset, a
-            # backup-seeded tweak, or a sibling restored
-            # first). An inverted restore is reset to the
-            # preset/sibling-safe value already in place,
-            # never applied backwards.
-            for min_key, max_key in RANGE_LINE_PAIRS:
-                if self._line_key == min_key:
-                    sibling = range_value(
-                        self.coordinator,
-                        self._device_id,
-                        max_key,
-                        self._preset,
-                    )
-                    if restored >= sibling:
-                        _LOGGER.warning(
-                            "Seneye restored user limit min "
-                            "would invert its pair; resetting "
-                            "that line to the preset"
-                        )
-                        return
-                elif self._line_key == max_key:
-                    sibling = range_value(
-                        self.coordinator,
-                        self._device_id,
-                        min_key,
-                        self._preset,
-                    )
-                    if restored <= sibling:
-                        _LOGGER.warning(
-                            "Seneye restored user limit max "
-                            "would invert its pair; resetting "
-                            "that line to the preset"
-                        )
-                        return
-            set_range_value(
-                self.coordinator, self._device_id, self._line_key, restored
+        if restored is None:
+            return
+        for pair in RANGE_LINE_PAIRS:
+            if self._line_key in pair:
+                await self._async_restore_pair_value(pair, restored)
+                return
+        set_range_value(
+            self.coordinator, self._device_id, self._line_key, restored
+        )
+        # The restored tweak may be newer than the backup
+        # snapshot (e.g. it was made before tweaks were
+        # carried in the snapshot): refresh it now.
+        await self._async_refresh_backup()
+
+    def _pending_pair_restores(self) -> dict:
+        """Joint min/max restore state, shared via coordinator.
+
+        (device_id, min_key, max_key) -> {"values": restored
+        values seen so far, "previous": raw range_values
+        entries from before the restore, None = preset}.
+        """
+        pending = getattr(
+            self.coordinator, "_pending_range_pair_restores", None
+        )
+        if not isinstance(pending, dict):
+            pending = {}
+            self.coordinator._pending_range_pair_restores = pending
+        return pending
+
+    async def _async_restore_pair_value(
+        self, pair: tuple[str, str], restored: float
+    ) -> None:
+        """Restore one min/max line, judging the pair jointly.
+
+        Each entity restores alone, in either add order, so
+        a valid shifted pair (e.g. 28-29 under a 24-27
+        preset) must not be judged line-by-line against the
+        preset sibling: the first line is held (or applied
+        provisionally when it cannot invert the current
+        sibling) and the pair is decided when both restored
+        values are known. A valid pair is preserved whole;
+        an inverted/equal pair is rejected whole, back to
+        the values in place before the restore (preset or
+        backup-seeded), never half-applied. A single line
+        whose sibling never restores stays unapplied if it
+        would cross the current sibling. The decision is
+        made synchronously before any await, so entities
+        added concurrently cannot interleave halfway.
+        """
+        min_key, max_key = pair
+        values = getattr(self.coordinator, "range_values", None)
+        if not isinstance(values, dict):
+            values = {}
+            self.coordinator.range_values = values
+        pending = self._pending_pair_restores()
+        pending_key = (self._device_id, min_key, max_key)
+        state = pending.setdefault(
+            pending_key, {"values": {}, "previous": {}}
+        )
+        if self._line_key not in state["previous"]:
+            state["previous"][self._line_key] = values.get(
+                (self._device_id, self._line_key)
             )
-            # The restored tweak may be newer than the backup
-            # snapshot (e.g. it was made before tweaks were
-            # carried in the snapshot): refresh it now.
+        state["values"][self._line_key] = restored
+        if min_key in state["values"] and max_key in state["values"]:
+            del pending[pending_key]
+            low = state["values"][min_key]
+            high = state["values"][max_key]
+            if low >= high:
+                # Inverted pair: roll both lines back to
+                # what was in place before the restore. If
+                # even that pair was inverted (corrupt
+                # store), reset both to the preset.
+                values_preset = graph_range_values_preset(
+                    self._preset
+                )
+                preset_values = (
+                    RANGE_PRESET_VALUES[values_preset]
+                    if values_preset is not None
+                    else {}
+                )
+                previous = {}
+                for line_key in pair:
+                    raw = state["previous"].get(line_key)
+                    checked = validate_range_value(line_key, raw)
+                    previous[line_key] = (
+                        checked
+                        if checked is not None
+                        else preset_values.get(line_key)
+                    )
+                keep_previous = (
+                    previous[min_key] is not None
+                    and previous[max_key] is not None
+                    and previous[min_key] < previous[max_key]
+                )
+                for line_key in pair:
+                    raw = state["previous"].get(line_key)
+                    if keep_previous and raw is not None:
+                        values[(self._device_id, line_key)] = raw
+                    else:
+                        values.pop(
+                            (self._device_id, line_key), None
+                        )
+                notify = getattr(
+                    self.coordinator,
+                    "async_update_listeners",
+                    None,
+                )
+                if callable(notify):
+                    notify()
+                _LOGGER.warning(
+                    "Seneye restored user limit pair would "
+                    "invert; resetting both lines to the "
+                    "values in place before the restore"
+                )
+                await self._async_refresh_backup()
+                return
+            set_range_value(
+                self.coordinator, self._device_id, min_key, low
+            )
+            set_range_value(
+                self.coordinator, self._device_id, max_key, high
+            )
             await self._async_refresh_backup()
+            return
+        # Only one line of the pair has restored so far.
+        sibling_key = max_key if self._line_key == min_key else min_key
+        sibling = range_value(
+            self.coordinator,
+            self._device_id,
+            sibling_key,
+            self._preset,
+        )
+        crosses = (
+            restored >= sibling
+            if self._line_key == min_key
+            else restored <= sibling
+        )
+        if crosses:
+            # May still be half of a valid shifted pair:
+            # hold it unapplied until the sibling restores
+            # and the pair can be judged jointly. If the
+            # sibling never restores, the preset/current
+            # sibling-safe value stays in place.
+            _LOGGER.info(
+                "Seneye restored user limit %s would invert "
+                "its pair on its own; holding it for joint "
+                "restore with its pair",
+                "min" if self._line_key == min_key else "max",
+            )
+            return
+        set_range_value(
+            self.coordinator, self._device_id, self._line_key, restored
+        )
+        await self._async_refresh_backup()
 
     async def async_set_native_value(self, value: float) -> None:
         canonical = to_canonical(
@@ -321,5 +435,13 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
         set_range_value(
             self.coordinator, self._device_id, self._line_key, clamped
         )
+        # A user tweak supersedes any half-restored pair:
+        # a sibling restore arriving later is then judged
+        # against this newer value, never rolled back over it.
+        for min_key, max_key in RANGE_LINE_PAIRS:
+            if self._line_key in (min_key, max_key):
+                self._pending_pair_restores().pop(
+                    (self._device_id, min_key, max_key), None
+                )
         self.async_write_ha_state()
         await self._async_refresh_backup()

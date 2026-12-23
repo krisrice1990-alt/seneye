@@ -30,6 +30,7 @@ from .api import (
     MaintenanceState,
     SeneyeAuthError,
     SeneyeClient,
+    SeneyeConnectionError,
     SeneyeDevice,
     SeneyeError,
     SeneyeWriteError,
@@ -660,6 +661,97 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             self._notify_listeners()
         return device
 
+    async def _async_recover_maintenance(
+        self, device_id: str, desired: bool, err: SeneyeError
+    ) -> MaintenanceState:
+        """Recover after a toggle that may have landed.
+
+        The POST was accepted without reporting the new
+        state, or the connection dropped after it was sent:
+        either way the server may already have flipped, so
+        the previously known state is stale and must never
+        be kept as if current. Refresh once: a poll that
+        reports a known state is the truth (success only
+        when it is the desired state). If the refresh
+        fails, or its payload reports no maintenance state,
+        mark the state unknown and say it is unverified.
+        """
+        if await self._async_refresh_after_write():
+            current = (self.data or {}).get(device_id)
+            if (
+                current is not None
+                and current.maintenance_active is not None
+            ):
+                self._notify_listeners()
+                if current.maintenance_active == desired:
+                    return MaintenanceState(
+                        active=desired,
+                        ends=current.maintenance_ends,
+                    )
+                raise SeneyeWriteError(
+                    "Seneye maintenance is now "
+                    + (
+                        "on"
+                        if current.maintenance_active
+                        else "off"
+                    )
+                    + "; the change could not be confirmed: "
+                    + str(err)
+                ) from None
+        current = (self.data or {}).get(device_id)
+        if current is not None:
+            current.maintenance_active = None
+            current.maintenance_ends = None
+            self._notify_listeners()
+        raise SeneyeWriteError(
+            "Seneye maintenance change is unverified: it may "
+            "have landed, but the recovery refresh could not "
+            "confirm the state, so it is now unknown; check "
+            "the next poll: " + str(err)
+        ) from None
+
+    async def _async_toggle_maintenance_once(
+        self,
+        device_id: str,
+        desired: bool,
+        *,
+        previous_active: bool | None = None,
+    ) -> MaintenanceState:
+        """One toggle POST, with may-have-landed recovery.
+
+        An HTTP rejection means Seneye answered and did not
+        accept the change (the previous known state, when
+        given, is still reported). An accepted answer with
+        no state, or a connection error after the POST was
+        sent, may have landed: recover by refresh instead
+        of keeping the old known state.
+        """
+        try:
+            return await self.client.async_toggle_maintenance(
+                device_id
+            )
+        except SeneyeConnectionError as err:
+            return await self._async_recover_maintenance(
+                device_id, desired, err
+            )
+        except SeneyeWriteError as err:
+            if err.status in (401, 403):
+                self._start_reauth("maintenance write")
+                raise
+            if err.status in (200, 201, 204):
+                # Accepted, but no state in the answer.
+                return await self._async_recover_maintenance(
+                    device_id, desired, err
+                )
+            if previous_active is not None:
+                raise SeneyeWriteError(
+                    "Seneye maintenance is now "
+                    + ("on" if previous_active else "off")
+                    + "; the correcting toggle failed: "
+                    + str(err)
+                ) from None
+            raise
+
     async def async_set_maintenance(
         self, device_id: str, desired: bool
     ) -> MaintenanceState:
@@ -667,10 +759,15 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
 
         Seneye has no set-to-value call: the app posts to a
         toggle endpoint and the server flips the state. The
-        current state is refreshed first (a stale known state
-        must not fake a no-op success), the toggle answer is
+        current state is refreshed first: if that refresh
+        fails, nothing is toggled and nothing is claimed —
+        the cached state may be stale and the server may
+        already be at the desired state, so a blind toggle
+        could flip it the wrong way. The toggle answer is
         applied to current data, then a follow-up poll
         verifies it when the payload reports maintenance.
+        A toggle that may have landed without reporting its
+        state is recovered by refresh, or marked unknown.
         """
         async with self._write_lock:
             if (self.data or {}).get(device_id) is None:
@@ -680,32 +777,29 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             if device is None:
                 raise SeneyeWriteError("Seneye device not found")
             unknown = device.maintenance_active is None
+            if not refreshed:
+                # The refresh that would prove the cached
+                # state is current failed. Whether the cache
+                # matches desired, differs, or is unknown,
+                # the server may already be at the desired
+                # state: success would be a verified-looking
+                # no-op built on stale data, and toggling
+                # blind could flip it the wrong way. Say it
+                # is unverified and change nothing.
+                raise SeneyeWriteError(
+                    "Seneye maintenance may already be "
+                    + ("on" if desired else "off")
+                    + ", but the refresh before the change "
+                    "failed, so the current state is "
+                    "unverified; nothing was changed"
+                )
             if device.maintenance_active == desired:
-                if not refreshed:
-                    # The cached state already matches, but
-                    # the refresh that would prove it is
-                    # current failed. Returning success here
-                    # would be a verified-looking no-op built
-                    # on stale data, and toggling would flip
-                    # it the wrong way: say it is unverified.
-                    raise SeneyeWriteError(
-                        "Seneye maintenance may already be "
-                        + ("on" if desired else "off")
-                        + ", but the refresh before the change "
-                        "failed, so that is unverified; "
-                        "nothing was changed"
-                    )
                 return MaintenanceState(
                     active=desired, ends=device.maintenance_ends
                 )
-            try:
-                result = await self.client.async_toggle_maintenance(
-                    device_id
-                )
-            except SeneyeWriteError as err:
-                if err.status in (401, 403):
-                    self._start_reauth("maintenance write")
-                raise
+            result = await self._async_toggle_maintenance_once(
+                device_id, desired
+            )
             if unknown and result.active != desired:
                 # State was unknown and the toggle flipped it
                 # the wrong way. The answer told us the truth,
@@ -714,24 +808,16 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                 # apply it and report it, never leave stale
                 # unknown state behind a bare error.
                 self._apply_maintenance(device_id, result)
-                try:
-                    result = (
-                        await self.client.async_toggle_maintenance(
-                            device_id
-                        )
-                    )
-                except SeneyeError as err:
-                    if (
-                        isinstance(err, SeneyeWriteError)
-                        and err.status in (401, 403)
-                    ):
-                        self._start_reauth("maintenance write")
-                    raise SeneyeWriteError(
-                        "Seneye maintenance is now "
-                        + ("on" if result.active else "off")
-                        + "; the correcting toggle failed: "
-                        + str(err)
-                    ) from None
+                # A rejected correcting toggle keeps the
+                # first answer as the truth; one that may
+                # have landed is recovered by refresh (or
+                # marked unknown) inside the helper, never
+                # reported as the now-stale first state.
+                result = await self._async_toggle_maintenance_once(
+                    device_id,
+                    desired,
+                    previous_active=result.active,
+                )
             self._apply_maintenance(device_id, result)
             if result.active != desired:
                 raise SeneyeWriteError(

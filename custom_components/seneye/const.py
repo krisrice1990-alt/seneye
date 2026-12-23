@@ -23,17 +23,23 @@ def entry_identity(entry: object) -> str:
 # Entity/device unique-id encoding (migration plan).
 #
 # Legacy format "<identity>_<device_id>_<key>" (device:
-# "<identity>_<device_id>") is unambiguous only while neither
-# identity nor device_id contains "_": then the first two
-# underscores delimit exactly and the key is the remainder,
-# underscores and all. Normal entries (uuid/legacy-hash
-# identity, numeric Seneye device id) keep their existing
-# ids untouched — no migration, no orphaned entities.
+# "<identity>_<device_id>") is unambiguous only while both
+# identity and device_id are in the safe charset below
+# (ASCII letters/digits/hyphen — no "_", no ":", nothing
+# else): then the first two underscores delimit exactly
+# and the key is the remainder, underscores and all, and
+# a legacy string can never contain ":", so it can never
+# equal or be mistaken for a v2 string. Normal entries
+# (uuid/legacy-hash identity, numeric Seneye device id)
+# keep their existing ids untouched — no migration, no
+# orphaned entities.
 #
-# If identity or device_id does contain "_" (or is empty),
-# the legacy join can collide: device "1" + key "x_y" and
-# device "1_x" + key "y" produce the same string, and a
-# prefix cleanup for device "1" would match device "1_x".
+# Outside that charset (or empty), the legacy join can
+# collide: device "1" + key "x_y" and device "1_x" + key
+# "y" produce the same string, a prefix cleanup for
+# device "1" would match device "1_x", and identity
+# "v2:3:a" + device "b:1:c" legacy-joins to exactly the
+# v2 encoding of identity "a_b" + device "c".
 # Those cases use a length-prefixed v2 format instead:
 # "v2:<len(identity)>:<identity>:<len(device_id)>:<device_id>:<key>"
 # (device identifier omits ":<key>"). FLAGGED: an existing
@@ -47,15 +53,37 @@ def entry_identity(entry: object) -> str:
 _UNIQUE_ID_V2_PREFIX = "v2:"
 
 
+_LEGACY_COMPONENT_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyz"
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    "0123456789-"
+)
+
+
+def _legacy_component_safe(component: object) -> bool:
+    """One identity/device component safe for the legacy join.
+
+    Safe charset only: no underscore (the delimiter), no
+    colon (the v2 delimiter/prefix), no dot/slash/space or
+    anything else that could make a legacy string parse
+    as, or collide with, another encoding.
+    """
+    return bool(
+        isinstance(component, str)
+        and component
+        and all(
+            char in _LEGACY_COMPONENT_CHARS
+            for char in component
+        )
+    )
+
+
 def _legacy_unique_id_unambiguous(
     identity: str, device_id: str
 ) -> bool:
-    return bool(
+    return _legacy_component_safe(
         identity
-        and device_id
-        and "_" not in identity
-        and "_" not in device_id
-    )
+    ) and _legacy_component_safe(device_id)
 
 
 def device_identifier(identity: str, device_id: str) -> str:
@@ -121,9 +149,9 @@ def parse_device_identifier(
     """Exact (identity, device_id) from a device identifier.
 
     With ``identity`` given, a legacy identifier only parses
-    for that exact identity (which must itself be
-    underscore-free, else the legacy split is ambiguous and
-    only v2 is accepted).
+    for that exact identity (which must itself be in the
+    legacy safe charset, else the legacy split is
+    ambiguous and only v2 is accepted).
     """
     if not isinstance(value, str) or not value:
         return None
@@ -134,15 +162,20 @@ def parse_device_identifier(
         if identity is not None and parsed[0] != identity:
             return None
         return parsed[0], parsed[1]
-    if identity is None or not identity or "_" in identity:
+    if value.startswith(_UNIQUE_ID_V2_PREFIX):
+        # Looks like v2 but is not a canonical v2 encoding:
+        # never fall through and guess a legacy split.
+        return None
+    if not _legacy_component_safe(identity):
         return None
     prefix = f"{identity}_"
     if not value.startswith(prefix):
         return None
     device_id = value[len(prefix):]
-    if not device_id or "_" in device_id:
-        # A legacy device component with "_" is exactly the
-        # ambiguous form v2 replaces; never guess its split.
+    if not _legacy_component_safe(device_id):
+        # A legacy device component outside the safe
+        # charset is exactly the ambiguous form v2
+        # replaces; never guess its split.
         return None
     return identity, device_id
 
@@ -155,18 +188,20 @@ def parse_entity_unique_id(
         return None
     parsed = _parse_v2_components(value)
     if parsed is not None:
-        if parsed[2] is None:
+        if not parsed[2]:
             return None
         if identity is not None and parsed[0] != identity:
             return None
         return parsed[0], parsed[1], parsed[2]
-    if identity is None or not identity or "_" in identity:
+    if value.startswith(_UNIQUE_ID_V2_PREFIX):
+        return None
+    if not _legacy_component_safe(identity):
         return None
     prefix = f"{identity}_"
     if not value.startswith(prefix):
         return None
     device_id, sep, key = value[len(prefix):].partition("_")
-    if not sep or not device_id or not key:
+    if not sep or not _legacy_component_safe(device_id) or not key:
         return None
     return identity, device_id, key
 
