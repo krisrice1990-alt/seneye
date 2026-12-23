@@ -49,7 +49,11 @@ from .const import (
     validate_temperature_unit,
 )
 from .coordinator import SeneyeCoordinator
-from .entity import SeneyeEntity, async_add_discovered_entities
+from .entity import (
+    SeneyeEntity,
+    async_add_discovered_entities,
+    reading_is_available,
+)
 from .ranges import range_value, set_range_value, to_canonical, to_display
 
 _LOGGER = logging.getLogger(__name__)
@@ -168,16 +172,14 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
 
     @property
     def available(self) -> bool:
-        # Tied to the tank and the poll like every other
-        # entity: a deleted tank or failed cloud poll makes
-        # the setting unavailable too, never a forever-
-        # available constant for a tank that is gone.
-        device = self.device
-        if not super().available or device is None:
-            return False
-        return (
-            self._reading_key is None
-            or self._reading_key in device.readings
+        # Follows the reading it belongs to, not just its
+        # presence: a deleted tank, failed cloud poll, or
+        # known disconnected/out-of-water monitor (or a
+        # slide problem for pH/NH3) makes the setting
+        # unavailable exactly like the reading, never a
+        # forever-available constant.
+        return super().available and reading_is_available(
+            self.device, self._reading_key
         )
 
     def _canonical(self) -> float:

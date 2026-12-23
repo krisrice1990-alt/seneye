@@ -1435,7 +1435,7 @@ class WiringTests(unittest.TestCase):
 class WriteWiringTests(unittest.TestCase):
     """Maintenance switch + slide activation wiring."""
 
-    def make(self, maintenance_active=False):
+    def make(self, maintenance_active=False, refresh_ok=None):
         calls = []
 
         class FakeClient:
@@ -1461,12 +1461,36 @@ class WriteWiringTests(unittest.TestCase):
             maintenance_active=maintenance_active,
         )
         coordinator.data = {"555": device}
+        if refresh_ok is not None:
+            async def refresh():
+                coordinator.last_update_success = refresh_ok
+
+            coordinator.async_request_refresh = refresh
         return coordinator, entry, device, calls
 
     def test_maintenance_no_post_when_already_desired(self):
-        coordinator, _entry, _device, calls = self.make(True)
+        # Refresh proves the cached state is current: the
+        # no-op is verified, no toggle post.
+        coordinator, _entry, _device, calls = self.make(
+            True, refresh_ok=True
+        )
         result = asyncio.run(coordinator.async_set_maintenance("555", True))
         self.assertTrue(result.active)
+        self.assertEqual(calls, [])
+
+    def test_maintenance_unverified_noop_is_error_not_success(self):
+        # Re-audit B3: pre-refresh fails and the cached state
+        # already matches — that is unverified, never a
+        # verified-looking success, and no toggle flips it
+        # the wrong way.
+        coordinator, _entry, _device, calls = self.make(
+            True, refresh_ok=False
+        )
+        with self.assertRaises(api.SeneyeWriteError) as caught:
+            asyncio.run(
+                coordinator.async_set_maintenance("555", True)
+            )
+        self.assertIn("unverified", str(caught.exception))
         self.assertEqual(calls, [])
 
     def test_maintenance_toggle_updates_device(self):
@@ -1540,14 +1564,106 @@ class WriteWiringTests(unittest.TestCase):
         self.assertIsNone(result.confirmed)
         self.assertEqual(calls, [("slide", "555", "CODE123")])
 
+    def _slide_poll(self, coordinator, device, serial):
+        """Refresh stub: poll shows a good slide with serial."""
+        device.wrong_slide = False
+        device.slide_expires = (
+            datetime.now(timezone.utc) + timedelta(days=20)
+        )
+
+        async def refresh():
+            coordinator.last_update_success = True
+            device.slide_serial = serial
+
+        coordinator.async_request_refresh = refresh
+
+    def test_slide_406_old_good_slide_not_confirmed(self):
+        # Re-audit B4: 406 + any wrong_slide=False/unexpired
+        # slide used to confirm even when its serial was the
+        # old slide, not the submitted code.
+        coordinator, _entry, device, _calls = self.make(False)
+        self._slide_poll(coordinator, device, "OLDSERIAL")
+
+        async def activate(device_id, code):
+            raise api.SeneyeWriteError(
+                "already registered", status=406
+            )
+
+        coordinator.client.async_activate_slide = activate
+        with self.assertRaises(api.SeneyeWriteError) as caught:
+            asyncio.run(
+                coordinator.async_activate_slide("555", "CODE123")
+            )
+        self.assertEqual(caught.exception.status, 406)
+
+    def test_slide_406_serial_match_confirmed(self):
+        coordinator, _entry, device, _calls = self.make(False)
+        self._slide_poll(coordinator, device, "CODE123")
+
+        async def activate(device_id, code):
+            raise api.SeneyeWriteError(
+                "already registered", status=406
+            )
+
+        coordinator.client.async_activate_slide = activate
+        result = asyncio.run(
+            coordinator.async_activate_slide("555", "CODE123")
+        )
+        self.assertTrue(result.confirmed)
+        self.assertEqual(result.slide_serial, "CODE123")
+
+    def test_slide_accepted_no_serial_good_slide_unconfirmed(self):
+        # Accepted with no server serial + a good slide on
+        # the poll confirms nothing (may be the old slide):
+        # confirmed stays None and the text entity surfaces
+        # accepted-but-unconfirmed instead of fake success.
+        coordinator, entry, device, _calls = self.make(False)
+        self._slide_poll(coordinator, device, "OLDSERIAL")
+
+        async def activate(device_id, code):
+            return api.SlideActivation(
+                slide_serial=None, slide_expires=None
+            )
+
+        coordinator.client.async_activate_slide = activate
+        result = asyncio.run(
+            coordinator.async_activate_slide("555", "CODE123")
+        )
+        self.assertIsNone(result.confirmed)
+        text = text_mod.SeneyeSlideCodeText(
+            coordinator, entry, "555"
+        )
+        text.async_write_ha_state = lambda: None
+        with self.assertRaises(Exception) as caught:
+            asyncio.run(text.async_set_value("CODE123"))
+        self.assertIn(
+            "accepted the slide activation",
+            str(caught.exception),
+        )
+        self.assertIn("not confirmed", str(caught.exception))
+
+    def test_slide_server_serial_match_confirmed(self):
+        # Poll serial matching the server-returned serial
+        # (not the typed code) is confirmation.
+        coordinator, _entry, device, _calls = self.make(False)
+        self._slide_poll(coordinator, device, "newserial")
+        result = asyncio.run(
+            coordinator.async_activate_slide("555", "CODE123")
+        )
+        self.assertTrue(result.confirmed)
+        self.assertEqual(result.slide_serial, "newserial")
+
     def test_switch_and_text_entities(self):
-        coordinator, entry, _device, calls = self.make(False)
+        coordinator, entry, device, calls = self.make(False)
         switch = switch_mod.SeneyeMaintenanceSwitch(coordinator, entry, "555")
         switch.async_write_ha_state = lambda: None
         self.assertFalse(switch.is_on)
         asyncio.run(switch.async_turn_on())
         self.assertTrue(switch.is_on)
 
+        # Poll shows the server-returned serial: confirmed,
+        # so the text set succeeds.
+        self._slide_poll(coordinator, device, "newserial")
         text = text_mod.SeneyeSlideCodeText(coordinator, entry, "555")
         text.async_write_ha_state = lambda: None
         self.assertIsNone(text.native_value)
@@ -3299,8 +3415,39 @@ class DashboardTests(unittest.TestCase):
         )))
 
     def test_missing_config_repaired_and_none_deletes_it(self):
-        # Dashboard exists, no config ever saved (interrupted first
-        # save): sync repairs it instead of getting stuck.
+        # Re-audit B13: an empty dashboard (ConfigNotFound)
+        # at the first-8 url_path proves nothing — it may be
+        # the user's own. Unproven: never overwritten or
+        # deleted, conflict surfaced (sync safely left alone).
+        for form in ("compact", "none"):
+            dashboards = {
+                "seneye-entry-1": _FakeDashboard(
+                    missing_config=True
+                )
+            }
+            collection = _FakeCollection(dashboards)
+            collection.items = [
+                {"id": "dash-1", "url_path": "seneye-entry-1"}
+            ]
+            hass = self._hass_with_lovelace(dashboards, collection)
+            entry = FakeEntry(options={"dashboard_form": form})
+            self.assertTrue(asyncio.run(
+                dashboard_mod.async_sync_dashboard(
+                    hass, entry, self._coordinator()
+                )
+            ))
+            self.assertTrue(
+                dashboards["seneye-entry-1"].missing_config
+            )
+            self.assertEqual(
+                dashboards["seneye-entry-1"].saves, []
+            )
+            self.assertEqual(collection.deleted, [])
+            self.assertIn("seneye-entry-1", dashboards)
+
+        # Proven ours (creation-ownership record ties this
+        # exact item id to the full entry id — interrupted
+        # first save): sync repairs it instead of stuck.
         dashboards = {
             "seneye-entry-1": _FakeDashboard(missing_config=True)
         }
@@ -3310,6 +3457,9 @@ class DashboardTests(unittest.TestCase):
         ]
         hass = self._hass_with_lovelace(dashboards, collection)
         entry = FakeEntry(options={"dashboard_form": "compact"})
+        asyncio.run(dashboard_mod._async_record_ownership(
+            hass, entry, "seneye-entry-1", "dash-1"
+        ))
         self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
             hass, entry, self._coordinator()
         )))
@@ -3317,7 +3467,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(saved["seneye_managed"]["form"], "compact")
         self.assertEqual(collection.created, [])
 
-        # Same empty dashboard with form "none": deleted, not stuck.
+        # Proven empty dashboard with form "none": deleted.
         dashboards = {
             "seneye-entry-1": _FakeDashboard(missing_config=True)
         }
@@ -3327,11 +3477,94 @@ class DashboardTests(unittest.TestCase):
         ]
         hass = self._hass_with_lovelace(dashboards, collection)
         entry = FakeEntry(options={"dashboard_form": "none"})
+        asyncio.run(dashboard_mod._async_record_ownership(
+            hass, entry, "seneye-entry-1", "dash-1"
+        ))
         self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
             hass, entry, self._coordinator()
         )))
         self.assertEqual(collection.deleted, ["dash-1"])
         self.assertNotIn("seneye-entry-1", dashboards)
+
+        # Ownership for a different item id (user deleted
+        # ours and made their own empty dashboard at the
+        # same path) or a different entry: unproven again.
+        for record_entry, record_item in (
+            ("entry-1", "dash-other"),
+            ("entry-99999999", "dash-1"),
+        ):
+            dashboards = {
+                "seneye-entry-1": _FakeDashboard(
+                    missing_config=True
+                )
+            }
+            collection = _FakeCollection(dashboards)
+            collection.items = [
+                {"id": "dash-1", "url_path": "seneye-entry-1"}
+            ]
+            hass = self._hass_with_lovelace(dashboards, collection)
+            entry = FakeEntry(
+                options={"dashboard_form": "compact"}
+            )
+            asyncio.run(dashboard_mod._async_record_ownership(
+                hass,
+                FakeEntry(entry_id=record_entry),
+                "seneye-entry-1",
+                record_item,
+            ))
+            self.assertTrue(asyncio.run(
+                dashboard_mod.async_sync_dashboard(
+                    hass, entry, self._coordinator()
+                )
+            ))
+            self.assertEqual(
+                dashboards["seneye-entry-1"].saves, []
+            )
+            self.assertEqual(collection.deleted, [])
+
+    def test_dashboard_creation_records_ownership(self):
+        # Creation records ownership before the config save,
+        # so losing the config afterwards still proves the
+        # empty dashboard is ours and it repairs in place.
+        dashboards = {}
+        collection = _FakeCollection(dashboards)
+        hass = self._hass_with_lovelace(dashboards, collection)
+        entry = FakeEntry(options={"dashboard_form": "compact"})
+        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
+            hass, entry, self._coordinator()
+        )))
+        records = asyncio.run(
+            dashboard_mod._async_load_ownership(hass)
+        )
+        self.assertEqual(
+            records["seneye-entry-1"],
+            {"entry_id": "entry-1", "item_id": "dash-1"},
+        )
+        dashboards["seneye-entry-1"].config = None
+        dashboards["seneye-entry-1"].missing_config = True
+        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
+            hass, entry, self._coordinator()
+        )))
+        self.assertEqual(
+            dashboards["seneye-entry-1"]
+            .config["seneye_managed"]["form"],
+            "compact",
+        )
+        self.assertEqual(len(collection.created), 1)
+        # Collection unavailable while no dashboard object
+        # is visible: retry, and the ownership record that
+        # proves the item is ours is not cleared on a guess.
+        dashboards.pop("seneye-entry-1")
+        hass.data.pop("websocket_api", None)
+        entry.options = {"dashboard_form": "none"}
+        self.assertFalse(asyncio.run(dashboard_mod.async_sync_dashboard(
+            hass, entry, self._coordinator()
+        )))
+        records = asyncio.run(
+            dashboard_mod._async_load_ownership(hass)
+        )
+        self.assertIn("seneye-entry-1", records)
+        self.assertEqual(collection.deleted, [])
 
     def test_dashboard_failure_never_breaks_setup(self):
         dashboards = {}
@@ -4669,6 +4902,46 @@ class GraphRangeTests(unittest.TestCase):
         self.assertFalse(lines["temperature_safe_min"].available)
         self.assertFalse(numbers["temperature_safe_min"].available)
         self.assertTrue(lines["ph_safe_min"].available)
+        # Availability follows the reading, not just its
+        # presence (README): disconnected / out-of-water
+        # makes every limit unavailable like its reading.
+        device.readings["temperature"] = api.Reading(
+            "temperature", curr=25.0
+        )
+        for flag in ("disconnected", "out_of_water"):
+            setattr(device, flag, True)
+            self.assertFalse(
+                lines["temperature_safe_min"].available, flag
+            )
+            self.assertFalse(
+                numbers["temperature_safe_min"].available, flag
+            )
+            self.assertFalse(lines["ph_safe_min"].available, flag)
+            self.assertFalse(
+                numbers["ph_safe_min"].available, flag
+            )
+            setattr(device, flag, False)
+        self.assertTrue(lines["temperature_safe_min"].available)
+        # Slide problem / stale experiment: pH/NH3 limits
+        # follow their slide readings; temperature does not.
+        device.wrong_slide = True
+        self.assertFalse(lines["ph_safe_min"].available)
+        self.assertFalse(numbers["ph_safe_min"].available)
+        self.assertTrue(lines["temperature_safe_min"].available)
+        device.wrong_slide = False
+        device.last_experiment = (
+            datetime.now(timezone.utc) - timedelta(hours=3)
+        )
+        self.assertFalse(lines["ph_safe_min"].available)
+        self.assertFalse(numbers["nh3_safe_max"].available)
+        self.assertTrue(lines["temperature_safe_min"].available)
+        self.assertTrue(numbers["temperature_safe_min"].available)
+        device.last_experiment = datetime.now(timezone.utc)
+        # Reading reported with no current value: its limit
+        # is unavailable too.
+        device.readings["o2"] = api.Reading("o2", curr=None)
+        self.assertFalse(lines["o2_safe_min"].available)
+        self.assertFalse(numbers["o2_safe_min"].available)
         # Tank deleted: nothing stays forever-available.
         coordinator.data = {}
         self.assertFalse(lines["ph_safe_min"].available)
@@ -5438,6 +5711,69 @@ class BackupTests(unittest.TestCase):
             )
 
         asyncio.run(run())
+
+    def test_options_save_refreshes_snapshot(self):
+        # Re-audit B12: dashboard-only options saves never
+        # reload, so the snapshot copy went stale. Every
+        # options save refreshes it now.
+        hass = FakeHass()
+        entry = FakeEntry(options={
+            "dashboard_form": "compact",
+            "graph_ranges": "reef",
+            "graph_ranges_confirmed": True,
+        })
+        coordinator = types.SimpleNamespace(
+            options_snapshot={
+                "dashboard_form": "card",
+                "graph_ranges": "reef",
+                "graph_ranges_confirmed": True,
+            },
+            range_values={("1", "temperature_safe_min"): 25.5},
+        )
+        entry.runtime_data = coordinator
+        asyncio.run(pkg._async_update_listener(hass, entry))
+        # Dashboard-only: no reload, snapshot current,
+        # tweaks carried.
+        self.assertEqual(hass.config_entries.reloads, [])
+        snapshots = asyncio.run(
+            backup_mod.async_load_snapshots(hass)
+        )
+        saved = next(iter(snapshots.values()))
+        self.assertEqual(
+            saved["options"]["dashboard_form"], "compact"
+        )
+        self.assertEqual(
+            saved["options"]["range_tweaks"]["values"]["1"]
+            ["temperature_safe_min"],
+            25.5,
+        )
+        # Reload option: snapshot refreshed before reload.
+        entry.options = {
+            **entry.options, "poll_interval_minutes": 9,
+        }
+        asyncio.run(pkg._async_update_listener(hass, entry))
+        self.assertEqual(hass.config_entries.reloads, ["entry-1"])
+        snapshots = asyncio.run(
+            backup_mod.async_load_snapshots(hass)
+        )
+        saved = next(iter(snapshots.values()))
+        self.assertEqual(
+            saved["options"]["poll_interval_minutes"], 9
+        )
+        # Preset switch: old preset's tweaks are not
+        # serialised under the new preset.
+        entry.options = {
+            **entry.options, "graph_ranges": "freshwater",
+        }
+        asyncio.run(pkg._async_update_listener(hass, entry))
+        snapshots = asyncio.run(
+            backup_mod.async_load_snapshots(hass)
+        )
+        saved = next(iter(snapshots.values()))
+        self.assertEqual(
+            saved["options"]["graph_ranges"], "freshwater"
+        )
+        self.assertNotIn("range_tweaks", saved["options"])
 
     def test_corrupt_storage_loads_as_empty(self):
         hass = FakeHass()

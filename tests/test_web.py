@@ -559,6 +559,94 @@ class WebClientTests(unittest.TestCase):
         self.assertEqual(assigned["1"].red, 50)
         self.assertEqual(assigned["1"].lux_reading.red, 20)
 
+    def test_partial_assignment_rediscovery_finds_missing_tank(self):
+        # Re-audit B6: one tank assigned, another eligible
+        # tank unassigned (discovery cache predates it)
+        # must rediscover, not strand it for the 6h TTL.
+        class GrowingShellSession(FakeSession):
+            def __init__(self):
+                super().__init__()
+                self.shell_fetches = 0
+
+            def get(self, url, **kwargs):
+                if url == "https://www.seneye.me/tester/":
+                    self.calls.append(("GET", url, None))
+                    self.shell_fetches += 1
+                    if self.shell_fetches == 1:
+                        return FakeResponse(
+                            200, url,
+                            "<a href='#p=111'>Reef 6 Foot</a>",
+                        )
+                    return FakeResponse(200, url, SHELL)
+                if "dashboard/board/init" in url:
+                    self.calls.append(("GET", url, None))
+                    return FakeResponse(200, url, BOARD_INIT)
+                return super().get(url, **kwargs)
+
+        devices = DEVICES + [{
+            "device_id": "2",
+            "name": "Home Tank",
+            "model": "Seneye Home",
+            "type_code": "1",
+        }]
+        session = GrowingShellSession()
+        client = web.SeneyeWebClient(
+            session, "a@b.example", "hunter2"
+        )
+        result = asyncio.run(client.async_fetch_spectrum(devices))
+        self.assertEqual(set(result), {"1", "2"})
+        self.assertTrue(any(
+            "p=222" in url for _m, url, _d in session.calls
+        ))
+
+    def test_one_board_init_failure_does_not_kill_others(self):
+        # Re-audit B6: board 222 init fails; board 111's
+        # tank still gets its spectrum (partial assignment
+        # after the rediscovery retry, not a total failure).
+        class OneBoardFailsSession(FakeSession):
+            def get(self, url, **kwargs):
+                if "dashboard/board/init" in url:
+                    self.calls.append(("GET", url, None))
+                    if "p=222" in url:
+                        return FakeResponse(500, url, "boom")
+                    return FakeResponse(200, url, BOARD_INIT)
+                return super().get(url, **kwargs)
+
+        devices = DEVICES + [{
+            "device_id": "2",
+            "name": "Home Tank",
+            "model": "Seneye Home",
+            "type_code": "1",
+        }]
+        client = web.SeneyeWebClient(
+            OneBoardFailsSession(), "a@b.example", "hunter2"
+        )
+        result = asyncio.run(client.async_fetch_spectrum(devices))
+        self.assertEqual(set(result), {"1"})
+        self.assertEqual(result["1"].red, 50)
+
+    def test_all_boards_auth_failure_still_relogins(self):
+        # Isolation must not swallow a session-wide auth
+        # failure when no board initialised at all.
+        class BoardAuthFailsSession(FakeSession):
+            def get(self, url, **kwargs):
+                if "dashboard/board/init" in url:
+                    self.calls.append(("GET", url, None))
+                    return FakeResponse(403, url, "forbidden")
+                return super().get(url, **kwargs)
+
+        session = BoardAuthFailsSession()
+        client = web.SeneyeWebClient(
+            session, "a@b.example", "hunter2"
+        )
+        with self.assertRaises(web.SeneyeWebError):
+            asyncio.run(client.async_fetch_spectrum(DEVICES))
+        logins = [
+            c for c in session.calls
+            if c[0] == "POST" and "loginuserpass" in c[1]
+        ]
+        self.assertEqual(len(logins), 2)
+
     def test_widget_failure_relogins_once_then_raises(self):
         session = FakeSession(fail_widgets=True)
         client = web.SeneyeWebClient(

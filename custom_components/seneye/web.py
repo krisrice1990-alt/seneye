@@ -1174,10 +1174,34 @@ class SeneyeWebClient:
                     break
         boards: list[_Board] = []
         if shell_boards:
+            failures: list[SeneyeWebError] = []
             for board_id, board_name in shell_boards:
-                boards.append(
-                    await self._async_board(board_id, board_name)
-                )
+                try:
+                    boards.append(
+                        await self._async_board(
+                            board_id, board_name
+                        )
+                    )
+                except SeneyeWebError as err:
+                    # One board's init failure must not kill
+                    # every other tank's spectrum. The failed
+                    # board's tank is left unassigned, which
+                    # triggers a rediscovery on the next
+                    # fetch (see _async_fetch_once).
+                    failures.append(err)
+                    _LOGGER.debug(
+                        "Seneye spectrum board %s failed to "
+                        "initialise; other boards continue",
+                        board_id,
+                    )
+            if not boards and failures:
+                # Nothing initialised at all: keep the real
+                # error (an auth failure still earns its one
+                # re-login) instead of a generic no-widget.
+                for err in failures:
+                    if isinstance(err, SeneyeWebAuthError):
+                        raise err
+                raise failures[0]
         else:
             board = await self._async_board(None)
             if board.widgets:
@@ -1360,13 +1384,43 @@ class SeneyeWebClient:
         await self._async_discover()
         boards = await self._async_fetch_boards()
         assigned = assign_boards(boards, devices)
-        if not assigned:
-            # A tank may have been added or renamed since
-            # discovery (cached shell names); refresh
-            # discovery once and try again before giving up.
-            await self._async_discover(force=True)
-            boards = await self._async_fetch_boards()
-            assigned = assign_boards(boards, devices)
+        eligible_ids = {
+            str(device.get("device_id") or "")
+            for device in devices
+            if str(device.get("device_id") or "")
+        }
+        if eligible_ids - set(assigned):
+            # Any eligible tank unassigned — not just all of
+            # them — may mean discovery is stale: a tank
+            # added/renamed since the cached shell, or one
+            # board's init failed while others succeeded.
+            # Returning the partial assignment here would
+            # strand that tank behind the 6-hour discovery
+            # cache, so rediscover once and try again.
+            try:
+                await self._async_discover(force=True)
+                boards = await self._async_fetch_boards()
+            except SeneyeWebAuthError:
+                raise  # one re-login is worth trying
+            except SeneyeWebError:
+                if not assigned:
+                    raise
+                # Rediscovery failed but the first pass
+                # already proved some tanks' spectrum:
+                # keep that fresh partial data rather than
+                # losing every tank to the retry.
+                _LOGGER.debug(
+                    "Seneye spectrum rediscovery failed; "
+                    "keeping the tanks already matched"
+                )
+            else:
+                # Merge over the first pass: a board that
+                # transiently failed on rediscovery must
+                # not unassign a tank just matched.
+                assigned = {
+                    **assigned,
+                    **assign_boards(boards, devices),
+                }
         if not assigned:
             raise SeneyeWebError(
                 "Could not match seneye.me spectrum to a tank "

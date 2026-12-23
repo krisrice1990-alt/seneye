@@ -64,9 +64,22 @@ class SeneyeSlideCodeText(SeneyeEntity, TextEntity):
 
     async def async_set_value(self, value: str) -> None:
         try:
-            await self.coordinator.async_activate_slide(
+            result = await self.coordinator.async_activate_slide(
                 self._device_id, value
             )
         except SeneyeError as err:
             raise HomeAssistantError(str(err)) from None
         self.async_write_ha_state()
+        if getattr(result, "confirmed", None) is not True:
+            # Seneye accepted the code but no follow-up poll
+            # showed this slide's serial. Presenting that as
+            # plain success would be fake confirmation, so
+            # say exactly what is known. The code may still
+            # land as the device synchronises.
+            raise HomeAssistantError(
+                "Seneye accepted the slide activation, but "
+                "the follow-up poll has not confirmed the "
+                "new slide yet; wait a few minutes and check "
+                "the slide serial before entering the code "
+                "again"
+            )

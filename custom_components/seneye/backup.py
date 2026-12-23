@@ -183,14 +183,23 @@ async def async_load_snapshots(
         return await _async_load_snapshots_unlocked(hass)
 
 
-async def async_save_snapshot(hass: HomeAssistant, entry: Any) -> None:
+async def async_save_snapshot(
+    hass: HomeAssistant,
+    entry: Any,
+    *,
+    reset_range_tweaks: bool = False,
+) -> None:
     """Save (or refresh) one entry's settings snapshot.
 
     The snapshot's copy of the options carries the current
     tweaked user-limit values from the coordinator, so a
     restore brings the tweaks back with the preset. When the
     entry is not set up (no coordinator), the options are
-    saved as they stand.
+    saved as they stand. ``reset_range_tweaks`` is for an
+    options save that just switched preset: the coordinator
+    still holds the old preset's tweaks until the reload,
+    and serialising them under the new preset would
+    resurrect limits the switch was meant to reset.
     """
     # Build the snapshot inside the lock: concurrent saves
     # (two entries, or several number entities restoring
@@ -205,7 +214,9 @@ async def async_save_snapshot(hass: HomeAssistant, entry: Any) -> None:
         ) else {}
         coordinator = getattr(entry, "runtime_data", None)
         range_values = getattr(coordinator, "range_values", None)
-        if isinstance(range_values, dict):
+        if reset_range_tweaks:
+            options.pop(CONF_RANGE_TWEAKS, None)
+        elif isinstance(range_values, dict):
             tweaks = serialize_range_tweaks(
                 range_values,
                 validate_graph_ranges(options.get(CONF_GRAPH_RANGES)),

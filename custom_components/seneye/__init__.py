@@ -26,11 +26,13 @@ from .api import SeneyeClient
 from .backup import async_clear_snapshots, async_save_snapshot
 from .const import (
     CONF_EMAIL,
+    CONF_GRAPH_RANGES,
     CONF_PASSWORD,
     CONF_SPECTRUM,
     DOMAIN,
     REQUEST_TIMEOUT,
     SERVICE_CLEAR_SETTINGS_BACKUP,
+    validate_graph_ranges,
     validate_poll_interval,
     validate_spectrum,
 )
@@ -195,10 +197,19 @@ _RELOAD_OPTION_KEYS = frozenset({
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload only when an option that needs it changed."""
+    """Reload only when an option that needs it changed.
+
+    Every options save refreshes the settings-backup
+    snapshot first. Dashboard-only saves never reload, so
+    without this their snapshot copy stayed stale until the
+    next setup/tweak and a remove/re-add restored the old
+    dashboard picks; reload saves are covered too, in case
+    the reload itself then fails.
+    """
     coordinator = getattr(entry, "runtime_data", None)
     previous = getattr(coordinator, "options_snapshot", None)
     current = dict(entry.options)
+    changed: set[str] = set()
     if coordinator is not None and isinstance(previous, dict):
         changed = {
             key
@@ -206,6 +217,32 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
             if previous.get(key) != current.get(key)
         }
         coordinator.options_snapshot = current
+    # A preset switch resets tweaks (the unconfirmed/Reef
+    # pair is the same numbers, so confirming keeps them);
+    # the coordinator still holds the old preset's tweaks
+    # until the reload, so do not serialise them under the
+    # new preset.
+    reset_tweaks = False
+    if isinstance(previous, dict) and (
+        "graph_ranges" in changed
+        or "graph_ranges_confirmed" in changed
+    ):
+        old_preset = validate_graph_ranges(
+            previous.get(CONF_GRAPH_RANGES)
+        )
+        new_preset = validate_graph_ranges(
+            current.get(CONF_GRAPH_RANGES)
+        )
+        reset_tweaks = old_preset != new_preset and {
+            old_preset, new_preset
+        } != {"unconfirmed", "reef"}
+    try:
+        await async_save_snapshot(
+            hass, entry, reset_range_tweaks=reset_tweaks
+        )
+    except Exception:  # noqa: BLE001 - backup is best-effort
+        _LOGGER.warning("Could not save the Seneye settings backup")
+    if coordinator is not None and isinstance(previous, dict):
         if not (changed & _RELOAD_OPTION_KEYS):
             # Dashboard-only change: rebuild the dashboard,
             # entities and polling carry on untouched.

@@ -642,12 +642,26 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         async with self._write_lock:
             if (self.data or {}).get(device_id) is None:
                 raise SeneyeWriteError("Seneye device not found")
-            await self._async_refresh_after_write()
+            refreshed = await self._async_refresh_after_write()
             device = (self.data or {}).get(device_id)
             if device is None:
                 raise SeneyeWriteError("Seneye device not found")
             unknown = device.maintenance_active is None
             if device.maintenance_active == desired:
+                if not refreshed:
+                    # The cached state already matches, but
+                    # the refresh that would prove it is
+                    # current failed. Returning success here
+                    # would be a verified-looking no-op built
+                    # on stale data, and toggling would flip
+                    # it the wrong way: say it is unverified.
+                    raise SeneyeWriteError(
+                        "Seneye maintenance may already be "
+                        + ("on" if desired else "off")
+                        + ", but the refresh before the change "
+                        "failed, so that is unverified; "
+                        "nothing was changed"
+                    )
                 return MaintenanceState(
                     active=desired, ends=device.maintenance_ends
                 )
@@ -762,13 +776,12 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                     self._async_refresh_after_write()
                 ):
                     current = (self.data or {}).get(device_id)
+                    # Confirmation is the serial only: a good
+                    # unexpired slide already fitted (wrong_
+                    # slide False) is not proof this code's
+                    # slide activated — it may be the old one.
                     if current is not None and (
                         current.slide_serial == code.strip()
-                        or (
-                            current.wrong_slide is False
-                            and current.slide_expired() is False
-                            and isinstance(err, SeneyeWriteError)
-                        )
                     ):
                         _LOGGER.info(
                             "Seneye slide already active on "
@@ -795,17 +808,17 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                 self._notify_listeners()
             if await self._async_refresh_after_write():
                 current = (self.data or {}).get(device_id)
+                # Serial match only (the submitted code, or
+                # the serial Seneye's answer returned). An
+                # accepted answer with no serial plus a good
+                # slide on the poll confirms nothing: that
+                # good slide may be the old one.
                 if current is not None and (
                     current.slide_serial == code.strip()
                     or (
                         result.slide_serial
                         and current.slide_serial
                         == result.slide_serial
-                    )
-                    or (
-                        current.wrong_slide is False
-                        and current.slide_expired() is False
-                        and result.slide_serial is None
                     )
                 ):
                     result.confirmed = True

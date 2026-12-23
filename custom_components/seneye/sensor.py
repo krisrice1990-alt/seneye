@@ -25,7 +25,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .api import SLIDE_READINGS, SeneyeDevice
+from .api import SeneyeDevice
 from .const import (
     CONF_CONCENTRATION_UNIT,
     CONF_GRAPH_RANGES,
@@ -48,6 +48,7 @@ from .entity import (
     SeneyeEntity,
     async_add_discovered_entities,
     current_model_allows,
+    reading_is_available,
 )
 from .ranges import range_value, to_display
 from .web import spectrum_is_fresh
@@ -470,46 +471,12 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
 
     @property
     def available(self) -> bool:
-        device = self.device
-        reading = self._reading
-        if not super().available or device is None or reading is None:
-            return False
-        # Current-model gate: an entity created while the
-        # type was unknown (or before it changed) must not
-        # leak a metric this model does not have — Reef
-        # Light, Home/Pond PAR/PUR — even when a foreign
-        # payload carries that reading.
-        if not current_model_allows(
-            device.type_code, self.entity_description.key
-        ):
-            return False
-        if reading.curr is None:
-            return False
-        # A known disconnected / out-of-water monitor's payload is
-        # its last values, not live data: hide every reading.
-        # Only a known problem blocks a reading: an unreported
-        # flag is unknown on its own entity/attributes, and the
-        # reported reading itself is still real data.
-        if (
-            device.disconnected is True
-            or device.out_of_water is True
-        ):
-            return False
-        # Issue #1: last_experiment is the slide experiment time.
-        # When the slide expires it stops advancing, but a
-        # successful poll still carries current temperature/light
-        # (etc.) curr values. An old last_experiment must not hide
-        # those non-slide readings; their age attributes below
-        # disclose the experiment time instead of inventing
-        # freshness. pH/NH3 do come from that slide experiment, so
-        # they stay gated on a known slide problem and on a known
-        # stale experiment.
-        if self.entity_description.key in SLIDE_READINGS and (
-            device.slide_problem() is True
-            or device.is_stale() is True
-        ):
-            return False
-        return True
+        # Shared rule (entity.reading_is_available): the
+        # user-limit lines/settings tied to this reading
+        # follow exactly this availability.
+        return super().available and reading_is_available(
+            self.device, self.entity_description.key
+        )
 
     def _convert(self, value: float | None) -> float | None:
         """Convert only where the picked unit changes the number.
@@ -835,12 +802,12 @@ class SeneyeRangeSensor(SeneyeEntity, SensorEntity):
 
     @property
     def available(self) -> bool:
-        device = self.device
-        if not super().available or device is None:
-            return False
-        return (
-            self._reading_key is None
-            or self._reading_key in device.readings
+        # Follows the reading it belongs to, not just its
+        # presence: a disconnected/out-of-water tank (or a
+        # slide problem for pH/NH3) makes the line
+        # unavailable exactly like the reading.
+        return super().available and reading_is_available(
+            self.device, self._reading_key
         )
 
     @property

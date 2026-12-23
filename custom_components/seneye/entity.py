@@ -10,7 +10,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 import logging
 
-from .api import SeneyeDevice
+from .api import SLIDE_READINGS, SeneyeDevice
 from .const import DOMAIN, entry_identity
 
 _LOGGER = logging.getLogger(__name__)
@@ -49,6 +49,49 @@ def current_model_allows(
         return key not in ("par", "pur") and not (
             key or ""
         ).startswith("lux_light_")
+    return True
+
+
+def reading_is_available(
+    device: SeneyeDevice | None, key: str | None
+) -> bool:
+    """Whether a reading is currently available on this tank.
+
+    One rule for the reading sensor and everything tied to
+    it (user-limit line sensors and number settings follow
+    their reading, per the README): reported with a current
+    value, a metric this model actually has, monitor not
+    known disconnected/out of water, and for slide readings
+    (pH/NH3) no known slide problem or stale experiment.
+    Poll success and tank presence are the caller's
+    super().available check. A missing key (no reading
+    tied) follows the tank alone.
+    """
+    if device is None:
+        return False
+    if key is None:
+        return True
+    reading = device.readings.get(key)
+    if reading is None or reading.curr is None:
+        return False
+    if not current_model_allows(device.type_code, key):
+        return False
+    # A known disconnected / out-of-water monitor's payload
+    # is its last values, not live data. Only a known
+    # problem blocks: an unreported flag is unknown on its
+    # own entity, and the reported reading is still real.
+    if device.disconnected is True or device.out_of_water is True:
+        return False
+    # Issue #1: last_experiment is the slide experiment
+    # time. When the slide expires it stops advancing, but
+    # a successful poll still carries current non-slide
+    # values, so only slide readings gate on a known slide
+    # problem / stale experiment.
+    if key in SLIDE_READINGS and (
+        device.slide_problem() is True
+        or device.is_stale() is True
+    ):
+        return False
     return True
 
 

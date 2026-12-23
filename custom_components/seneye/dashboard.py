@@ -17,7 +17,13 @@ Take-control safe: the generated config carries a marker with a
 hash of what we generated. If the user edits the dashboard, the
 hash no longer matches and we never overwrite or delete it again.
 Picking "none" deletes the dashboard only while it is still
-exactly the one we generated.
+exactly the one we generated. The url_path carries only the
+first 8 characters of the entry id, so it proves nothing by
+itself: an empty dashboard there (no saved config, hence no
+marker) is repaired/deleted only when a creation-ownership
+record in HA storage ties that exact Lovelace item id to this
+entry's full id. Anything unproven is left alone and surfaced
+as a repair issue, never taken over.
 """
 
 from __future__ import annotations
@@ -2228,9 +2234,11 @@ async def _async_load_existing(existing):
 
     HA's Lovelace config objects require the ``force`` argument
     (HA itself calls ``async_load(False)``). A dashboard that
-    exists with no saved config yet (create succeeded, save was
-    interrupted) raises ConfigNotFound; that empty dashboard is
-    ours to repair or delete, not a stuck state.
+    exists with no saved config yet raises ConfigNotFound.
+    Empty proves nothing about who created it — it may be our
+    interrupted first save or a dashboard the user made at
+    this url_path — so callers must prove creation ownership
+    (see _async_ownership_proven) before repairing/deleting.
     """
     try:
         return await existing.async_load(False)
@@ -2287,17 +2295,226 @@ def _clear_edited_dashboard_issue(hass, entry) -> None:
         )
 
 
+# Creation-ownership records: {url_path: {entry_id, item_id}}.
+# Written when this integration creates a dashboard (and
+# opportunistically when a marker-proven managed config is
+# seen, migrating older installs), before the config save, so
+# an interrupted first save still proves the empty dashboard
+# is ours. The item id matters: if the user deletes our
+# dashboard and makes their own empty one at the same
+# url_path, the new item id differs and proof fails.
+_OWNERSHIP_STORAGE_KEY = f"{DOMAIN}.dashboard_ownership"
+_OWNERSHIP_STORE_DATA_KEY = f"{DOMAIN}_dashboard_ownership_store"
+_OWNERSHIP_LOCK_DATA_KEY = f"{DOMAIN}_dashboard_ownership_lock"
+
+
+def _ownership_store(hass):
+    store = hass.data.get(_OWNERSHIP_STORE_DATA_KEY)
+    if store is None:
+        from homeassistant.helpers.storage import Store
+
+        store = Store(hass, 1, _OWNERSHIP_STORAGE_KEY)
+        hass.data[_OWNERSHIP_STORE_DATA_KEY] = store
+    return store
+
+
+def _ownership_lock(hass) -> asyncio.Lock:
+    lock = hass.data.get(_OWNERSHIP_LOCK_DATA_KEY)
+    if lock is None:
+        lock = asyncio.Lock()
+        hass.data[_OWNERSHIP_LOCK_DATA_KEY] = lock
+    return lock
+
+
+async def _async_load_ownership(hass) -> dict:
+    """Validated ownership records, {} on any problem."""
+    try:
+        stored = await _ownership_store(hass).async_load()
+    except Exception:
+        _LOGGER.debug(
+            "Could not load Seneye dashboard ownership",
+            exc_info=True,
+        )
+        return {}
+    records = (
+        stored.get("dashboards")
+        if isinstance(stored, dict)
+        else None
+    )
+    if not isinstance(records, dict):
+        return {}
+    cleaned = {}
+    for url_path, record in records.items():
+        if not isinstance(url_path, str) or not isinstance(
+            record, dict
+        ):
+            continue
+        entry_id = record.get("entry_id")
+        item_id = record.get("item_id")
+        if isinstance(entry_id, str) and entry_id and (
+            isinstance(item_id, (str, int))
+            and not isinstance(item_id, bool)
+            and str(item_id)
+        ):
+            cleaned[url_path] = {
+                "entry_id": entry_id,
+                "item_id": str(item_id),
+            }
+    return cleaned
+
+
+async def _async_record_ownership(
+    hass, entry, url_path, item_id
+) -> None:
+    """Record that this entry created this Lovelace item.
+
+    Best-effort: a storage failure only means a later empty
+    dashboard cannot be proven ours and is left alone (the
+    safe failure), never that sensors break.
+    """
+    if item_id is None or not str(item_id):
+        return
+    record = {
+        "entry_id": str(entry.entry_id),
+        "item_id": str(item_id),
+    }
+    try:
+        async with _ownership_lock(hass):
+            records = await _async_load_ownership(hass)
+            if records.get(url_path) == record:
+                return
+            records[url_path] = record
+            await _ownership_store(hass).async_save(
+                {"dashboards": records}
+            )
+    except Exception:
+        _LOGGER.warning(
+            "Could not record Seneye dashboard ownership; "
+            "an empty dashboard at /%s will be left alone "
+            "rather than assumed ours",
+            url_path,
+        )
+
+
+async def _async_clear_ownership(hass, entry, url_path) -> None:
+    """Drop this entry's ownership record, best-effort."""
+    try:
+        async with _ownership_lock(hass):
+            records = await _async_load_ownership(hass)
+            record = records.get(url_path)
+            if record is None or record.get("entry_id") != str(
+                entry.entry_id
+            ):
+                return
+            del records[url_path]
+            await _ownership_store(hass).async_save(
+                {"dashboards": records}
+            )
+    except Exception:
+        _LOGGER.debug(
+            "Could not clear Seneye dashboard ownership",
+            exc_info=True,
+        )
+
+
+async def _async_ownership_proven(
+    hass, entry, url_path, item_id
+) -> bool:
+    """True only if storage proves this entry created this item."""
+    if item_id is None or not str(item_id):
+        return False
+    record = (await _async_load_ownership(hass)).get(url_path)
+    return bool(
+        record
+        and record.get("entry_id") == str(entry.entry_id)
+        and record.get("item_id") == str(item_id)
+    )
+
+
+async def _async_collection(hass):
+    """Loaded DashboardsCollection, or None."""
+    collection = _dashboards_collection(hass)
+    if collection is None:
+        return None
+    if not getattr(collection, "loaded", True):
+        await collection.async_load()
+    return collection
+
+
+def _collection_item(collection, url_path) -> dict | None:
+    if collection is None:
+        return None
+    for item in collection.async_items():
+        if isinstance(item, dict) and (
+            item.get("url_path") == url_path
+        ):
+            return item
+    return None
+
+
+def _surface_unproven_dashboard(hass, entry, url_path, surface):
+    _LOGGER.warning(
+        "A dashboard already exists at /%s and cannot be "
+        "proven to be the generated Seneye one for this "
+        "entry; leaving it alone. Dashboard options will "
+        "not apply to it. Delete it to get the generated "
+        "dashboard back.",
+        url_path,
+    )
+    if surface:
+        _surface_edited_dashboard(hass, entry, url_path)
+
+
 async def _async_delete_managed(
     hass, entry, dashboards, url_path, surface: bool = True
 ) -> bool:
     existing = dashboards.get(url_path)
     if existing is None:
+        # No dashboard object, but a collection item may
+        # still sit at this url_path. Only a proven-ours
+        # item is deleted; an unproven one is the user's.
+        collection = await _async_collection(hass)
+        if collection is None:
+            # Cannot tell whether an item still sits at
+            # this path; retry rather than clearing the
+            # ownership record that proves it is ours.
+            return False
+        item = _collection_item(collection, url_path)
+        if item is None:
+            await _async_clear_ownership(hass, entry, url_path)
+            _clear_edited_dashboard_issue(hass, entry)
+            return True
+        if not await _async_ownership_proven(
+            hass, entry, url_path, item.get("id")
+        ):
+            _surface_unproven_dashboard(
+                hass, entry, url_path, surface
+            )
+            return True
+        await collection.async_delete_item(item["id"])
+        await _async_clear_ownership(hass, entry, url_path)
         _clear_edited_dashboard_issue(hass, entry)
         return True
     config = await _async_load_existing(existing)
-    if config is not _CONFIG_NOT_FOUND and not _is_managed(
-        config, entry.entry_id
-    ):
+    if config is _CONFIG_NOT_FOUND:
+        # Empty dashboard: no marker to prove ownership.
+        # Delete only with a creation-ownership record for
+        # this exact item; otherwise it may be the user's
+        # own empty dashboard at a colliding url_path.
+        collection = await _async_collection(hass)
+        item = _collection_item(collection, url_path)
+        if item is None or not await _async_ownership_proven(
+            hass, entry, url_path, item.get("id")
+        ):
+            _surface_unproven_dashboard(
+                hass, entry, url_path, surface
+            )
+            return True
+        await collection.async_delete_item(item["id"])
+        await _async_clear_ownership(hass, entry, url_path)
+        _clear_edited_dashboard_issue(hass, entry)
+        return True
+    if not _is_managed(config, entry.entry_id):
         _LOGGER.warning(
             "Seneye dashboard at /%s is not ours or was edited; "
             "leaving it alone. Dashboard options will not "
@@ -2307,20 +2524,17 @@ async def _async_delete_managed(
         if surface:
             _surface_edited_dashboard(hass, entry, url_path)
         return True
-    collection = _dashboards_collection(hass)
+    collection = await _async_collection(hass)
     if collection is None:
         _LOGGER.warning(
             "Cannot remove Seneye dashboard: Lovelace dashboard "
             "collection not available"
         )
         return False
-    if not getattr(collection, "loaded", True):
-        await collection.async_load()
-    for item in collection.async_items():
-        if item.get("url_path") == url_path:
-            await collection.async_delete_item(item["id"])
-            _clear_edited_dashboard_issue(hass, entry)
-            return True
+    item = _collection_item(collection, url_path)
+    if item is not None:
+        await collection.async_delete_item(item["id"])
+        await _async_clear_ownership(hass, entry, url_path)
     _clear_edited_dashboard_issue(hass, entry)
     return True
 
@@ -2358,12 +2572,25 @@ async def async_sync_dashboard(hass, entry, coordinator) -> bool:
         existing = dashboards.get(url_path)
         if existing is not None:
             current = await _async_load_existing(existing)
-            if current == config:
-                _clear_edited_dashboard_issue(hass, entry)
-                return True
             if current is _CONFIG_NOT_FOUND:
-                # Dashboard exists but no config was ever saved
-                # (interrupted first save): repair it in place.
+                # Empty dashboard: repair only when a
+                # creation-ownership record proves this
+                # exact item is ours (interrupted first
+                # save). An unproven empty dashboard may be
+                # the user's own at a colliding url_path
+                # (only the entry id's first 8 chars): never
+                # overwrite it, surface the conflict.
+                collection = await _async_collection(hass)
+                item = _collection_item(collection, url_path)
+                if item is None or not (
+                    await _async_ownership_proven(
+                        hass, entry, url_path, item.get("id")
+                    )
+                ):
+                    _surface_unproven_dashboard(
+                        hass, entry, url_path, True
+                    )
+                    return True
                 await existing.async_save(config)
                 _LOGGER.debug(
                     "Repaired empty Seneye dashboard /%s (%s)",
@@ -2383,20 +2610,57 @@ async def async_sync_dashboard(hass, entry, coordinator) -> bool:
                 )
                 _surface_edited_dashboard(hass, entry, url_path)
                 return True
+            # Marker-proven ours: record creation ownership
+            # opportunistically (older installs predate the
+            # record) so a later empty state can be proven.
+            # Best-effort: never block the update on it.
+            try:
+                collection = await _async_collection(hass)
+                item = _collection_item(collection, url_path)
+                if item is not None:
+                    await _async_record_ownership(
+                        hass, entry, url_path, item.get("id")
+                    )
+            except Exception:
+                _LOGGER.debug(
+                    "Could not record Seneye dashboard "
+                    "ownership for /%s",
+                    url_path,
+                    exc_info=True,
+                )
+            if current == config:
+                _clear_edited_dashboard_issue(hass, entry)
+                return True
             await existing.async_save(config)
             _LOGGER.debug("Updated Seneye dashboard /%s (%s)", url_path, form)
             _clear_edited_dashboard_issue(hass, entry)
             return True
-        collection = _dashboards_collection(hass)
+        collection = await _async_collection(hass)
         if collection is None:
             _LOGGER.warning(
                 "Cannot create Seneye dashboard: Lovelace dashboard "
                 "collection not available on this Home Assistant"
             )
             return False
-        if not getattr(collection, "loaded", True):
-            await collection.async_load()
-        await collection.async_create_item(
+        item = _collection_item(collection, url_path)
+        if item is not None:
+            # A dashboard item exists at our url_path but no
+            # dashboard object is visible. Ours (created,
+            # not visible yet): retry. Unproven: conflict,
+            # never create over / take over the user's.
+            if await _async_ownership_proven(
+                hass, entry, url_path, item.get("id")
+            ):
+                _LOGGER.warning(
+                    "Seneye dashboard created but not visible "
+                    "yet; retrying"
+                )
+                return False
+            _surface_unproven_dashboard(
+                hass, entry, url_path, True
+            )
+            return True
+        created_item = await collection.async_create_item(
             {
                 "url_path": url_path,
                 "title": DASHBOARD_TITLE,
@@ -2404,6 +2668,20 @@ async def async_sync_dashboard(hass, entry, coordinator) -> bool:
                 "show_in_sidebar": True,
                 "require_admin": False,
             }
+        )
+        # Record ownership before saving the config, so an
+        # interrupted save leaves a provably-ours empty
+        # dashboard instead of an unproven one.
+        item_id = (
+            created_item.get("id")
+            if isinstance(created_item, dict)
+            else None
+        )
+        if item_id is None:
+            item = _collection_item(collection, url_path)
+            item_id = item.get("id") if item else None
+        await _async_record_ownership(
+            hass, entry, url_path, item_id
         )
         created = dashboards.get(url_path)
         if created is None:

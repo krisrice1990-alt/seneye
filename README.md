@@ -266,7 +266,8 @@ snapshot per account. Each snapshot holds that account's
 **email and password**, every option (dashboard, card look,
 readings, graphs, safety ranges), your **tweaked user-limit
 values**, the entry title and its identity. It is refreshed on
-every setup and whenever you tweak a user limit.
+every setup, every options save (dashboard-only picks
+included), and whenever you tweak a user limit.
 
 **Removing the integration entry does not delete the backup.**
 That is deliberate: add Seneye again and the setup offers
@@ -287,7 +288,7 @@ To delete backups, either:
 Both delete the snapshots for **all accounts**, not just one —
 there is no per-account clear. Run it after removing entries;
 while an entry is still set up, its snapshot is saved again on
-the next setup or user-limit tweak. Changing an entry's email in **Reconfigure**
+the next setup, options save, or user-limit tweak. Changing an entry's email in **Reconfigure**
 deletes the old account's snapshot automatically, and setup
 then saves a fresh one under the new email. Diagnostics never
 include snapshot contents (only how many accounts are saved
@@ -705,7 +706,11 @@ Good to know:
   clears on the next successful sync. To get the generated one
   back, delete your edited dashboard in **Settings →
   Dashboards**, then reload the integration or change a
-  dashboard option.
+  dashboard option. The same applies to a dashboard that
+  already exists at the generated dashboard's address but
+  cannot be proven to be the one this entry created —
+  including an empty one: it is left alone and surfaced,
+  never overwritten or deleted on a guess.
 
 ### Light spectrum (red/green/blue bars)
 
