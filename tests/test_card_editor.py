@@ -372,6 +372,34 @@ out.fallback = {
   config: fbEditor.events[fbEditor.events.length - 1]
     .detail.config,
 };
+// Compact card, all metrics ticked: every one shows,
+// light metrics included; a ticked metric with no entity
+// shows unavailable instead of vanishing.
+out.compactAll = (() => {
+  const keys = ["temperature","ph","nh3","nh4","o2","par",
+    "lux","kelvin","light"];
+  const entities = Object.fromEntries(
+    keys.map((k) => [k, `sensor.reef_${k}`]));
+  const c = document.createElement("seneye-compact-card");
+  c.setConfig({ type: "custom:seneye-compact-card",
+    readings: keys, entities });
+  c.hass = hass;
+  const html = c.shadowRoot.innerHTML;
+  const missing = document.createElement("seneye-compact-card");
+  missing.setConfig({ type: "custom:seneye-compact-card",
+    readings: ["temperature", "par"],
+    entities: { temperature: "sensor.reef_temperature" } });
+  missing.hass = hass;
+  const missingHtml = missing.shadowRoot.innerHTML;
+  return {
+    items: (html.match(/class="strip-item/g) || []).length,
+    keys: keys.filter((k) => html.includes(`data-key="${k}"`)),
+    missingItems:
+      (missingHtml.match(/class="strip-item/g) || []).length,
+    missingUnavailable: missingHtml.includes("unavailable") &&
+      missingHtml.includes('data-key="par"'),
+  };
+})();
 console.log(JSON.stringify(out));
 """
 
@@ -446,7 +474,9 @@ class CardEditorTests(unittest.TestCase):
             "seneye-status-card": {"status", "slide_days_left",
                                    "slide_expired",
                                    "maintenance_switch"},
-            "seneye-compact-card": {"temperature", "ph", "status"},
+            "seneye-compact-card": {"temperature", "ph", "status",
+                                    "nh4", "o2", "par", "lux",
+                                    "kelvin", "light"},
             "seneye-graph-card": {"temperature", "par",
                                   "o2_safe_min"},
         }
@@ -571,6 +601,13 @@ class CardEditorTests(unittest.TestCase):
             self.out["existing"]["ph"], "sensor.reef_ph")
     def test_demo_does_not_hide_real_entities(self):
         self.assertTrue(self.out["demoReal"])
+
+    def test_compact_all_metrics_show(self):
+        compact = self.out["compactAll"]
+        self.assertEqual(compact["items"], 9)
+        self.assertEqual(len(compact["keys"]), 9)
+        self.assertEqual(compact["missingItems"], 2)
+        self.assertTrue(compact["missingUnavailable"])
 
     def test_spectrum_graphs(self):
         spec = self.out["spectrum"]

@@ -156,7 +156,7 @@ const EDITOR_ENTITY_GROUPS = {
   readings: ["water", "light", "ranges"],
   light: ["light"],
   status: ["status"],
-  compact: ["water", "ranges", "status"],
+  compact: ["water", "light", "ranges", "status"],
   graph: ["water", "light", "ranges"],
 };
 const ALL_ENTITY_FIELDS = Object.values(ENTITY_FIELDS).flat();
@@ -274,7 +274,7 @@ const I18N = {
     more_info: "More info", connected: "Connected",
     disconnected: "Disconnected", out_of_water: "Out of water",
     wrong_slide: "Wrong slide", slide_expired: "Slide expired",
-    stale_readings: "Stale readings" },
+    stale_readings: "Stale readings", unavailable: "unavailable" },
   es: { temperature: "Temperatura", nh3: "Amoníaco NH3",
     nh4: "Amonio NH4", o2: "Oxígeno O2", light: "Luz",
     reef: "Arrecife", freshwater: "Agua dulce", pond: "Estanque",
@@ -1019,7 +1019,14 @@ class SeneyeBaseCard extends HTMLElement {
     const showProblems = ["full", "status"].includes(kind);
     const strip = kind === "compact" ? tileRows.map(([key]) => {
       const state = this._state(key);
-      if (!state) return "";
+      // A ticked metric with no entity/state must still
+      // show, as unavailable — never silently vanish
+      // (tester ticked all metrics, light ones missing).
+      if (!state) return `<button class="strip-item unavailable"
+          data-key="${key}" aria-label="${esc(this._title(key))} ${esc(this._t("unavailable"))}">
+        <span class="strip-title">${esc(this._title(key))}</span>
+        <span class="strip-value">${esc(this._t("unavailable"))}</span>
+      </button>`;
       return `<button class="strip-item ${this._judge(key, state.value)}"
           data-key="${key}" aria-label="${esc(this._title(key))}">
         <span class="strip-title">${esc(this._title(key))}</span>
@@ -1148,6 +1155,8 @@ class SeneyeBaseCard extends HTMLElement {
       .strip-item.bad { border-color: rgba(239,83,80,.8);
         background: rgba(219,68,55,.13); }
       .strip-item.selected { outline: 3px solid var(--accent); }
+      .strip-item.unavailable { opacity: .6; }
+      .strip-item.unavailable .strip-value { font-size: .85rem; }
       .strip-title { font-size: .72rem; font-weight: 700; opacity: .72;
         text-transform: uppercase; letter-spacing: .06em; }
       .strip-value { font-size: 1.15rem; font-weight: 800; }
