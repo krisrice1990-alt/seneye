@@ -85,7 +85,7 @@ One device per tank, with the readings your model reports:
 | Kelvin | K (colour temperature) — only when the tank reports it |
 | PAR light red / green / blue, or Lux light red / green / blue | Spectrum %, from seneye.me, named for the widget that supplied it (neutral "Light red/green/blue" while no current point); see RAW Spectrum below |
 | RAW Spectrum (PAR) / RAW Spectrum (Lux) | B/G/R curve picture (image entity), from seneye.me, titled by its source widget; neutral "RAW Spectrum" while no current point |
-| Lux light red / green / blue + RAW Spectrum (Lux) | Separate Lux-widget spectrum % and curve, only when seneye.me exposes both PAR and Lux widgets for the tank |
+| Lux light red / green / blue + RAW Spectrum (Lux) | Separate Lux-widget spectrum % and curve, only when seneye.me exposes both PAR and Lux widgets for the tank; kept for hand-made dashboards — the cards/dashboard show the one PAR spectrum graph |
 | Status | Connected / Disconnected / unknown when Seneye does not report it, with slide and status attributes |
 | Slide expires / Slide serial / Last reading | Diagnostic; unknown when Seneye does not report them |
 | Slide days left | Diagnostic; whole days rounded up, with exact days and source in attributes; unknown when Seneye reports neither expiry nor days left |
@@ -349,12 +349,13 @@ hand. There are six, all sharing the same look settings:
 - **Seneye card** — everything in one card: tank name and
   status, out-of-range alert strip, big reading tiles coloured
   green/red against your confirmed user limits, the light row
-  (PAR/Lux/Kelvin), RAW Spectrum (PAR) and RAW Spectrum (Lux) curves drawn in-card,
+  (PAR/Lux/Kelvin), one RAW Spectrum curve drawn in-card
+  (PAR when the tank reports it, otherwise Lux),
   slide life, problem pills, and buttons for Maintenance and
   Activate slide (activate asks first).
 - **Seneye readings card** — reading tiles only.
-- **Seneye light card** — PAR/Lux/Kelvin/Light tiles with both
-  spectrum curves.
+- **Seneye light card** — PAR/Lux/Kelvin/Light tiles with the
+  one spectrum curve.
 - **Seneye status card** — status, slide life (days and expiry
   date; expired slides say by how many days), problem pills
   and the buttons. It never duplicates the out-of-range
@@ -402,7 +403,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.17**) so a stale cached card file
+version (**Seneye cards v0.5.18**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -497,12 +498,12 @@ changed under it. Tiles is the default
 look; Rings/Gauges are opt-in.
 
 **Card shows Configuration error / "Custom element doesn't
-exist"?** Update to v0.5.17 or newer, restart Home Assistant,
+exist"?** Update to v0.5.18 or newer, restart Home Assistant,
 then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.17` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.18` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -767,11 +768,14 @@ posts your login anywhere except Seneye's own hosts. You get:
   **Spectrum graphs** tick (or `show_spectrum: false` in
   YAML).
 - When the seneye.me board exposes **both** PAR and Lux
-  widgets, each widget's curve shows once, with separate
-  **Lux light red / green / blue** sensors for the Lux widget.
-  If only one widget exists, only that one spectrum is shown
-  and no duplicate copy is made. A Reef can show both; a Home
-  or Pond shows the RAW Spectrum (Lux) only.
+  widgets, only **one** spectrum graph is shown — the PAR
+  one on a Reef, since both widgets report the same B/G/R
+  percentages. A Home or Pond (Lux only) shows the RAW
+  Spectrum (Lux). Both sensor sets stay available either
+  way: the separate **Lux light red / green / blue** sensors
+  and the RAW Spectrum (Lux) picture entity remain for
+  hand-made dashboards, so nothing already on a dashboard
+  breaks.
 
 **PAR vs Lux, honestly:** they are different weightings of
 light, not two names for one number. PAR
@@ -839,17 +843,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.17 release** — use
+import links below are pinned to the **v0.5.18 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.17%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.18%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.17/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.18/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temperature

@@ -105,7 +105,7 @@ class DiagnosticsCredentialsTruthTests(unittest.TestCase):
 
     def test_credentials_text_config_entry_only(self):
         payload = diagnostics.build_diagnostics_payload(
-            integration_version="0.5.17",
+            integration_version="0.5.18",
             home_assistant_version=None,
             config_data={"email": "a@b.example", "password": "hunter2"},
             config_options={},
@@ -125,7 +125,7 @@ class DiagnosticsCredentialsTruthTests(unittest.TestCase):
 class DiagnosticsRangeTweaksTests(unittest.TestCase):
     def test_range_tweaks_summarized_without_device_ids(self):
         payload = diagnostics.build_diagnostics_payload(
-            integration_version="0.5.17",
+            integration_version="0.5.18",
             home_assistant_version=None,
             config_data={"email": "a@b.example", "password": "hunter2"},
             config_options={

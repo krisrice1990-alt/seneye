@@ -978,6 +978,50 @@ out.cardMinors = (() => {
   }
   homeDistinct.hass = { language: "en", states: hdStates };
   const hdHtml = homeDistinct.shadowRoot.innerHTML;
+  // Both widgets with identical B/G/R: one spectrum graph,
+  // the PAR one; the Lux copy is not drawn again.
+  const both = document.createElement("seneye-light-card");
+  both.setConfig({ type: "custom:seneye-light-card",
+    model: "reef",
+    entities: { light_red: "sensor.b_light_red",
+      light_green: "sensor.b_light_green",
+      light_blue: "sensor.b_light_blue",
+      lux_light_red: "sensor.b_lux_light_red",
+      lux_light_green: "sensor.b_lux_light_green",
+      lux_light_blue: "sensor.b_lux_light_blue" } });
+  const bothStates = {};
+  for (const [key, v] of [["light_red", "62"],
+      ["light_green", "100"], ["light_blue", "85"]]) {
+    bothStates[`sensor.b_${key}`] = { state: v,
+      attributes: { widget: "par" } };
+  }
+  for (const [key, v] of [["lux_light_red", "62"],
+      ["lux_light_green", "100"], ["lux_light_blue", "85"]]) {
+    bothStates[`sensor.b_${key}`] = { state: v,
+      attributes: { widget: "lux" } };
+  }
+  both.hass = { language: "en", states: bothStates };
+  const bothHtml = both.shadowRoot.innerHTML;
+  // Primary with no data but distinct Lux reporting: the
+  // Lux graph is the one shown.
+  const luxDistinct = document.createElement(
+    "seneye-light-card");
+  luxDistinct.setConfig({ type: "custom:seneye-light-card",
+    model: "reef",
+    entities: { light_red: "sensor.b_light_red",
+      light_green: "sensor.b_light_green",
+      light_blue: "sensor.b_light_blue",
+      lux_light_red: "sensor.b_lux_light_red",
+      lux_light_green: "sensor.b_lux_light_green",
+      lux_light_blue: "sensor.b_lux_light_blue" } });
+  const ldStates = { ...bothStates };
+  for (const key of ["light_red", "light_green",
+      "light_blue"]) {
+    ldStates[`sensor.b_${key}`] = { state: "unavailable",
+      attributes: {} };
+  }
+  luxDistinct.hass = { language: "en", states: ldStates };
+  const ldHtml = luxDistinct.shadowRoot.innerHTML;
   return {
     mixedNeutralTitle:
       mixedHtml.includes("<figcaption>RAW Spectrum"),
@@ -990,6 +1034,14 @@ out.cardMinors = (() => {
       (dupHtml.match(/data-key="temperature"/g) || []).length,
     homePrimaryBars: hdHtml.includes("R 20%") &&
       hdHtml.includes("RAW Spectrum (Lux)"),
+    bothOneGraph:
+      (bothHtml.match(/class="spectrum-curve"/g) || [])
+        .length === 1,
+    bothParShown: bothHtml.includes("RAW Spectrum (PAR)"),
+    bothLuxHidden: !bothHtml.includes("RAW Spectrum (Lux)"),
+    luxDistinctShown: ldHtml.includes("RAW Spectrum (Lux)")
+      && (ldHtml.match(/class="spectrum-curve"/g) || [])
+        .length === 1,
   };
 })();
 // Compact strip by model: Reef drops ticked Light, Home
@@ -2285,7 +2337,9 @@ class CardEditorTests(unittest.TestCase):
         minors = self.out["cardMinors"]
         for key in ("mixedNeutralTitle", "mixedNote",
                     "mixedNoParTitle", "mixedDifferentTimes",
-                    "homePrimaryBars"):
+                    "homePrimaryBars", "bothOneGraph",
+                    "bothParShown", "bothLuxHidden",
+                    "luxDistinctShown"):
             self.assertTrue(minors[key], key)
         self.assertEqual(minors["duplicateTiles"], 1)
 

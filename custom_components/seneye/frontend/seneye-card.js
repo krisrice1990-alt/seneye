@@ -238,7 +238,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.17";
+const SENEYE_CARD_VERSION = "0.5.18";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -1831,12 +1831,14 @@ class SeneyeBaseCard extends HTMLElement {
       spectrumCaption(rgb));
   }
 
-  // Which spectrum graphs this tank gets, titled by source
-  // widget. Reef/unknown: the primary spectrum plus the
-  // distinct Lux spectrum when both widgets supplied data;
-  // a Lux-only primary is the one Lux graph, never duplicated
-  // by stale lux_light_* entities. Home/Pond: Lux only — a
-  // PAR-widget point is never shown for them.
+  // Which spectrum graph this tank gets, titled by source
+  // widget. One graph only: when both widgets supplied data
+  // the PAR spectrum is shown and the identical Lux copy is
+  // not drawn again (the lux_light_* sensors stay for
+  // dashboards that use them). A Lux-only tank keeps its Lux
+  // graph; an unknown/mixed primary keeps the neutral title.
+  // Home/Pond: Lux only — a PAR-widget point is never shown
+  // for them.
   _spectrumGraphs() {
     const model = this._model();
     const presentStates = (prefix) => ["red", "green", "blue"]
@@ -1865,11 +1867,16 @@ class SeneyeBaseCard extends HTMLElement {
       }
       return this._spectrum(prefix);
     }
-    const primary = this._spectrum("light_");
-    const primaryWidgets = widgetsOf("light_");
-    if (primaryWidgets.length === 1 &&
-        primaryWidgets[0] === "lux") return primary;
-    return primary + this._spectrum("lux_light_");
+    // Primary (PAR on a Reef) wins when it has data; the
+    // distinct Lux graph only shows when the primary has
+    // none, so the same B/G/R values never draw twice.
+    if (presentStates("light_").length) {
+      return this._spectrum("light_");
+    }
+    if (presentStates("lux_light_").length) {
+      return this._spectrum("lux_light_");
+    }
+    return this._spectrum("light_");
   }
 
 

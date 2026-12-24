@@ -2424,8 +2424,8 @@ class DashboardTests(unittest.TestCase):
             manifest["dependencies"], ["frontend", "http"]
         )
         self.assertEqual(manifest["after_dependencies"], ["lovelace"])
-        self.assertEqual(manifest["version"], "0.5.17")
-        self.assertEqual(const.VERSION, "0.5.17")
+        self.assertEqual(manifest["version"], "0.5.18")
+        self.assertEqual(const.VERSION, "0.5.18")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -2471,7 +2471,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.17",
+            "/seneye-card/seneye-card.js?v=0.5.18",
         )
 
         registered = []
@@ -2524,13 +2524,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(registered[0].url_path, "/seneye-card")
         self.assertTrue(registered[0].path.endswith("frontend"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.17"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.18"]
         )
         # Lovelace module resource created for dashboards.
         self.assertEqual(
             resources.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.17"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.18"}],
         )
         # Second call: static path once per run, no duplicate
         # resource (extra-JS stub appends; real HA dedupes).
@@ -2556,11 +2556,11 @@ class DashboardTests(unittest.TestCase):
             {"id": "c", "res_type": "module",
              "url": "/hacsfiles/other/other.js"},
             {"id": "d", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.17"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.18"},
             {"id": "e", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.17"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.18"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.17"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.18"},
             {"id": "g", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=custom"},
         ])
@@ -2583,7 +2583,7 @@ class DashboardTests(unittest.TestCase):
             {"id": "a", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=0.5.1"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.17"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.18"},
         ])
         hass2b.data["lovelace"] = _Lovelace(different)
         self.assertTrue(
@@ -2593,7 +2593,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             different.updated,
             [("a", {"res_type": "module",
-                    "url": "/seneye-card/seneye-card.js?v=0.5.17"})],
+                    "url": "/seneye-card/seneye-card.js?v=0.5.18"})],
         )
         self.assertEqual(different.deleted, [])
 
@@ -3396,7 +3396,8 @@ class DashboardTests(unittest.TestCase):
         # Group 8A: spectrum once by default. Card forms draw
         # bars in-card; no duplicate picture or RGB history
         # below. Big spectrum opts into the extra picture +
-        # RGB history presentation, once per widget.
+        # RGB history presentation, one spectrum only (PAR
+        # preferred; the Lux copy is not drawn again).
         devices = self._full_devices()[:1]
         entities = devices[0]["entities"]
         for key in dashboard_mod.LUX_SPECTRUM_KEYS:
@@ -3425,7 +3426,8 @@ class DashboardTests(unittest.TestCase):
                 "light_red" in c["entities"]
                 and "lux_light_red" in c["entities"]
                 for c in custom), form)
-            # Big spectrum: extra presentation once each.
+            # Big spectrum: extra presentation once, for the
+            # primary spectrum only — no duplicate Lux graph.
             config = dashboard_mod.build_dashboard_config(
                 form, "entry-1", devices,
                 self._settings(
@@ -3437,13 +3439,18 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(
                 text.count("image.reef_spectrum_curve"), 1)
             self.assertEqual(
-                text.count("image.reef_lux_spectrum_curve"), 1)
+                text.count("image.reef_lux_spectrum_curve"), 0)
             titles = [
                 c.get("title") for c in cards
                 if c["type"] == "history-graph"
             ]
             self.assertEqual(titles.count("RAW Spectrum RGB"), 1)
-            self.assertEqual(titles.count("RAW Spectrum (Lux) RGB"), 1)
+            self.assertEqual(titles.count("RAW Spectrum (Lux) RGB"), 0)
+            # Sensors/entities unchanged: the Lux set is
+            # still there for hand-made dashboards.
+            self.assertIn("lux_spectrum_curve", entities)
+            for key in dashboard_mod.LUX_SPECTRUM_KEYS:
+                self.assertIn(key, entities)
         # Spectrum unticked: no in-card bars, no extra, even
         # with Big spectrum on.
         shown = [
@@ -5897,15 +5904,17 @@ class SpectrumTests(unittest.TestCase):
             entities[key] = f"sensor.reef_{key}"
         config = dashboard_mod.build_dashboard_config(
             "seneye", "entry-1",
-            [{"name": "Reef", "entities": entities}],
+            [{"name": "Reef", "entities": entities,
+              "spectrum_source": "par"}],
         )
         cards = config["views"][0]["cards"]
         titles = [
             c.get("title") or c.get("name") for c in cards
         ]
-        # Each widget's curve picture once in the big-
-        # spectrum stack near the top, under the same
-        # spectrum tick; each RGB history once.
+        # One spectrum only in the big-spectrum stack near
+        # the top, under the same spectrum tick: the primary
+        # curve picture and its RGB history, no duplicate
+        # Lux graph even though both widgets supplied data.
         stack = next(
             c for c in cards if c["type"] == "vertical-stack"
             and any(
@@ -5918,10 +5927,33 @@ class SpectrumTests(unittest.TestCase):
                 sub.get("name") for sub in stack["cards"]
                 if sub["type"] == "picture-entity"
             ],
-            ["RAW Spectrum", "RAW Spectrum (Lux)"],
+            ["RAW Spectrum (PAR)"],
         )
-        self.assertEqual(titles.count("RAW Spectrum RGB"), 1)
+        self.assertEqual(
+            titles.count("RAW Spectrum (PAR) RGB"), 1)
+        self.assertEqual(titles.count("RAW Spectrum (Lux) RGB"), 0)
+        # Both sensor sets remain available.
+        for key in dashboard_mod.LUX_SPECTRUM_KEYS:
+            self.assertIn(key, entities)
+        self.assertIn("lux_spectrum_curve", entities)
+        # Lux-only (no primary spectrum entities): the Lux
+        # graph is the one shown.
+        lux_only = {
+            key: value for key, value in entities.items()
+            if key not in dashboard_mod.SPECTRUM_KEYS
+            and key != "spectrum_curve"
+        }
+        config = dashboard_mod.build_dashboard_config(
+            "seneye", "entry-1",
+            [{"name": "Reef", "entities": lux_only}],
+        )
+        cards = config["views"][0]["cards"]
+        titles = [
+            c.get("title") or c.get("name") for c in cards
+        ]
         self.assertEqual(titles.count("RAW Spectrum (Lux) RGB"), 1)
+        self.assertEqual(titles.count("RAW Spectrum RGB"), 0)
+        self.assertIn("image.reef_lux_spectrum", str(cards))
         # Spectrum tick off hides Lux cards too.
         settings = dashboard_mod.DashboardSettings.from_options(
             {

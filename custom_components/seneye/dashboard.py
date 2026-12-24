@@ -672,12 +672,16 @@ def _spectrum_note_card(device: dict) -> dict:
 def _spectrum_cards(
     device: dict, settings: DashboardSettings
 ) -> list[dict]:
-    """Built-in spectrum presentation, once per widget.
+    """Built-in spectrum presentation, one graph only.
 
     Big spectrum (default on) is the full presentation:
-    curve picture + B/G/R tiles + RGB history, once per
-    widget (PAR and Lux each once when both widgets
-    supplied data; Home/Pond Lux only). With it off, the
+    curve picture + B/G/R tiles + RGB history for the one
+    shown spectrum (PAR preferred when both widgets
+    supplied data, Lux when that is all the tank reports;
+    Home/Pond Lux only). The other widget's sensors and
+    picture entity stay available for hand-made dashboards;
+    only the duplicate generated section is dropped. With
+    it off, the
     curve picture only. If a widget has B/G/R sensors but
     no curve picture entity yet, its RGB history is the
     sole presentation instead of nothing. The shipped-card
@@ -710,10 +714,18 @@ def _spectrum_cards(
             if not key.startswith("lux_light_")
             and key != "lux_spectrum_curve"
         }
-    widgets = [
-        (title, "spectrum_curve", SPECTRUM_KEYS),
-        ("RAW Spectrum (Lux)", "lux_spectrum_curve", LUX_SPECTRUM_KEYS),
-    ]
+    # One spectrum section: the primary (PAR on a Reef) when
+    # its picture/sensors exist, else the distinct Lux set.
+    # Both sensor sets stay created either way.
+    if "spectrum_curve" in entities or any(
+        key in entities for key in SPECTRUM_KEYS
+    ):
+        widgets = [(title, "spectrum_curve", SPECTRUM_KEYS)]
+    else:
+        widgets = [
+            ("RAW Spectrum (Lux)", "lux_spectrum_curve",
+             LUX_SPECTRUM_KEYS)
+        ]
     cards: list[dict] = []
     if settings.big_spectrum:
         stack: list[dict] = []
