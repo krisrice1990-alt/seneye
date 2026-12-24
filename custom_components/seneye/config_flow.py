@@ -156,7 +156,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # Optional hand-mapped heater pieces (no climate entity):
 # switch / probe / target / alarm picks beside the climate
-# pick in Card look. All read-only, empty = not shown.
+# pick in Card look. Empty = not shown.
 _HEATER_PIECES = (
     (CONF_DASHBOARD_HEATER_SWITCH_ENTITY,
      validate_dashboard_heater_switch_entity,

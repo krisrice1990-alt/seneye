@@ -138,8 +138,17 @@ function chips(html) {
   for (const channel of ["red", "green", "blue"]) {
     delete noSpectrum[`light_${channel}`];
   }
+  // No spectrum entities picked AND none exist in HA:
+  // discovery finds nothing, no dead chip. (Picked-less
+  // but existing spectrum sensors are discovered instead
+  // — see test_v0523_card_options.)
+  const noSpectrumStates = { ...reefStates };
+  for (const channel of ["red", "green", "blue"]) {
+    delete noSpectrumStates[`sensor.tank_light_${channel}`];
+  }
   out.noSpectrumHtml = await graphCard(
-    { model: "reef", entities: noSpectrum }, reefStates);
+    { model: "reef", entities: noSpectrum },
+    noSpectrumStates);
   // Lux-only set (distinct lux_light_* entities, Lux widget).
   out.luxHtml = await graphCard(
     { model: "home", reading: "raw",

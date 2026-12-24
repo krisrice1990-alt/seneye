@@ -101,7 +101,7 @@
  *                               shown disabled with the reason,
  *                               never toggled on spec)
  *   feed_label: Feed                 (optional)
- *   heater_entity: climate.heater    (optional read-only heater
+ *   heater_entity: climate.heater    (optional heater
  *                               controller row on the full /
  *                               readings / compact cards,
  *                               below the tiles/strip and
@@ -109,15 +109,19 @@
  *                               only a climate entity —
  *                               anything else is shown
  *                               disabled with the reason and
- *                               is never controlled. Strictly
- *                               read-only: no service calls
- *                               to it at all, its own
- *                               safeties/settings stay in the
- *                               device, and tapping the row
- *                               only opens its more-info. An
- *                               alarm/fault the climate entity
- *                               itself exposes is shown as a
- *                               plain warning on the row)
+ *                               is never controlled. Mode
+ *                               (Heat/Pause/Off) and target
+ *                               steppers forward to that
+ *                               entity through your existing
+ *                               heater setup; the
+ *                               controller's own safeties
+ *                               stay in the controller.
+ *                               Turning off asks first.
+ *                               Tapping the row outside the
+ *                               controls opens its more-info.
+ *                               An alarm/fault the climate
+ *                               entity itself exposes is
+ *                               shown as a plain warning)
  *   heater_switch_entity: switch.heater   (hand-mapped
  *   heater_probe_entity: sensor.probe     heater pieces,
  *   heater_target_entity: number.target   used only when
@@ -127,10 +131,19 @@
  *                               On/Off, probe + target
  *                               temperatures, alarm on =
  *                               Heater alarm warning.
- *                               Same strictly read-only
- *                               rules; nothing is ever
- *                               toggled or set)
+ *                               Switch On/Off (off asks
+ *                               first) and a number target
+ *                               stepper forward to those
+ *                               pieces; a sensor target,
+ *                               probe and alarm are display
+ *                               only)
  *   show_buttons: true               (maintenance/activate/feed)
+ *   hide_header: false               (hide name/photo/status
+ *                               header row, all cards)
+ *   hide_top_border: false           (hide accent top border)
+ *   hide_buttons: false              (hide maintenance/
+ *                               activate/feed buttons;
+ *                               same as show_buttons: false)
  *   language: en|auto|es|fr|de|it|pt|nl|pl|ja|zh
  *                                     (default en; auto = HA language,
  *                                      English fallback)
@@ -297,7 +310,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.22";
+const SENEYE_CARD_VERSION = "0.5.23";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -343,8 +356,8 @@ const FEED_SERVICES = {
 };
 const FEED_DOMAINS = Object.keys(FEED_SERVICES);
 // Hand-mapped heater pieces (no climate entity): config key,
-// editor label, accepted domains. Read-only like the climate
-// pick; the climate pick wins when both are set.
+// editor label, accepted domains. The climate pick wins
+// when both are set.
 const HEATER_PIECE_FIELDS = [
   ["heater_switch_entity",
     "Heater switch entity (optional, hand-mapped)",
@@ -640,6 +653,8 @@ const I18N = {
     heater_off: "Off", heater_on: "On", paused: "Paused", probe: "probe",
     target: "target", vs_seneye: "vs Seneye",
     heater_alarm: "Heater alarm",
+    hide_header: "Hide header", hide_top_border: "Hide top border", hide_buttons: "Hide buttons", parameter: "Parameter",
+    heat: "Heat", pause: "Pause", turn_heater_off: "Turn heater off?", confirm: "Confirm", cancel: "Cancel", decrease_target: "Decrease heater target", increase_target: "Increase heater target",
     accent_theme: "Use HA theme" },
   es: { unknown: "desconocido", unavailable: "no disponible", light_spectrum: "RAW Spectrum", no_spectrum_data: "Aún no hay datos de espectro", temperature: "Temperatura", nh3: "Amoníaco NH3",
     nh4: "Amonio NH4", o2: "Oxígeno O2", light: "Luz",
@@ -663,6 +678,8 @@ const I18N = {
     paused: "Pausado", probe: "sonda", target: "objetivo",
     vs_seneye: "frente a Seneye",
     heater_alarm: "Alarma del calentador",
+    hide_header: "Ocultar encabezado", hide_top_border: "Ocultar borde superior", hide_buttons: "Ocultar botones", parameter: "Parámetro",
+    heat: "Calentar", pause: "Pausar", turn_heater_off: "¿Apagar el calentador?", confirm: "Confirmar", cancel: "Cancelar", decrease_target: "Reducir objetivo del calentador", increase_target: "Aumentar objetivo del calentador",
     accent_theme: "Usar tema de HA" },
   fr: { unknown: "inconnu", unavailable: "indisponible", light_spectrum: "RAW Spectrum", no_spectrum_data: "Pas encore de données de spectre", temperature: "Température", nh3: "Ammoniac NH3",
     nh4: "Ammonium NH4", o2: "Oxygène O2", light: "Lumière",
@@ -686,6 +703,8 @@ const I18N = {
     paused: "En pause", probe: "sonde", target: "consigne",
     vs_seneye: "par rapport à Seneye",
     heater_alarm: "Alarme du chauffage",
+    hide_header: "Masquer l'en-tête", hide_top_border: "Masquer la bordure supérieure", hide_buttons: "Masquer les boutons", parameter: "Paramètre",
+    heat: "Chauffer", pause: "Pause", turn_heater_off: "Arrêter le chauffage ?", confirm: "Confirmer", cancel: "Annuler", decrease_target: "Diminuer la consigne du chauffage", increase_target: "Augmenter la consigne du chauffage",
     accent_theme: "Utiliser le thème HA" },
   de: { unknown: "unbekannt", unavailable: "nicht verfügbar", light_spectrum: "RAW Spectrum", no_spectrum_data: "Noch keine Spektrumdaten", temperature: "Temperatur", nh3: "Ammoniak NH3",
     nh4: "Ammonium NH4", o2: "Sauerstoff O2", light: "Licht",
@@ -710,6 +729,8 @@ const I18N = {
     paused: "Pausiert", probe: "Sonde", target: "Ziel",
     vs_seneye: "gegenüber Seneye",
     heater_alarm: "Heizungsalarm",
+    hide_header: "Kopfzeile ausblenden", hide_top_border: "Oberer Rand ausblenden", hide_buttons: "Schaltflächen ausblenden", parameter: "Parameter",
+    heat: "Heizen", pause: "Pausieren", turn_heater_off: "Heizung ausschalten?", confirm: "Bestätigen", cancel: "Abbrechen", decrease_target: "Heizungsziel senken", increase_target: "Heizungsziel erhöhen",
     accent_theme: "HA-Design verwenden" },
   it: { unknown: "sconosciuto", unavailable: "non disponibile", light_spectrum: "RAW Spectrum", no_spectrum_data: "Nessun dato spettrale ancora", temperature: "Temperatura", nh3: "Ammoniaca NH3",
     nh4: "Ammonio NH4", o2: "Ossigeno O2", light: "Luce",
@@ -734,6 +755,8 @@ const I18N = {
     heater_off: "Spento", heater_on: "Acceso", paused: "In pausa", probe: "sonda",
     target: "obiettivo", vs_seneye: "rispetto a Seneye",
     heater_alarm: "Allarme riscaldatore",
+    hide_header: "Nascondi intestazione", hide_top_border: "Nascondi bordo superiore", hide_buttons: "Nascondi pulsanti", parameter: "Parametro",
+    heat: "Riscalda", pause: "Pausa", turn_heater_off: "Spegnere il riscaldatore?", confirm: "Conferma", cancel: "Annulla", decrease_target: "Riduci obiettivo riscaldatore", increase_target: "Aumenta obiettivo riscaldatore",
     accent_theme: "Usa tema HA" },
   pt: { unknown: "desconhecido", unavailable: "indisponível", light_spectrum: "RAW Spectrum", no_spectrum_data: "Ainda sem dados de espectro", temperature: "Temperatura", nh3: "Amônia NH3",
     nh4: "Amônio NH4", o2: "Oxigênio O2", light: "Luz",
@@ -757,6 +780,8 @@ const I18N = {
     paused: "Pausado", probe: "sonda", target: "alvo",
     vs_seneye: "em relação ao Seneye",
     heater_alarm: "Alarme do aquecedor",
+    hide_header: "Ocultar cabeçalho", hide_top_border: "Ocultar borda superior", hide_buttons: "Ocultar botões", parameter: "Parâmetro",
+    heat: "Aquecer", pause: "Pausar", turn_heater_off: "Desligar o aquecedor?", confirm: "Confirmar", cancel: "Cancelar", decrease_target: "Diminuir alvo do aquecedor", increase_target: "Aumentar alvo do aquecedor",
     accent_theme: "Usar tema do HA" },
   nl: { unknown: "onbekend", unavailable: "niet beschikbaar", light_spectrum: "RAW Spectrum", no_spectrum_data: "Nog geen spectrumgegevens", temperature: "Temperatuur", nh3: "Ammoniak NH3",
     nh4: "Ammonium NH4", o2: "Zuurstof O2", light: "Licht",
@@ -780,6 +805,8 @@ const I18N = {
     paused: "Gepauzeerd", probe: "sonde", target: "doel",
     vs_seneye: "t.o.v. Seneye",
     heater_alarm: "Verwarmeralarm",
+    hide_header: "Koptekst verbergen", hide_top_border: "Bovenrand verbergen", hide_buttons: "Knoppen verbergen", parameter: "Parameter",
+    heat: "Verwarmen", pause: "Pauzeren", turn_heater_off: "Verwarmer uitschakelen?", confirm: "Bevestigen", cancel: "Annuleren", decrease_target: "Verwarmerdoel verlagen", increase_target: "Verwarmerdoel verhogen",
     accent_theme: "HA-thema gebruiken" },
   pl: { unknown: "nieznane", unavailable: "niedostępne", light_spectrum: "RAW Spectrum", no_spectrum_data: "Brak danych widma", temperature: "Temperatura", nh3: "Amoniak NH3",
     nh4: "Amon NH4", o2: "Tlen O2", light: "Światło",
@@ -804,6 +831,8 @@ const I18N = {
     paused: "Wstrzymana", probe: "sonda", target: "cel",
     vs_seneye: "względem Seneye",
     heater_alarm: "Alarm grzałki",
+    hide_header: "Ukryj nagłówek", hide_top_border: "Ukryj górną ramkę", hide_buttons: "Ukryj przyciski", parameter: "Parametr",
+    heat: "Grzej", pause: "Wstrzymaj", turn_heater_off: "Wyłączyć grzałkę?", confirm: "Potwierdź", cancel: "Anuluj", decrease_target: "Zmniejsz cel grzałki", increase_target: "Zwiększ cel grzałki",
     accent_theme: "Użyj motywu HA" },
   ja: { unknown: "不明", unavailable: "利用不可", light_spectrum: "RAW Spectrum", no_spectrum_data: "スペクトルデータはまだありません", temperature: "水温", nh3: "アンモニア NH3",
     nh4: "アンモニウム NH4", o2: "酸素 O2", light: "ライト",
@@ -827,6 +856,8 @@ const I18N = {
     paused: "一時停止中", probe: "プローブ", target: "目標",
     vs_seneye: "Seneye比",
     heater_alarm: "ヒーターアラーム",
+    hide_header: "ヘッダーを隠す", hide_top_border: "上部ボーダーを隠す", hide_buttons: "ボタンを隠す", parameter: "パラメーター",
+    heat: "暖房", pause: "一時停止", turn_heater_off: "ヒーターをオフにしますか？", confirm: "確認", cancel: "キャンセル", decrease_target: "ヒーター目標を下げる", increase_target: "ヒーター目標を上げる",
     accent_theme: "HAテーマを使う" },
   zh: { unknown: "未知", unavailable: "不可用", light_spectrum: "RAW Spectrum", no_spectrum_data: "暂无光谱数据", temperature: "温度", nh3: "氨 NH3",
     nh4: "铵 NH4", o2: "氧气 O2", light: "光照",
@@ -850,6 +881,8 @@ const I18N = {
     paused: "已暂停", probe: "探头", target: "目标",
     vs_seneye: "与 Seneye 相比",
     heater_alarm: "加热器警报",
+    hide_header: "隐藏标题", hide_top_border: "隐藏顶部边框", hide_buttons: "隐藏按钮", parameter: "参数",
+    heat: "加热", pause: "暂停", turn_heater_off: "关闭加热器？", confirm: "确认", cancel: "取消", decrease_target: "降低加热器目标", increase_target: "提高加热器目标",
     accent_theme: "使用 HA 主题" },
 };
 const LANGUAGES = ["auto", ...Object.keys(I18N)];
@@ -1115,7 +1148,8 @@ function seneyeNormalizeConfig(config) {
     }
   }
   for (const key of ["show_alert", "show_status",
-    "show_spectrum", "show_range_lines", "show_buttons"]) {
+    "show_spectrum", "show_range_lines", "show_buttons",
+    "hide_header", "hide_top_border", "hide_buttons"]) {
     if (key in normalized) {
       normalized[key] = seneyeBool(normalized[key]);
     }
@@ -1410,25 +1444,83 @@ class SeneyeBaseCard extends HTMLElement {
   _entities() {
     const configured = this._config?.entities || {};
     const deviceId = this._config?.device_id;
-    if (!deviceId || !this._hass) {
-      return configured;
-    }
+    if (!this._hass) return configured;
     if (this._entitiesCache?.hass === this._hass &&
         this._entitiesCache.config === this._config) {
       return this._entitiesCache.entities;
     }
-    const found = seneyeEntitiesForDevice(this._hass, deviceId);
     const cleared = new Set(
       Array.isArray(this._config.cleared_entities)
         ? this._config.cleared_entities : []);
     const entities = { ...configured };
-    for (const [key, entityId] of Object.entries(found)) {
-      if (cleared.has(key)) continue;
-      const current = configured[key];
-      const exists = current &&
-        (this._hass.states?.[current] ||
-         this._hass.entities?.[current]);
-      if (!exists) entities[key] = entityId;
+    const exists = (entityId) => !!(entityId &&
+      (this._hass.states?.[entityId] ||
+       this._hass.entities?.[entityId]));
+    if (deviceId) {
+      const found = seneyeEntitiesForDevice(
+        this._hass, deviceId);
+      for (const [key, entityId] of Object.entries(found)) {
+        if (cleared.has(key)) continue;
+        if (!exists(configured[key])) entities[key] = entityId;
+      }
+    } else if (this._config?.show_spectrum !== false) {
+      // Older/copied card configs predate the RAW chip:
+      // they carry the reading entities but no spectrum
+      // entities and no device_id, so RAW/RGB never
+      // showed until the card was rebuilt in the editor.
+      // Fill ONLY the missing spectrum keys, from the one
+      // Seneye device the configured entities belong to;
+      // failing that (no registry), from sibling entity
+      // ids sharing the configured entities' prefix
+      // (sensor.reef_temperature -> sensor.reef_light_red)
+      // when those siblings actually exist. An explicit
+      // show_spectrum: false, or a spectrum picker the
+      // user cleared, stays off; no spectrum entities
+      // anywhere fills nothing (no dead chip).
+      const spectrumKeys = ["light_red", "light_green",
+        "light_blue", "lux_light_red", "lux_light_green",
+        "lux_light_blue"];
+      const anchor = seneyeAnchorDeviceId(
+        this._hass, configured);
+      const found = anchor
+        ? seneyeEntitiesForDevice(this._hass, anchor) : {};
+      for (const key of spectrumKeys) {
+        if (cleared.has(key) || exists(configured[key])) {
+          continue;
+        }
+        if (found[key]) {
+          entities[key] = found[key];
+          continue;
+        }
+        // Sibling-prefix fallback, unambiguous only: every
+        // configured entity that yields a prefix must agree
+        // on the same candidate.
+        const candidates = new Set();
+        for (const [otherKey, entityId] of
+            Object.entries(configured)) {
+          const field = ENTITY_FIELD_BY_KEY[otherKey];
+          if (!field || typeof entityId !== "string") {
+            continue;
+          }
+          const [domain, ...rest] = entityId.split(".");
+          const objectId = rest.join(".");
+          for (const suffix of field[3]) {
+            if (objectId === suffix ||
+                objectId.endsWith(`_${suffix}`)) {
+              const prefix = objectId.slice(
+                0, objectId.length - suffix.length);
+              const candidate =
+                `${domain}.${prefix}${key}`;
+              if (this._hass.states?.[candidate]) {
+                candidates.add(candidate);
+              }
+            }
+          }
+        }
+        if (candidates.size === 1) {
+          entities[key] = [...candidates][0];
+        }
+      }
     }
     this._entitiesCache = {
       hass: this._hass, config: this._config, entities };
@@ -2642,13 +2734,13 @@ class SeneyeBaseCard extends HTMLElement {
     return reason === "unknown" ? null : reason;
   }
 
-  // Read-only heater controller row (full/readings/compact
-  // only): a configured climate entity's live state under
-  // the tiles/strip. Strictly read-only: no service calls
-  // to the heater entity at all and no control that could
-  // change any of its safeties/settings — those stay in the
-  // device. Tapping the row only opens the entity's own
-  // more-info page. Unset/empty hides the
+  // Heater controller row (full/readings/compact only): a
+  // configured climate entity's live state under the
+  // tiles/strip, with Heat/Pause/Off and target steppers
+  // forwarding to that entity through the user's existing
+  // heater setup. The controller's own safeties stay in
+  // the controller. Tapping the row outside the controls
+  // opens the entity's own more-info page. Unset/empty hides the
   // row completely; a non-climate pick or a missing entity
   // shows disabled with the reason, like the feed shortcut,
   // and is never acted on. "Heating" is claimed only when
@@ -2657,6 +2749,301 @@ class SeneyeBaseCard extends HTMLElement {
   // invented heating state. fan_only always reads Paused
   // and off always reads Off, whatever hvac_action claims.
 
+
+  // Heater controls forward to the picked entities only:
+  // Seneye never talks to the heater itself, and the
+  // controller's own safeties stay in the controller.
+  // Turning off asks first (inline confirm, no call until
+  // confirmed); every action re-reads the live state and
+  // does nothing when the entity is missing/unavailable.
+  _heaterNum(value) {
+    if (typeof value === "number") {
+      return Number.isFinite(value) ? value : null;
+    }
+    if (typeof value === "string" && value.trim() !== "") {
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+  }
+
+  _heaterRound(value, step) {
+    const text = String(step);
+    const decimals = text.includes(".")
+      ? text.split(".")[1].length : 0;
+    const factor = 10 ** Math.max(decimals, 1);
+    return Math.round(value * factor) / factor;
+  }
+
+  _heaterConfirmHtml(entityId) {
+    if (!entityId || this._heaterConfirmOff !== entityId) {
+      return "";
+    }
+    return `<span class="heater-confirm" role="alert">
+      <span>${esc(this._t("turn_heater_off"))}</span>
+      <button class="heater-control heater-confirm-yes"
+        data-heater-confirm-off>${esc(this._t("confirm"))}</button>
+      <button class="heater-control"
+        data-heater-cancel-off>${esc(this._t("cancel"))}</button>
+    </span>`;
+  }
+
+  _heaterSteppers(attr) {
+    return `<button class="heater-control heater-step"
+        ${attr}="-1"
+        aria-label="${esc(this._t("decrease_target"))}"
+        title="${esc(this._t("decrease_target"))}">−</button>
+      <button class="heater-control heater-step"
+        ${attr}="1"
+        aria-label="${esc(this._t("increase_target"))}"
+        title="${esc(this._t("increase_target"))}">+</button>`;
+  }
+
+  _heaterClimateControls(entityId, rawState, attrs, hasTarget) {
+    let modes = Array.isArray(attrs.hvac_modes)
+      ? attrs.hvac_modes.map((m) =>
+          String(m).trim().toLowerCase()).filter(Boolean)
+      : [];
+    if (!modes.length) {
+      // No hvac_modes reported: Heat/Off are the safe
+      // standard pair; Pause is offered only when the
+      // entity says it supports fan_only (or is in it).
+      modes = rawState === "fan_only"
+        ? ["heat", "fan_only", "off"] : ["heat", "off"];
+    }
+    const buttons = [];
+    for (const [mode, labelKey] of [["heat", "heat"],
+        ["fan_only", "pause"], ["off", "heater_off"]]) {
+      if (!modes.includes(mode)) continue;
+      const active = rawState === mode;
+      buttons.push(`<button class="heater-control` +
+        `${active ? " active" : ""}" data-heater-mode="${mode}"
+        aria-pressed="${active}">${esc(this._t(labelKey))}</button>`);
+    }
+    if (hasTarget) {
+      buttons.push(this._heaterSteppers(
+        "data-heater-target-step"));
+    }
+    if (!buttons.length) return "";
+    return `<span class="heater-controls">${buttons.join("")}` +
+      `${this._heaterConfirmHtml(entityId)}</span>`;
+  }
+
+  _heaterPiecesControls(byKey) {
+    const buttons = [];
+    const switchPiece = byKey.heater_switch_entity;
+    if (switchPiece &&
+        ["on", "off"].includes(switchPiece.raw)) {
+      for (const desired of ["on", "off"]) {
+        const active = switchPiece.raw === desired;
+        buttons.push(`<button class="heater-control` +
+          `${active ? " active" : ""}"
+          data-heater-switch="${desired}"
+          aria-pressed="${active}">` +
+          `${esc(this._t(desired === "on"
+            ? "heater_on" : "heater_off"))}</button>`);
+      }
+    }
+    const targetPiece = byKey.heater_target_entity;
+    if (targetPiece &&
+        ["number", "input_number"].includes(
+          targetPiece.id.split(".")[0]) &&
+        this._heaterNum(targetPiece.state.state) !== null) {
+      buttons.push(this._heaterSteppers(
+        "data-heater-piece-target-step"));
+    }
+    if (!buttons.length) return "";
+    return `<span class="heater-controls">${buttons.join("")}` +
+      `${this._heaterConfirmHtml(switchPiece?.id)}</span>`;
+  }
+
+  _heaterClimateLive() {
+    const rawId = this._config?.heater_entity;
+    const entityId = typeof rawId === "string"
+      ? rawId.trim() : "";
+    if (!entityId || entityId.split(".")[0] !== "climate" ||
+        !this._hass) return null;
+    const state = this._hass.states?.[entityId];
+    if (!state) return null;
+    const rawState = String(state.state ?? "")
+      .trim().toLowerCase();
+    if (rawState === "unavailable" || rawState === "unknown") {
+      return null;
+    }
+    const attrs = state.attributes &&
+      typeof state.attributes === "object"
+      ? state.attributes : {};
+    return { entityId, state, rawState, attrs };
+  }
+
+  _heaterPieceLive(key, domains) {
+    // Pieces act only when no climate entity is picked.
+    const climateId = typeof this._config?.heater_entity ===
+        "string" ? this._config.heater_entity.trim() : "";
+    if (climateId || !this._hass) return null;
+    const rawId = this._config?.[key];
+    const entityId = typeof rawId === "string"
+      ? rawId.trim() : "";
+    if (!entityId ||
+        !domains.includes(entityId.split(".")[0])) return null;
+    const state = this._hass.states?.[entityId];
+    if (!state) return null;
+    const rawState = String(state.state ?? "")
+      .trim().toLowerCase();
+    if (rawState === "unavailable" || rawState === "unknown") {
+      return null;
+    }
+    const attrs = state.attributes &&
+      typeof state.attributes === "object"
+      ? state.attributes : {};
+    return { entityId, state, rawState, attrs };
+  }
+
+  _heaterSetMode(mode) {
+    const live = this._heaterClimateLive();
+    if (!live || !["heat", "fan_only", "off"].includes(mode)) {
+      return;
+    }
+    const modes = Array.isArray(live.attrs.hvac_modes)
+      ? live.attrs.hvac_modes.map((m) =>
+          String(m).trim().toLowerCase()) : [];
+    if (modes.length && !modes.includes(mode)) return;
+    if (mode === "fan_only" && !modes.includes("fan_only") &&
+        live.rawState !== "fan_only") return;
+    if (live.rawState === mode) return;
+    if (mode === "off") {
+      this._heaterConfirmOff = live.entityId;
+      this._render();
+      return;
+    }
+    this._heaterConfirmOff = null;
+    this._callService("climate", "set_hvac_mode",
+      { entity_id: live.entityId, hvac_mode: mode },
+      this._t("heater"));
+  }
+
+  _heaterStepTarget(direction) {
+    const live = this._heaterClimateLive();
+    if (!live || ![1, -1].includes(direction)) return;
+    const step = this._heaterNum(
+      live.attrs.target_temp_step) === 0.1 ? 0.1 : 0.5;
+    const min = this._heaterNum(live.attrs.min_temp);
+    const max = this._heaterNum(live.attrs.max_temp);
+    const clamp = (value) => {
+      let next = value;
+      if (min !== null) next = Math.max(min, next);
+      if (max !== null) next = Math.min(max, next);
+      next = this._heaterRound(next, step);
+      // Rounding must never push past a limit.
+      if (min !== null) next = Math.max(min, next);
+      if (max !== null) next = Math.min(max, next);
+      return next;
+    };
+    const low = this._heaterNum(live.attrs.target_temp_low);
+    const high = this._heaterNum(live.attrs.target_temp_high);
+    if (low !== null && high !== null) {
+      // Step both together, preserving the range width;
+      // at a limit the whole range stops, never squashes
+      // (unless the width itself exceeds min..max).
+      let nextLow = low + direction * step;
+      let nextHigh = high + direction * step;
+      if (min !== null && nextLow < min) {
+        nextHigh += min - nextLow;
+        nextLow = min;
+      }
+      if (max !== null && nextHigh > max) {
+        nextLow -= nextHigh - max;
+        nextHigh = max;
+      }
+      if (min !== null && nextLow < min) nextLow = min;
+      nextLow = this._heaterRound(nextLow, step);
+      nextHigh = this._heaterRound(nextHigh, step);
+      if (min !== null) nextLow = Math.max(min, nextLow);
+      if (max !== null) nextHigh = Math.min(max, nextHigh);
+      if (nextLow === low && nextHigh === high) return;
+      this._callService("climate", "set_temperature",
+        { entity_id: live.entityId,
+          target_temp_low: nextLow,
+          target_temp_high: nextHigh },
+        this._t("heater"));
+      return;
+    }
+    const single = this._heaterNum(live.attrs.temperature);
+    if (single === null) return;
+    const next = clamp(single + direction * step);
+    if (next === single) return;
+    this._callService("climate", "set_temperature",
+      { entity_id: live.entityId, temperature: next },
+      this._t("heater"));
+  }
+
+  _heaterSetSwitch(desired) {
+    const live = this._heaterPieceLive(
+      "heater_switch_entity", ["switch", "input_boolean"]);
+    if (!live || !["on", "off"].includes(desired) ||
+        live.rawState === desired) return;
+    if (desired === "off") {
+      this._heaterConfirmOff = live.entityId;
+      this._render();
+      return;
+    }
+    this._heaterConfirmOff = null;
+    this._callService(live.entityId.split(".")[0], "turn_on",
+      { entity_id: live.entityId }, this._t("heater"));
+  }
+
+  _heaterStepPieceTarget(direction) {
+    const live = this._heaterPieceLive(
+      "heater_target_entity", ["number", "input_number"]);
+    if (!live || ![1, -1].includes(direction)) return;
+    const value = this._heaterNum(live.state.state);
+    if (value === null) return;
+    const attrStep = this._heaterNum(live.attrs.step);
+    const step = attrStep !== null && attrStep > 0
+      ? attrStep : 0.5;
+    const min = this._heaterNum(live.attrs.min);
+    const max = this._heaterNum(live.attrs.max);
+    let next = value + direction * step;
+    if (min !== null) next = Math.max(min, next);
+    if (max !== null) next = Math.min(max, next);
+    next = this._heaterRound(next, step);
+    if (min !== null) next = Math.max(min, next);
+    if (max !== null) next = Math.min(max, next);
+    if (next === value) return;
+    this._callService(live.entityId.split(".")[0], "set_value",
+      { entity_id: live.entityId, value: next },
+      this._t("heater"));
+  }
+
+  _heaterConfirmOffAction() {
+    const entityId = this._heaterConfirmOff;
+    this._heaterConfirmOff = null;
+    if (!entityId) return;
+    const climate = this._heaterClimateLive();
+    if (climate && climate.entityId === entityId) {
+      if (climate.rawState !== "off") {
+        this._callService("climate", "set_hvac_mode",
+          { entity_id: entityId, hvac_mode: "off" },
+          this._t("heater"));
+      }
+      this._render();
+      return;
+    }
+    const piece = this._heaterPieceLive(
+      "heater_switch_entity", ["switch", "input_boolean"]);
+    if (piece && piece.entityId === entityId &&
+        piece.rawState !== "off") {
+      this._callService(entityId.split(".")[0], "turn_off",
+        { entity_id: entityId }, this._t("heater"));
+    }
+    this._render();
+  }
+
+  _heaterCancelOff() {
+    this._heaterConfirmOff = null;
+    this._render();
+  }
+
   // Hand-mapped heater pieces row: used only when no
   // climate heater_entity is picked. A plain switch is
   // labelled honestly On/Off — it might be controller
@@ -2664,8 +3051,9 @@ class SeneyeBaseCard extends HTMLElement {
   // claimed from it. Probe/target are numeric states read
   // in their own unit and shown in the Seneye unit; the
   // alarm binary_sensor on is the Heater alarm warning.
-  // Strictly read-only, tapping opens the switch (else
-  // probe/target/alarm) entity's own more-info. Missing
+  // Switch On/Off and a number target stepper forward to
+  // those pieces; tapping outside the controls opens the
+  // switch (else probe/target/alarm) entity's more-info. Missing
   // or unavailable pieces are named in the row and the
   // rest still shows; nothing picked hides the row.
   _heaterPiecesRow(title, disabled) {
@@ -2811,22 +3199,24 @@ class SeneyeBaseCard extends HTMLElement {
     const aria = [title, stateLabel, detailText,
       showAlarmSpan ? alarmText : ""]
       .filter(Boolean).join(" ");
-    return `<button class="heater-row ${esc(stateClass)}` +
+    return `<div class="heater-row ${esc(stateClass)}` +
         `${alarmActive ? " heater-alarm-active" : ""}"
-        data-heater data-more-info="${esc(tapId)}"
-        data-heater-state="${esc(stateClass)}"
-        aria-label="${esc(aria)}">
-      <span class="heater-title">${esc(title)}</span>
-      ${stateLabel
-        ? `<span class="heater-state">${esc(stateLabel)}</span>`
-        : ""}
-      ${detailText
-        ? `<span class="heater-detail">${esc(detailText)}</span>`
-        : ""}
-      ${showAlarmSpan
-        ? `<span class="heater-alarm" role="alert">⚠️ ` +
-          `${esc(alarmText)}</span>` : ""}
-    </button>`;
+        data-heater data-heater-state="${esc(stateClass)}">
+      <button class="heater-main" data-more-info="${esc(tapId)}"
+          aria-label="${esc(aria)}">
+        <span class="heater-title">${esc(title)}</span>
+        ${stateLabel
+          ? `<span class="heater-state">${esc(stateLabel)}</span>`
+          : ""}
+        ${detailText
+          ? `<span class="heater-detail">${esc(detailText)}</span>`
+          : ""}
+        ${showAlarmSpan
+          ? `<span class="heater-alarm" role="alert">⚠️ ` +
+            `${esc(alarmText)}</span>` : ""}
+      </button>
+      ${this._heaterPiecesControls(byKey)}
+    </div>`;
   }
 
   _heaterRow() {
@@ -3053,23 +3443,29 @@ class SeneyeBaseCard extends HTMLElement {
     const aria = [title, stateLabel, detailText,
       showAlarmSpan ? alarmText : ""]
       .filter(Boolean).join(" ");
-    return `<button class="heater-row ${esc(stateClass)}` +
+    const hasTarget = (targetLow !== null &&
+        targetHigh !== null) || targetSingle !== null;
+    return `<div class="heater-row ${esc(stateClass)}` +
         `${alarmActive ? " heater-alarm-active" : ""}"
-        data-heater data-more-info="${esc(entityId)}"
-        data-heater-state="${esc(stateClass)}"
-        aria-label="${esc(aria)}">
-      <span class="heater-title">${esc(title)}</span>
-      <span class="heater-state">${esc(stateLabel)}</span>
-      ${detailText
-        ? `<span class="heater-detail">${esc(detailText)}</span>`
-        : ""}
-      ${showAlarmSpan ? alarmSpan : ""}
-    </button>`;
+        data-heater data-heater-state="${esc(stateClass)}">
+      <button class="heater-main" data-more-info="${esc(entityId)}"
+          aria-label="${esc(aria)}">
+        <span class="heater-title">${esc(title)}</span>
+        <span class="heater-state">${esc(stateLabel)}</span>
+        ${detailText
+          ? `<span class="heater-detail">${esc(detailText)}</span>`
+          : ""}
+        ${showAlarmSpan ? alarmSpan : ""}
+      </button>
+      ${this._heaterClimateControls(
+          entityId, rawState, attrs, hasTarget)}
+    </div>`;
   }
 
   _buttons() {
     // Only the full and status cards render buttons at all.
     if (this._config.show_buttons === false ||
+        this._config.hide_buttons === true ||
         !["full", "status"].includes(this.kind)) return "";
     const buttons = [];
     const maintenanceId = this._entities().maintenance_switch;
@@ -3367,6 +3763,9 @@ class SeneyeBaseCard extends HTMLElement {
         padding: 18px; font-family: var(--paper-font-body1_-_font-family, system-ui, sans-serif);
         box-shadow: var(--ha-card-box-shadow, 0 8px 28px rgba(0,0,0,.35));
       }
+      .card.no-top-border {
+        border-top: 1px solid var(--divider-color, rgba(127,127,127,.25));
+      }
       .card.dark { background: #141a26; color: #e8edf5; }
       .card.light { background: #f7fafc; color: #16202e; }
       .card.compact { padding: 12px; }
@@ -3417,6 +3816,30 @@ class SeneyeBaseCard extends HTMLElement {
         font: inherit; text-align: left; line-height: 1.4; }
       .heater-row:focus-visible { outline: 3px solid var(--accent);
         outline-offset: 2px; }
+      .heater-main { appearance: none; display: inline-flex;
+        flex-wrap: wrap; align-items: center; gap: 4px 10px;
+        background: none; border: none; color: inherit;
+        font: inherit; text-align: left; cursor: pointer;
+        padding: 0; }
+      .heater-main:focus-visible,
+      .heater-control:focus-visible {
+        outline: 3px solid var(--accent); outline-offset: 2px; }
+      .heater-controls { display: inline-flex; flex-wrap: wrap;
+        align-items: center; gap: 6px; margin-left: auto; }
+      .heater-control { appearance: none; cursor: pointer;
+        border: 1px solid rgba(127,127,127,.45);
+        background: rgba(127,127,127,.12); color: inherit;
+        font: inherit; font-weight: 700; font-size: .85rem;
+        border-radius: 999px; padding: 5px 12px;
+        min-height: 32px; }
+      .heater-control.active { background: rgba(251,140,0,.28);
+        border-color: rgba(251,140,0,.9); }
+      .heater-step { min-width: 36px; padding: 5px 8px;
+        font-size: 1rem; line-height: 1; }
+      .heater-confirm { display: inline-flex; flex-wrap: wrap;
+        align-items: center; gap: 6px; font-weight: 750; }
+      .heater-confirm-yes { border-color: rgba(239,83,80,.9);
+        background: rgba(219,68,55,.2); }
       .heater-title { font-weight: 800; }
       .heater-state { font-weight: 750; opacity: .88; }
       .heater-detail { font-weight: 650; opacity: .78; }
@@ -3587,8 +4010,9 @@ class SeneyeBaseCard extends HTMLElement {
       .slide-ring svg { width: 118px; height: 118px; }
       .slide-ring .tile-value { font-size: 1.4rem; font-weight: 800; }
     </style>
-    <div class="card ${theme} ${layout} kind-${kind}">
-      ${photo ? `<div class="photo"><header>
+    <div class="card ${theme} ${layout} kind-${kind}${config.hide_top_border === true ? " no-top-border" : ""}">
+      ${config.hide_header === true ? ""
+      : photo ? `<div class="photo"><header>
           <h2>${preset.icon} ${esc(name)}</h2>
           ${this._presetKey() ? `<span class="preset">${esc(this._t(this._presetKey()))}</span>` : ""}
           ${statusPill}
@@ -3662,6 +4086,30 @@ class SeneyeBaseCard extends HTMLElement {
           detail: { entityId: more.dataset.moreInfo },
         }));
       }));
+    this.shadowRoot.querySelectorAll("[data-heater-mode]")
+      .forEach((btn) => btn.addEventListener("click", () =>
+        this._heaterSetMode(btn.dataset.heaterMode)));
+    this.shadowRoot
+      .querySelectorAll("[data-heater-target-step]")
+      .forEach((btn) => btn.addEventListener("click", () =>
+        this._heaterStepTarget(
+          Number(btn.dataset.heaterTargetStep))));
+    this.shadowRoot.querySelectorAll("[data-heater-switch]")
+      .forEach((btn) => btn.addEventListener("click", () =>
+        this._heaterSetSwitch(btn.dataset.heaterSwitch)));
+    this.shadowRoot
+      .querySelectorAll("[data-heater-piece-target-step]")
+      .forEach((btn) => btn.addEventListener("click", () =>
+        this._heaterStepPieceTarget(
+          Number(btn.dataset.heaterPieceTargetStep))));
+    this.shadowRoot
+      .querySelectorAll("[data-heater-confirm-off]")
+      .forEach((btn) => btn.addEventListener("click", () =>
+        this._heaterConfirmOffAction()));
+    this.shadowRoot
+      .querySelectorAll("[data-heater-cancel-off]")
+      .forEach((btn) => btn.addEventListener("click", () =>
+        this._heaterCancelOff()));
     // Known state: one toggle button. Unknown state: the
     // on/off pair carries its desired state, so the call
     // is turn_on/turn_off, never a blind toggle.
@@ -4030,6 +4478,11 @@ class SeneyeCardEditor extends HTMLElement {
       heater_target_entity: ["full", "readings", "compact"],
       heater_alarm_entity: ["full", "readings", "compact"],
       show_buttons: ["full", "status"],
+      hide_buttons: ["full", "status"],
+      hide_header: ["full", "readings", "light", "status",
+        "compact", "graph"],
+      hide_top_border: ["full", "readings", "light",
+        "status", "compact", "graph"],
       show_alert: ["full", "readings", "compact"],
       show_range_lines: ["full", "readings", "light",
         "compact", "graph"],
@@ -4045,6 +4498,8 @@ class SeneyeCardEditor extends HTMLElement {
     const defaults = {
       tile_size: "medium", look: "tiles", theme: "auto", preset: "none",
       layout: "full", show_alert: true, show_buttons: true,
+      hide_header: false, hide_top_border: false,
+      hide_buttons: false,
       show_range_lines: true,
       show_spectrum: true, show_status: true,
       language: "en", reading: "temperature",
@@ -4216,7 +4671,7 @@ class SeneyeCardEditor extends HTMLElement {
         </select>`;
     // Hand-mapped heater pieces pickers, same shape as the
     // climate pick above; used only when no climate entity
-    // is picked, and just as read-only.
+    // is picked.
     const heaterPieceUnsupported = HEATER_PIECE_FIELDS
       .filter(([key, , domains]) => c[key] &&
         !domains.includes(String(c[key]).split(".")[0]));
@@ -4339,7 +4794,7 @@ class SeneyeCardEditor extends HTMLElement {
         ["rings", "Rings (coloured ring per reading)"],
         ["gauges", "Gauges (value in the middle)"],
       ], ["rings", "gauges"].includes(c.look) ? c.look : "tiles") : ""}
-      ${kind === "graph" ? select("reading", "Reading to graph",
+      ${kind === "graph" ? select("reading", "Parameter (reading to graph)",
         [...ALL_READINGS.filter(([key]) => this._supported(key))
           .map(([key]) => [key, TITLES[key]]),
          ["rgb", "RAW RGB (history lines)"],
@@ -4381,13 +4836,15 @@ class SeneyeCardEditor extends HTMLElement {
       <input id="feed_label" type="text" placeholder="Feed"
         value="${esc(c.feed_label || "")}">` : ""}
       ${showHeater ? `${heaterField}
-      <p>Heater controller: a strictly read-only row under
-      the readings showing the climate entity's state, probe
-      and target temperatures, plus an alarm warning if the
-      entity itself exposes one. The card makes no service
-      calls to it and never changes its safeties or
-      settings — those stay in the device; tapping the row
-      only opens its more-info. Only climate entities; any
+      <p>Heater controller: a row under the readings
+      showing the climate entity's state, probe and target
+      temperatures, plus an alarm warning if the entity
+      itself exposes one. Heat/Pause/Off and target steppers
+      forward to that entity through your existing heater
+      setup; the controller's own safeties stay in the
+      controller. Turning off asks first. Tapping the row
+      outside the controls opens its more-info. Only
+      climate entities; any
       other domain is shown disabled on the card with the
       reason.</p>
       ${heaterUnsupported ? `<p><strong>Saved heater entity
@@ -4398,9 +4855,11 @@ class SeneyeCardEditor extends HTMLElement {
       <p>Hand-mapped heater pieces: if your heater has no
       climate entity and is set up as separate pieces instead,
       leave the climate pick empty and pick the pieces you
-      have — switch (shown honestly as On/Off, never toggled),
-      probe and target temperatures (read-only, never set),
-      and an alarm binary_sensor. The climate pick wins when
+      have — switch (shown honestly as On/Off, with On/Off
+      controls; off asks first), probe temperature, target
+      temperature (steppers when it is a number/input_number,
+      display only for a sensor), and an alarm
+      binary_sensor. The climate pick wins when
       both are set.</p>
       ${heaterPieceUnsupported.map(([key, , domains]) =>
         `<p><strong>Saved ${esc(key)} ${esc(c[key])} has an
@@ -4427,9 +4886,16 @@ class SeneyeCardEditor extends HTMLElement {
         ${c.show_spectrum !== false ? "checked" : ""}>
         RAW Spectrum graph (${this._model() === "home" ||
           this._model() === "pond" ? "Lux" : "PAR / Lux"} curve${kind === "graph" ? ", RAW chip" : ""})</label>` : ""}
-      ${showFeed ? `<label><input id="show_buttons" type="checkbox"
-        ${c.show_buttons !== false ? "checked" : ""}>
-        Maintenance / activate slide / feed buttons</label>` : ""}
+      <label><input id="hide_header" type="checkbox"
+        ${c.hide_header === true ? "checked" : ""}>
+        Hide header (tank name / photo / status pill)</label>
+      <label><input id="hide_top_border" type="checkbox"
+        ${c.hide_top_border === true ? "checked" : ""}>
+        Hide top border (accent highlight)</label>
+      ${showFeed ? `<label><input id="hide_buttons" type="checkbox"
+        ${c.hide_buttons === true ||
+          c.show_buttons === false ? "checked" : ""}>
+        Hide buttons (maintenance / activate slide / feed)</label>` : ""}
       <p>Entities picked above are saved into the card config.
       The generated Seneye dashboard fills them in for you.
       Tap a tile on the card for its 24-hour graph.</p>
@@ -4495,8 +4961,13 @@ class SeneyeCardEditor extends HTMLElement {
       this._changed({ show_range_lines: e.target.checked }));
     on("show_status", "change", (e) =>
       this._changed({ show_status: e.target.checked }));
-    on("show_buttons", "change", (e) =>
-      this._changed({ show_buttons: e.target.checked }));
+    on("hide_header", "change", (e) =>
+      this._changed({ hide_header: e.target.checked }));
+    on("hide_top_border", "change", (e) =>
+      this._changed({ hide_top_border: e.target.checked }));
+    on("hide_buttons", "change", (e) =>
+      this._changed({ hide_buttons: e.target.checked,
+        show_buttons: !e.target.checked }));
     on("show_spectrum", "change", (e) =>
       this._changed({ show_spectrum: e.target.checked }));
     on("seneye_device", "change", (e) =>

@@ -345,8 +345,7 @@ class DashboardSettings:
     # Hand-mapped heater pieces (no climate entity); the
     # shipped cards build the same row from these. The
     # built-in forms show a tile only for the climate pick:
-    # a switch tile there would invite toggling, and the
-    # pieces have no single entity to tile.
+    # the pieces have no single entity to tile.
     heater_switch_entity: str = ""
     heater_probe_entity: str = ""
     heater_target_entity: str = ""
@@ -652,12 +651,11 @@ def _shown_reading(
 
 
 def _heater_card(settings: DashboardSettings) -> dict | None:
-    """Heater controller as a read-only tile, or None.
+    """Heater controller tile, or None.
 
     The tile shows the climate entity's state under the
     temperature; tapping it opens that entity's own
-    controls. Seneye never changes heater settings. No
-    pick = no card at all, in any form.
+    controls. No pick = no card at all, in any form.
     """
     if not settings.heater_entity:
         return None

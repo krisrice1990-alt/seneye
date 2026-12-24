@@ -1,13 +1,14 @@
 """v0.5.22 heater controller row (simulated, no HA).
 
 Optional climate entity picked in Configure / card editor,
-shown read-only under the temperature: state, probe vs
+shown under the temperature: state, probe vs
 Seneye temperature, target, and a plain alarm warning when
 the climate entity itself exposes one. Hand-mapped setups
 with no climate entity can pick the heater as separate
 pieces instead (switch / probe / target / alarm); the
-climate pick wins when both are set. Seneye never calls
-any service on any heater entity.
+climate pick wins when both are set. Controls forwarding
+is covered in test_v0523_heater_controls.py; rendering
+the row alone calls no service.
 """
 
 import json
@@ -358,8 +359,8 @@ class HeaterDashboardTests(unittest.TestCase):
         self.assertEqual(card["heater_alarm_entity"],
                          "binary_sensor.alarm")
         self.assertNotIn("heater_entity", card)
-        # Built-in forms tile only the climate pick: a switch
-        # tile would invite toggling, so pieces get no tile.
+        # Built-in forms tile only the climate pick; pieces
+        # have no single entity to tile.
         for form in ("seneye", "grouped", "compact"):
             config = self._config(form, options)
             tiles = [c for c in config["views"][0]["cards"]
@@ -473,16 +474,13 @@ class HeaterCardTests(unittest.TestCase):
                 "alarm": "binary_sensor.heater_alarm",
             })
 
-    def test_no_heater_service_calls_in_source(self):
+    def test_rendering_row_calls_no_service(self):
+        # The harness throws on ANY service call while the
+        # heater row renders, which proves rendering alone
+        # never calls; controls call only on tap (v0.5.23
+        # tests record those calls exactly).
         source = CARD_JS.read_text(encoding="utf-8")
-        # switch/input_boolean service calls exist for the
-        # maintenance/feed buttons; the harness above throws
-        # on ANY service call while the heater row renders,
-        # which is what proves the row itself never calls.
-        for domain in ("climate", "number",
-                       "input_number", "binary_sensor"):
-            self.assertNotIn(f'callService("{domain}"', source)
-            self.assertNotIn(f"callService('{domain}'", source)
+        self.assertIn("data-heater-mode", source)
 
 
 if __name__ == "__main__":

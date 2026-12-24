@@ -408,7 +408,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.22**) so a stale cached card file
+version (**Seneye cards v0.5.23**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -494,39 +494,53 @@ covers the same options for hand-made cards:
   missing or unavailable is disabled with the reason, and a
   failed service call shows its error on the card.
 - **Heater controller** — optional `climate` entity (pick it in
-  Configure → Card look, or in the card editor) shown as a
-  read-only row under the temperature on the full/readings/
-  compact cards and the generated dashboard: Heating / Idle /
-  Off / Paused, the heater's probe temperature next to the
-  Seneye temperature with the difference, and its target
-  (low–high range or single setpoint). If the climate entity
-  itself reports an alarm or fault, the row shows a plain
-  **Heater alarm** warning beside the Seneye readings. The row
-  is hidden until a heater entity is picked. It is strictly
-  read-only: Seneye never sends the heater any command and
-  never changes its settings or safeties (overheat cut-off,
-  high/low alarms and the rest stay in the controller and its
-  own setup) — tapping the row opens the heater entity's own
-  control page. Works with any integration that exposes the
-  heater as a `climate` entity. If your heater has no
-  `climate` entity and is set up as separate hand-mapped
-  pieces instead, leave the climate pick empty and use the
-  hand-mapped picks beside it (Configure → Card look, or the
-  card editor): an optional heater switch (`switch` /
-  `input_boolean`, shown honestly as On / Off and never
-  toggled), probe temperature `sensor`, target temperature
-  (`sensor` / `number` / `input_number`, read-only, never
-  set) and alarm `binary_sensor` (on shows the **Heater
-  alarm** warning). Pick only the pieces you have; the
-  climate pick wins when both are set. The pieces show on
-  the shipped cards and generated dashboard cards; the
-  built-in dashboard forms tile only the climate pick, since
-  a switch tile there would invite toggling.
+  Configure → Card look, or in the card editor) shown as a row
+  under the temperature on the full/readings/compact cards and
+  the generated dashboard: Heating / Idle / Off / Paused, the
+  heater's probe temperature next to the Seneye temperature
+  with the difference, and its target (low–high range or
+  single setpoint). **Heat / Pause / Off** buttons (Pause only
+  when the entity supports it) and target **−/+** steppers
+  control it right from the row; a range target steps both
+  ends together, keeping its width. Turning off asks first,
+  so an accidental tap cannot leave the tank cold. Controls
+  go through your existing heater setup — Seneye never talks
+  to the heater directly — and the controller's own safeties
+  (overheat cut-off, high/low alarms and the rest) stay in
+  the controller. If the climate entity itself reports an
+  alarm or fault, the row shows a plain **Heater alarm**
+  warning beside the Seneye readings. The row is hidden until
+  a heater entity is picked, and tapping it outside the
+  controls opens the heater entity's own page. Works with any
+  integration that exposes the heater as a `climate` entity.
+  If your heater has no `climate` entity and is set up as
+  separate hand-mapped pieces instead, leave the climate pick
+  empty and use the hand-mapped picks beside it (Configure →
+  Card look, or the card editor): an optional heater switch
+  (`switch` / `input_boolean`, shown honestly as On / Off with
+  On/Off controls, off asks first), probe temperature
+  `sensor`, target temperature (`number` / `input_number`
+  gets steppers; a `sensor` target is display only) and alarm
+  `binary_sensor` (on shows the **Heater alarm** warning).
+  Pick only the pieces you have; the climate pick wins when
+  both are set. The pieces show on the shipped cards and
+  generated dashboard cards; the built-in dashboard forms
+  tile only the climate pick.
 - Alert strip, status section, buttons and in-card
   user-limit lines can each be turned off (each editor only
   offers the toggles its card actually renders). Turning the
   lines off hides the lines only; the alert strip and tile
   colours still judge.
+- **Hide header**, **Hide top border** and **Hide buttons**
+  ticks in the card editor (or `hide_header: true`,
+  `hide_top_border: true`, `hide_buttons: true` in YAML)
+  trim a card down for single-card dashboards: no tank
+  name/photo/status header row, no accent highlight along
+  the top edge, and no maintenance/activate/feed button
+  row. All default off, so existing cards look unchanged.
+  On the graphs card, the editor's **Parameter** selector
+  picks which reading (or RAW RGB / RAW Spectrum) the card
+  opens on.
 - **Language** — English (default), Auto (your Home Assistant
   language), Spanish, French, German, Italian, Portuguese, Dutch,
   Polish, Japanese or Chinese for the card labels, English
@@ -535,12 +549,12 @@ covers the same options for hand-made cards:
 Tiles is the default look; Rings/Gauges are opt-in.
 
 **Card shows Configuration error / "Custom element doesn't
-exist"?** Update to v0.5.22 or newer, restart Home Assistant,
+exist"?** Update to v0.5.23 or newer, restart Home Assistant,
 then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.22` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.23` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -805,7 +819,12 @@ posts your login anywhere except Seneye's own hosts. You get:
   **RAW Spectrum graph** tick (or `show_spectrum: false`
   in YAML); on the graph card that same tick hides the
   **RAW** chip, which otherwise shows this curve in the
-  graphs card beside the RGB history chip.
+  graphs card beside the RGB history chip. A graphs card
+  saved before the RAW chip existed (no spectrum entities
+  in its config) picks the spectrum sensors up from the
+  same tank automatically, so the RAW and RGB chips appear
+  without rebuilding the card — unless the RAW Spectrum
+  tick is off.
 - When the seneye.me board exposes **both** PAR and Lux
   widgets, only **one** spectrum graph is shown — the PAR
   one on a Reef, since both widgets report the same B/G/R
@@ -886,17 +905,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.22 release** — use
+import links below are pinned to the **v0.5.23 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.22%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.23%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.22/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.23/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp

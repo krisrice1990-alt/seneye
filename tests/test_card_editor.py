@@ -1565,7 +1565,7 @@ for (const tag of ["seneye-card", "seneye-readings-card",
     alert: html.includes('id="show_alert"'),
     statusToggle: html.includes('id="show_status"'),
     feed: html.includes('id="feed_entity"'),
-    buttonsToggle: html.includes('id="show_buttons"'),
+    buttonsToggle: html.includes('id="hide_buttons"'),
     spectrum: html.includes('id="show_spectrum"'),
     readings: html.includes("data-reading="),
   };

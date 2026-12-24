@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.22"
+VERSION = "0.5.23"
 
 def entry_identity(entry: object) -> str:
     """Stable identity prefix for device/entity unique ids.
@@ -1322,19 +1322,22 @@ def validate_dashboard_feed_entity(value: object) -> str:
     return DEFAULT_DASHBOARD_FEED_ENTITY
 
 
-# Optional heater controller entity shown read-only under
-# the temperature on the card/dashboard. Empty = no heater
-# controller shown. Only a climate entity is accepted;
-# anything else is dropped. Seneye never changes heater
-# settings: tapping it opens the entity's own controls.
+# Optional heater controller entity shown under the
+# temperature on the card/dashboard, with mode/target
+# controls forwarding to it. Empty = no heater controller
+# shown. Only a climate entity is accepted; anything else
+# is dropped. Controls go through the user's existing
+# heater setup; controller safeties stay in the
+# controller.
 HEATER_ENTITY_DOMAINS = ("climate",)
 CONF_DASHBOARD_HEATER_ENTITY = "dashboard_heater_entity"
 DEFAULT_DASHBOARD_HEATER_ENTITY = ""
 
 # Hand-mapped heater setups with no climate entity: the
 # same row built from separate optional pieces instead.
-# Each empty = that piece is not shown. All read-only;
-# the switch is never toggled and the target never set.
+# Each empty = that piece is not shown. Switch On/Off and
+# a number target stepper forward to those pieces; probe,
+# alarm and a sensor target are display only.
 HEATER_SWITCH_DOMAINS = ("switch", "input_boolean")
 HEATER_PROBE_DOMAINS = ("sensor",)
 HEATER_TARGET_DOMAINS = ("sensor", "number", "input_number")
