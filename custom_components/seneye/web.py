@@ -811,6 +811,8 @@ _CURVE_CHANNELS = (
     ("green", "G", "#66bb6a"),
     ("red", "R", "#ef5350"),
 )
+# Representative wavelengths the curve points sit at.
+_WAVELENGTH_NM = {"blue": 450, "green": 530, "red": 660}
 
 
 def _exact(value: float) -> str:
@@ -915,9 +917,13 @@ def spectrum_svg(
             f'<text x="{left - 6}" y="{y + 4:.1f}" fill="#9aa3b2" '
             f'font-size="12" text-anchor="end">{_exact(pct)}</text>'
         )
-    slot = plot_w / 3
+    # Points sit at representative wavelengths on a
+    # 400-700 nm scale (blue 450, green 530, red 660);
+    # Seneye reports no wavelength, so the caption says
+    # representative.
     centres = [
-        left + slot * index + slot / 2 for index in range(3)
+        left + (nm - 400) / 300 * plot_w
+        for nm in (450, 530, 660)
     ]
     # Curve segments only between neighbouring reported
     # channels: a missing channel breaks the curve instead
@@ -994,7 +1000,8 @@ def spectrum_svg(
         marks.append(
             f'<text x="{centre:.1f}" y="{height - 12}" '
             f'fill="#9aa3b2" font-size="12" '
-            f'text-anchor="middle">{channel.capitalize()}</text>'
+            f'text-anchor="middle">{channel.capitalize()} '
+            f'{_WAVELENGTH_NM[channel]} nm</text>'
         )
     # Count-aware caption: never claim three points (or a
     # connecting curve) when channels are missing. Edge
@@ -1012,7 +1019,9 @@ def spectrum_svg(
         caption_text = (
             "Seneye reports only B/G/R %; curve connects "
             "those three reported points" + anchor_text +
-            ", not a measured wavelength spectrum"
+            "; points at representative wavelengths (blue 450 nm, "
+            "green 530 nm, red 660 nm), not a measured "
+            "wavelength spectrum"
         )
     elif reported == 2 and values["green"] is not None:
         # Two neighbouring channels (B+G or G+R) connect;
@@ -1021,20 +1030,26 @@ def spectrum_svg(
         caption_text = (
             "Seneye reports only B/G/R %; curve connects "
             "the two reported points" + anchor_text +
-            ", not a measured wavelength spectrum"
+            "; points at representative wavelengths (blue 450 nm, "
+            "green 530 nm, red 660 nm), not a measured "
+            "wavelength spectrum"
         )
     elif reported == 2:
         caption_text = (
             "Seneye reports only B/G/R %; only the two "
             "reported points are shown, no curve across "
             "the missing channel" + anchor_text +
-            ", not a measured wavelength spectrum"
+            "; points at representative wavelengths (blue 450 nm, "
+            "green 530 nm, red 660 nm), not a measured "
+            "wavelength spectrum"
         )
     elif reported == 1:
         caption_text = (
             "Seneye reports only B/G/R %; only the one "
             "reported point is shown" + anchor_text +
-            ", not a measured wavelength spectrum"
+            "; points at representative wavelengths (blue 450 nm, "
+            "green 530 nm, red 660 nm), not a measured "
+            "wavelength spectrum"
         )
     else:
         caption_text = (

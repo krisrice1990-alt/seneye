@@ -238,7 +238,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.16";
+const SENEYE_CARD_VERSION = "0.5.17";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -745,7 +745,9 @@ function spectrumCaption(rgb) {
       && Math.abs(order.indexOf(present[0])
         - order.indexOf(present[1])) === 1);
   const base = "Seneye reports only B/G/R %; ";
-  const tail = ", not a measured wavelength spectrum";
+  const tail = "; points at representative wavelengths " +
+    "(blue 450 nm, green 530 nm, red 660 nm), " +
+    "not a measured wavelength spectrum";
   // Edge anchors sit at 0 at the graph extremities (the
   // reporter asked for anchor at 0), never extra measured
   // channels and never the blue/red values carried flat.
@@ -798,10 +800,14 @@ function spectrumCurveSvg(rgb, title, note, labels, disclaimer) {
   const lo = Math.min(0, ...present);
   const hi = Math.max(100, ...present);
   const py = (pct) => top + ((hi - pct) / (hi - lo)) * ph;
-  const channels = [["blue", "B", "#42a5f5"], ["green", "G", "#66bb6a"],
-    ["red", "R", "#ef5350"]];
-  const slot = pw / 3;
-  const centres = channels.map((_, i) => left + slot * i + slot / 2);
+  const channels = [["blue", "B", "#42a5f5", 450],
+    ["green", "G", "#66bb6a", 530], ["red", "R", "#ef5350", 660]];
+  // Points sit at representative wavelengths on a
+  // 400-700 nm scale (reporter asked for the wavelength
+  // numbers to match the curve); Seneye reports no
+  // wavelength, so the caption says representative.
+  const pxNm = (nm) => left + ((nm - 400) / 300) * pw;
+  const centres = channels.map(([, , , nm]) => pxNm(nm));
   // Smooth path through the points (Catmull-Rom to cubic
   // Bezier passes through every point; control points are
   // clamped to each segment's height range so the curve
@@ -856,11 +862,11 @@ function spectrumCurveSvg(rgb, title, note, labels, disclaimer) {
       `<path d="${d}" fill="none" stroke="url(#seneye-spectrum-gradient)"
       stroke-width="2.5" stroke-linecap="round"/>`;
   }).join("");
-  const marks = channels.map(([channel, label, colour], i) => {
+  const marks = channels.map(([channel, label, colour, nm], i) => {
     const centre = centres[i];
     const value = rgb[channel];
     const foot = `<text x="${centre.toFixed(1)}" y="${h - 6}" class="tick"
-        text-anchor="middle">${channel}</text>`;
+        text-anchor="middle">${channel} ${nm} nm</text>`;
     if (value === null || value === undefined) {
       return `<text x="${centre.toFixed(1)}" y="${(py(0) - 6).toFixed(1)}"
         fill="${colour}" font-size="10" font-weight="700"
@@ -1036,13 +1042,38 @@ function historySvg(points, min, max, accent,
     }
   }
   if (segment.length) segments.push(segment);
-  // Shading is a smooth vertical value gradient under the
-  // curve (reporter example: green low, through yellow, to
-  // orange/red high), coloured by height at each point.
+  // Shading is a smooth vertical gradient under the curve,
+  // coloured by value against the user's limits (reporter:
+  // above the limit red, below the limit dodger blue):
+  // dodger blue below min, green inside the range, amber
+  // at max, red above it. One limit only colours its side;
+  // no confirmed limits keeps the plain height gradient
+  // (green low, through yellow, to orange/red high).
   // Never flat per-segment in/out columns: an excursion
   // must not paint the whole column under it one colour.
-  // The user's limit lines stay drawn and labelled; the
-  // gradient itself does not judge against them.
+  const offsetOf = (v) => Math.min(1, Math.max(0,
+    (v - y0) / (y1 - y0)));
+  const gradientStops = (() => {
+    const loLim = confirmed ? min : null;
+    const hiLim = confirmed ? max : null;
+    if (loLim !== null && hiLim !== null) {
+      return [[0, "#1e90ff"], [offsetOf(loLim), "#43a047"],
+        [offsetOf((loLim + hiLim) / 2), "#9ccc65"],
+        [offsetOf(hiLim), "#fb8c00"], [1, "#e53935"]];
+    }
+    if (hiLim !== null) {
+      return [[0, "#43a047"], [offsetOf(hiLim), "#fb8c00"],
+        [1, "#e53935"]];
+    }
+    if (loLim !== null) {
+      return [[0, "#1e90ff"], [offsetOf(loLim), "#43a047"],
+        [1, "#66bb6a"]];
+    }
+    return [[0, "#00897b"], [0.38, "#43a047"],
+      [0.62, "#fdd835"], [0.82, "#fb8c00"], [1, "#e53935"]];
+  })().map(([offset, colour]) =>
+    `<stop offset="${offset.toFixed(3)}" stop-color="${colour}"/>`
+  ).join("");
   const paths = segments.map((seg) => {
     if (seg.length === 1) {
       return `<circle cx="${px(seg[0][0])}" cy="${py(seg[0][1])}" r="5" fill="url(#seneye-history-gradient)"/>`;
@@ -1078,7 +1109,7 @@ function historySvg(points, min, max, accent,
   const timeLabel = (t) => new Date(t).toLocaleTimeString(
     [], { hour: "2-digit", minute: "2-digit" });
   return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="history graph">
-    <defs><linearGradient id="seneye-history-gradient" x1="0" y1="${py(y0).toFixed(1)}" x2="0" y2="${py(y1).toFixed(1)}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#00897b"/><stop offset="0.38" stop-color="#43a047"/><stop offset="0.62" stop-color="#fdd835"/><stop offset="0.82" stop-color="#fb8c00"/><stop offset="1" stop-color="#e53935"/></linearGradient></defs>
+    <defs><linearGradient id="seneye-history-gradient" x1="0" y1="${py(y0).toFixed(1)}" x2="0" y2="${py(y1).toFixed(1)}" gradientUnits="userSpaceOnUse">${gradientStops}</linearGradient></defs>
     ${grid}
     ${rangeLine(min, "min")}${rangeLine(max, "max")}
     ${paths}
@@ -1093,9 +1124,11 @@ function historySvg(points, min, max, accent,
 function rgbHistorySvg(series, windowStart, windowEnd) {
   // RAW RGB history: the three reported spectrum sensors
   // as three lines (red/green/blue), each with a faint
-  // fill of its own colour. Gaps break a line; a channel
-  // with no points is named in the legend as no data,
-  // never drawn as zero.
+  // fill of its own colour. Spectrum points are sparse, so
+  // the line joins every reported point (dots kept on the
+  // points) instead of leaving unjoined dots at every
+  // gap; a channel with no points is named in the legend
+  // as no data, never drawn as zero.
   const w = 640, h = 230, left = 56, right = 14, top = 22,
     bottom = 28;
   const pw = w - left - right, ph = h - top - bottom;
@@ -1109,29 +1142,23 @@ function rgbHistorySvg(series, windowStart, windowEnd) {
     ((t - windowStart) / Math.max(1, windowEnd - windowStart)) * pw;
   const py = (v) => top + ((hi - v) / (hi - lo || 1)) * ph;
   const paths = channels.map(([channel, , colour]) => {
-    const segments = [];
-    let segment = [];
-    for (const point of series[channel] || []) {
-      if (point[1] === null) {
-        if (segment.length) segments.push(segment);
-        segment = [];
-      } else segment.push(point);
-    }
-    if (segment.length) segments.push(segment);
-    return segments.map((seg) => {
-      if (seg.length === 1) {
-        return `<circle cx="${px(seg[0][0]).toFixed(1)}" cy="${py(seg[0][1]).toFixed(1)}" r="5" fill="${colour}"/>`;
-      }
-      const line = seg.map(([t, v], i) =>
-        `${i ? "L" : "M"}${px(t).toFixed(1)} ${py(v).toFixed(1)}`
-      ).join(" ");
-      const shade = `${line} L${px(seg[seg.length - 1][0]).toFixed(1)} ` +
-        `${py(lo).toFixed(1)} L${px(seg[0][0]).toFixed(1)} ` +
-        `${py(lo).toFixed(1)} Z`;
-      return `<path class="rgb-shade" d="${shade}" fill="${colour}" opacity=".16"/>` +
-        `<path d="${line}" fill="none" stroke="${colour}" ` +
-        `stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`;
-    }).join("");
+    const seg = (series[channel] || [])
+      .filter((point) => point[1] !== null);
+    if (!seg.length) return "";
+    const dots = seg.map(([t, v]) =>
+      `<circle cx="${px(t).toFixed(1)}" cy="${py(v).toFixed(1)}" ` +
+      `r="3.5" fill="${colour}"/>`).join("");
+    if (seg.length === 1) return dots;
+    const line = seg.map(([t, v], i) =>
+      `${i ? "L" : "M"}${px(t).toFixed(1)} ${py(v).toFixed(1)}`
+    ).join(" ");
+    const shade = `${line} L${px(seg[seg.length - 1][0]).toFixed(1)} ` +
+      `${py(lo).toFixed(1)} L${px(seg[0][0]).toFixed(1)} ` +
+      `${py(lo).toFixed(1)} Z`;
+    return `<path class="rgb-shade" d="${shade}" fill="${colour}" opacity=".16"/>` +
+      `<path d="${line}" fill="none" stroke="${colour}" ` +
+      `stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>` +
+      dots;
   }).join("");
   const legend = channels.map(([channel, label, colour], i) => {
     const has = (series[channel] || []).some(([, v]) => v !== null);

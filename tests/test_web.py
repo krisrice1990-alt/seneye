@@ -500,7 +500,9 @@ class WebParsingTests(unittest.TestCase):
             'fill="url(#seneye-spectrum-gradient)" '
             'fill-opacity="0.28"', text)
         self.assertIn(
-            "edges anchor at 0, not a measured wavelength "
+            "edges anchor at 0; points at representative "
+            "wavelengths (blue 450 nm, green 530 nm, "
+            "red 660 nm), not a measured wavelength "
             "spectrum", text)
         # Missing blue: no left anchor or segment, right
         # anchor stays; caption names only the right edge.

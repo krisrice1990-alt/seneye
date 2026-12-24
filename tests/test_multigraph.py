@@ -14,7 +14,15 @@ class Multigraph(unittest.TestCase):
         # (green low -> yellow -> orange/red high), never
         # flat per-segment in/out columns or zone bands.
         self.assertIn("seneye-history-gradient", JS)
-        self.assertIn("smooth vertical value gradient", JS)
+        # Colour follows the limits: dodger blue below
+        # min, red above max.
+        self.assertIn("#1e90ff", JS)
+        self.assertIn("above the limit red, below the limit dodger blue", JS)
+        # RGB line joins every reported point; spectrum
+        # points sit at representative wavelengths.
+        self.assertIn("joins every reported point", JS)
+        self.assertIn("blue 450 nm, green 530 nm, red 660 nm", JS)
+        self.assertIn("smooth vertical gradient", JS)
         self.assertNotIn("zoneColour", JS)
         self.assertNotIn("zoneBands", JS)
     def test_raw_spectrum_and_rgb_graph(self):

@@ -502,8 +502,7 @@ out.spectrumAnchors = (() => {
     fullShadeFill: full.includes(
       'fill="url(#seneye-spectrum-gradient)" fill-opacity="0.28"'),
     fullCaption: full.includes(
-      "edges anchor at 0, "
-      + "not a measured wavelength spectrum"),
+      "edges anchor at 0; points at representative wavelengths"),
     noBlueAnchors: count(noBlue, 'class="spectrum-anchor"'),
     noBlueLeft: noBlue.includes('cx="30.0"'),
     noBlueCaption: noBlue.includes("right edge anchors at 0")
