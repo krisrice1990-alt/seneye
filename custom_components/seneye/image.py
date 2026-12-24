@@ -41,18 +41,21 @@ async def async_setup_entry(
         return
 
     def build(device: SeneyeDevice) -> list[ImageEntity]:
-        # Spectrum curve pictures created up front from the
-        # model when the option is on: Reef/unknown get the
-        # primary plus distinct Lux picture; Home/Pond Lux
-        # only (never PAR). Visible/unavailable until a fresh
-        # point for that widget exists.
+        # Spectrum curve picture created up front from the
+        # model when the option is on: one picture only —
+        # Reef PAR, Home/Pond Lux (never PAR). The duplicate
+        # distinct-Lux picture beside a PAR spectrum is no
+        # longer created and stale registry entries are
+        # removed at setup; only a tank whose model is not
+        # known yet also gets it, cleaned up once known Reef.
+        # Visible/unavailable until a fresh point exists.
         home_pond = device.type_code in ("1", "2")
         images = [
             SeneyeSpectrumImage(
                 hass, coordinator, entry, device.device_id
             )
         ]
-        if not home_pond:
+        if not home_pond and device.type_code != "3":
             images.append(
                 SeneyeSpectrumImage(
                     hass, coordinator, entry, device.device_id,

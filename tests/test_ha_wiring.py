@@ -2424,8 +2424,8 @@ class DashboardTests(unittest.TestCase):
             manifest["dependencies"], ["frontend", "http"]
         )
         self.assertEqual(manifest["after_dependencies"], ["lovelace"])
-        self.assertEqual(manifest["version"], "0.5.18")
-        self.assertEqual(const.VERSION, "0.5.18")
+        self.assertEqual(manifest["version"], "0.5.19")
+        self.assertEqual(const.VERSION, "0.5.19")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -2471,7 +2471,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.18",
+            "/seneye-card/seneye-card.js?v=0.5.19",
         )
 
         registered = []
@@ -2524,13 +2524,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(registered[0].url_path, "/seneye-card")
         self.assertTrue(registered[0].path.endswith("frontend"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.18"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.19"]
         )
         # Lovelace module resource created for dashboards.
         self.assertEqual(
             resources.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.18"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.19"}],
         )
         # Second call: static path once per run, no duplicate
         # resource (extra-JS stub appends; real HA dedupes).
@@ -2556,11 +2556,11 @@ class DashboardTests(unittest.TestCase):
             {"id": "c", "res_type": "module",
              "url": "/hacsfiles/other/other.js"},
             {"id": "d", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.18"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.19"},
             {"id": "e", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.18"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.19"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.18"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.19"},
             {"id": "g", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=custom"},
         ])
@@ -2583,7 +2583,7 @@ class DashboardTests(unittest.TestCase):
             {"id": "a", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=0.5.1"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.18"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.19"},
         ])
         hass2b.data["lovelace"] = _Lovelace(different)
         self.assertTrue(
@@ -2593,7 +2593,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             different.updated,
             [("a", {"res_type": "module",
-                    "url": "/seneye-card/seneye-card.js?v=0.5.18"})],
+                    "url": "/seneye-card/seneye-card.js?v=0.5.19"})],
         )
         self.assertEqual(different.deleted, [])
 
@@ -5433,10 +5433,9 @@ class SpectrumTests(unittest.TestCase):
              if not k.startswith("lux_")},
             {"light_red": 50, "light_green": 85, "light_blue": 100},
         )
-        # Lux spectrum exists hidden/unavailable up front.
-        self.assertTrue(all(
-            not spectrum[k].available
-            for k in spectrum if k.startswith("lux_")))
+        # Reef (PAR primary): no duplicate Lux set at all.
+        self.assertFalse(any(
+            k.startswith("lux_") for k in spectrum))
         self.assertTrue(all(
             e.available for k, e in spectrum.items()
             if not k.startswith("lux_")))
@@ -5457,8 +5456,8 @@ class SpectrumTests(unittest.TestCase):
                 FakeHass([entry]), entry, images.extend
             )
         )
-        # Primary + hidden Lux picture up front.
-        self.assertEqual(len(images), 2)
+        # One picture only on a Reef; no Lux duplicate.
+        self.assertEqual(len(images), 1)
         svg = asyncio.run(images[0].async_image()).decode()
         self.assertIn("B 100%", svg)
         self.assertEqual(images[0]._attr_content_type, "image/svg+xml")
@@ -5500,20 +5499,15 @@ class SpectrumTests(unittest.TestCase):
             for e in added
             if isinstance(e, sensor_mod.SeneyeSpectrumSensor)
         }
-        # Primary unchanged; distinct Lux channels alongside.
+        # Reef: primary only, even though the board also
+        # exposed a Lux widget with the same percentages —
+        # the duplicate Lux set is not created (v0.5.19).
         self.assertEqual(
             {k: e.native_value for k, e in spectrum.items()},
             {
                 "light_red": 50, "light_green": 85,
-                "light_blue": 100, "lux_light_red": 20,
-                "lux_light_green": 40, "lux_light_blue": 60,
+                "light_blue": 100,
             },
-        )
-        self.assertEqual(
-            spectrum["lux_light_red"].extra_state_attributes[
-                "widget"
-            ],
-            "lux",
         )
         # Constant fresh RGB force-writes every poll or the
         # history graph draws no lines (single recorder
@@ -5526,20 +5520,15 @@ class SpectrumTests(unittest.TestCase):
         self.assertEqual(
             spectrum["light_red"]._attr_name, "PAR light red"
         )
-        self.assertEqual(
-            spectrum["lux_light_red"]._attr_name, "Lux light red"
-        )
         self.assertFalse(
             hasattr(
                 spectrum["light_red"],
                 "_attr_suggested_display_precision",
             )
         )
-        # Lux data gone: Lux sensors unavailable, primary fine.
         coordinator.spectrum = {"1": self._reading()}
-        self.assertFalse(spectrum["lux_light_red"].available)
         self.assertTrue(spectrum["light_red"].available)
-        # Both curve images, Lux distinct from primary.
+        # One curve image on a Reef, no Lux duplicate.
         coordinator.spectrum = {"1": reading}
         images = []
         asyncio.run(
@@ -5549,28 +5538,8 @@ class SpectrumTests(unittest.TestCase):
         )
         self.assertEqual(
             {i._attr_name for i in images},
-            {"RAW Spectrum (PAR)", "RAW Spectrum (Lux)"},
+            {"RAW Spectrum (PAR)"},
         )
-        lux_image = next(
-            i for i in images if i._attr_name == "RAW Spectrum (Lux)"
-        )
-        svg = asyncio.run(lux_image.async_image()).decode()
-        self.assertIn("B 60%", svg)
-        self.assertIn("R 20%", svg)
-        # No distinct Lux reading: Lux entities hidden/unavail.
-        coordinator.spectrum = {"1": self._reading()}
-        added2 = []
-        asyncio.run(
-            sensor_mod.async_setup_entry(
-                FakeHass([entry]), entry, added2.extend
-            )
-        )
-        self.assertTrue(all(
-            not e.available
-            for e in added2
-            if isinstance(e, sensor_mod.SeneyeSpectrumSensor)
-            and e.entity_description.key.startswith("lux_light")
-        ))
 
     def _spectrum_entities(self, device, reading):
         coordinator = types.SimpleNamespace(
@@ -5821,16 +5790,21 @@ class SpectrumTests(unittest.TestCase):
         self.assertTrue(
             {"light", "par", "pur", "lux_light_red"}
             <= set(reported))
-        # Known Reef: no Light, everything else stays.
+        # Known Reef: no Light, no distinct Lux set (created
+        # while unknown, now unavailable; registry cleanup
+        # removes it at next setup), everything else stays.
         device.type_code = "3"
         self.assertFalse(readings["light"].available)
         for key in ("par", "pur", "lux", "kelvin"):
             self.assertTrue(readings[key].available, key)
-        self.assertTrue(spectrum["lux_light_red"].available)
-        self.assertTrue(lux_image.available)
-        self.assertNotIn(
-            "light",
-            status.extra_state_attributes["reported_readings"])
+        self.assertFalse(spectrum["lux_light_red"].available)
+        self.assertFalse(lux_image.available)
+        self.assertTrue(primary_image.available)
+        for key in ("light", "lux_light_red"):
+            self.assertNotIn(
+                key,
+                status.extra_state_attributes[
+                    "reported_readings"])
         # Changed to Home: no PAR/PUR/distinct Lux, and the
         # PAR primary spectrum/image go unavailable; Light
         # and reported Lux/Kelvin stay.

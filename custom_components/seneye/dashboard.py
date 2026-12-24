@@ -678,9 +678,10 @@ def _spectrum_cards(
     curve picture + B/G/R tiles + RGB history for the one
     shown spectrum (PAR preferred when both widgets
     supplied data, Lux when that is all the tank reports;
-    Home/Pond Lux only). The other widget's sensors and
-    picture entity stay available for hand-made dashboards;
-    only the duplicate generated section is dropped. With
+    Home/Pond Lux only). On a Reef the duplicate distinct
+    Lux sensors/picture are not created at all (v0.5.19);
+    a stale set in the entity dict is never shown beside
+    the PAR spectrum. With
     it off, the
     curve picture only. If a widget has B/G/R sensors but
     no curve picture entity yet, its RGB history is the
@@ -715,8 +716,8 @@ def _spectrum_cards(
             and key != "lux_spectrum_curve"
         }
     # One spectrum section: the primary (PAR on a Reef) when
-    # its picture/sensors exist, else the distinct Lux set.
-    # Both sensor sets stay created either way.
+    # its picture/sensors exist, else the distinct Lux set
+    # (unknown-model tanks only; Reef has no Lux set).
     if "spectrum_curve" in entities or any(
         key in entities for key in SPECTRUM_KEYS
     ):

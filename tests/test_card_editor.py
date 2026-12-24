@@ -473,7 +473,7 @@ out.spectrum = {
 };
 // Anchors + shade: extremities anchored at 0, gradient shade under the curve, no
 // anchor on a missing side, flat at 0 with lights off.
-// Card plot: left edge x=30, right edge x=312, anchor cy = py(0) = 138.0.
+// Card plot: left edge x=30, right edge x=312, anchor cy = py(0) = 124.0.
 out.spectrumAnchors = (() => {
   const count = (html, needle) => html.split(needle).length - 1;
   const full = spectrumCard({ entities: rgbEntities },
@@ -495,14 +495,21 @@ out.spectrumAnchors = (() => {
   return {
     fullAnchors: count(full, 'class="spectrum-anchor"'),
     fullLeft: full.includes(
-      '<circle class="spectrum-anchor" cx="30.0" cy="138.0"'),
+      '<circle class="spectrum-anchor" cx="30.0" cy="124.0"'),
     fullRight: full.includes(
-      '<circle class="spectrum-anchor" cx="312.0" cy="138.0"'),
+      '<circle class="spectrum-anchor" cx="312.0" cy="124.0"'),
     fullShade: count(full, 'class="spectrum-shade"'),
     fullShadeFill: full.includes(
       'fill="url(#seneye-spectrum-gradient)" fill-opacity="0.28"'),
     fullCaption: full.includes(
       "edges anchor at 0; points at representative wavelengths"),
+    // Colour word over nm on the x-axis; extreme anchors
+    // violet (400 nm end) and deep red (700 nm end).
+    axisLabels: [">Blue</text>", ">450 nm</text>",
+      ">Green</text>", ">530 nm</text>", ">Red</text>",
+      ">660 nm</text>"].every((t) => full.includes(t)),
+    anchorColours: full.includes('fill="#7e57c2"')
+      && full.includes('fill="#b71c1c"'),
     noBlueAnchors: count(noBlue, 'class="spectrum-anchor"'),
     noBlueLeft: noBlue.includes('cx="30.0"'),
     noBlueCaption: noBlue.includes("right edge anchors at 0")
@@ -517,9 +524,9 @@ out.spectrumAnchors = (() => {
     zeroAnchors: count(zero, 'class="spectrum-anchor"'),
     zeroShade: count(zero, 'class="spectrum-shade"'),
     zeroFlat: zero.includes(
-        '<circle class="spectrum-anchor" cx="30.0" cy="138.0"')
+        '<circle class="spectrum-anchor" cx="30.0" cy="124.0"')
       && zero.includes(
-        '<circle class="spectrum-anchor" cx="312.0" cy="138.0"'),
+        '<circle class="spectrum-anchor" cx="312.0" cy="124.0"'),
     greenOnlyAnchor: greenOnly.includes("spectrum-anchor"),
     greenOnlyShade: greenOnly.includes("spectrum-shade"),
   };
@@ -2383,6 +2390,8 @@ class CardEditorTests(unittest.TestCase):
         self.assertEqual(anch["fullShade"], 1)
         self.assertTrue(anch["fullShadeFill"])
         self.assertTrue(anch["fullCaption"])
+        self.assertTrue(anch["axisLabels"])
+        self.assertTrue(anch["anchorColours"])
         graph = self.out["graphDefault"]
         self.assertEqual(graph["calls"], 1)
         for key in ("callIsTemperature", "activeChip",

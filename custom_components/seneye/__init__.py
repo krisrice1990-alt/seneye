@@ -170,8 +170,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # entities for these tanks onto the current identity
         # (keeping entity_ids) instead of duplicating them.
         # Guarded inside; never breaks setup.
+        _devices = getattr(coordinator, "data", None) or {}
         async_repair_registry_entities(
-            hass, entry, list((getattr(coordinator, "data", None) or {}).keys())
+            hass,
+            entry,
+            list(_devices.keys()),
+            par_device_ids=[
+                device_id
+                for device_id, device in _devices.items()
+                if getattr(device, "type_code", None) == "3"
+            ],
         )
 
         def _clear_runtime_data() -> None:

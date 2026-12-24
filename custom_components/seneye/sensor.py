@@ -354,9 +354,15 @@ async def async_setup_entry(
                 )
         # Light spectrum red/green/blue % from the seneye.me
         # website, created up front from the model when the
-        # option is on: Reef/unknown get the primary spectrum
-        # plus the distinct Lux spectrum; Home/Pond get Lux
-        # spectrum only (never PAR). Channels with no current
+        # option is on: one RAW RGB set only — Reef gets the
+        # PAR spectrum (the distinct Lux set reported the
+        # same percentages and is no longer created; stale
+        # registry entries are removed at setup), Home/Pond
+        # get Lux spectrum only (never PAR). Only a tank
+        # whose model is not known yet also gets the distinct
+        # Lux set, so a Lux point is not lost before the type
+        # lands; it goes unavailable and is cleaned up once
+        # the tank is known Reef. Channels with no current
         # point are visible/unavailable, never fake values,
         # and report when the website fetch lands. (They are
         # created before that fetch, so hiding them until
@@ -369,7 +375,7 @@ async def async_setup_entry(
                 )
                 for description in SPECTRUM_DESCRIPTIONS
             )
-            if not home_pond:
+            if not home_pond and device.type_code != "3":
                 entities.extend(
                     SeneyeSpectrumSensor(
                         coordinator,

@@ -39,7 +39,11 @@ def current_model_allows(
     unknown stayed available on a tank now known to be a
     Reef, and PAR / distinct-Lux entities leaked onto a
     Home/Pond. Availability therefore re-checks the current
-    type every poll: Reef has no Light; Home/Pond have no
+    type every poll: Reef has no Light and no distinct Lux
+    spectrum (its primary spectrum is PAR and both widgets
+    report the same B/G/R percentages, so the duplicate Lux
+    set is not created and stale registry entries for it are
+    removed at setup); Home/Pond have no
     PAR, no PUR, and no distinct Lux spectrum (their Lux
     spectrum is the primary one) — even if a foreign
     payload or a stale spectrum point carries the data.
@@ -49,7 +53,11 @@ def current_model_allows(
     no filter, as at creation.
     """
     if type_code == "3":  # Reef
-        return key != "light"
+        if distinct_lux:
+            return False
+        return key != "light" and not (key or "").startswith(
+            "lux_light_"
+        ) and key != "lux_spectrum_curve"
     if type_code in ("1", "2"):  # Home / Pond
         if distinct_lux:
             return False
@@ -164,7 +172,9 @@ def _registry_flag(value: object) -> str | None:
     return str(getattr(value, "value", value)).lower()
 
 
-def async_repair_registry_entities(hass, entry, device_ids) -> dict:
+def async_repair_registry_entities(
+    hass, entry, device_ids, par_device_ids=()
+) -> dict:
     """Unhide/adopt this entry's registry entities. Returns counts.
 
     Two repairs, both conservative:
@@ -190,7 +200,9 @@ def async_repair_registry_entities(hass, entry, device_ids) -> dict:
       current unique id. Another live entry's entities are
       never taken.
     """
-    counts = {"unhidden": 0, "enabled": 0, "adopted": 0}
+    counts = {
+        "unhidden": 0, "enabled": 0, "adopted": 0, "removed": 0
+    }
     try:
         from homeassistant.helpers import entity_registry as er
 
@@ -204,6 +216,17 @@ def async_repair_registry_entities(hass, entry, device_ids) -> dict:
     identity = entry_identity(entry)
     entry_id = getattr(entry, "entry_id", None)
     current_devices = {str(device_id) for device_id in device_ids}
+    par_devices = {str(device_id) for device_id in par_device_ids}
+    # Duplicate distinct-Lux spectrum entities on a PAR
+    # (Reef) tank: removed from the registry at setup so
+    # they do not linger as unavailable orphans. Scoped to
+    # this integration's own lux_light_*/lux_spectrum_curve
+    # unique ids on tanks known to be PAR; Lux-only tanks
+    # (their Lux spectrum is the primary one) never match.
+    duplicate_lux_keys = {
+        "lux_light_red", "lux_light_green", "lux_light_blue",
+        "lux_spectrum_curve",
+    }
 
     def _other_entry_gone(other_id) -> bool:
         if not other_id or other_id == entry_id:
@@ -247,6 +270,22 @@ def async_repair_registry_entities(hass, entry, device_ids) -> dict:
             continue
         item_identity, device_id, key = parsed
         owner = getattr(item, "config_entry_id", None)
+        if (
+            key in duplicate_lux_keys
+            and device_id in par_devices
+            and not (owner and owner != entry_id
+                     and not _other_entry_gone(owner))
+        ):
+            try:
+                registry.async_remove(item.entity_id)
+            except Exception:
+                _LOGGER.debug(
+                    "Seneye duplicate Lux registry removal "
+                    "failed", exc_info=True,
+                )
+                continue
+            counts["removed"] += 1
+            continue
         if item_identity == identity:
             adopt = False
             if owner != entry_id:
@@ -350,10 +389,11 @@ def async_repair_registry_entities(hass, entry, device_ids) -> dict:
     if any(counts.values()):
         _LOGGER.info(
             "Seneye registry repair: %d adopted, %d unhidden, "
-            "%d re-enabled",
+            "%d re-enabled, %d duplicate Lux removed",
             counts["adopted"],
             counts["unhidden"],
             counts["enabled"],
+            counts["removed"],
         )
     return counts
 

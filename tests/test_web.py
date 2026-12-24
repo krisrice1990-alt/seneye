@@ -430,14 +430,14 @@ class WebParsingTests(unittest.TestCase):
                 self.assertNotIn(f">{nm}</text>", text)
             self.assertNotIn("<b>spectrum</b>", text)
         # Point heights are the exact percentages: plot
-        # top=52, bottom=284 (height 320), so 100% sits at
-        # cy=52, 50% at cy=168, 0% at cy=284.
+        # top=52, bottom=266 (height 320, two-line colour/nm
+        # axis labels), so 100% sits at cy=52, 0% at cy=266.
         text = web.spectrum_svg(
             web.SpectrumReading(red=50, green=100, blue=0)
         ).decode()
-        self.assertIn('cy="284.0"', text)
+        self.assertIn('cy="266.0"', text)
         self.assertIn('cy="52.0"', text)
-        self.assertIn('cy="284.0"', text)
+        self.assertIn('cy="266.0"', text)
         # Lights off: all zero is real reported data, flat
         # coloured curve at 0, no white dashed line.
         zero = web.spectrum_svg(
@@ -448,7 +448,7 @@ class WebParsingTests(unittest.TestCase):
         self.assertIn(">R 0%</text>", zero)
         # Three channel points plus the two edge anchors,
         # all flat at 0.
-        self.assertEqual(zero.count('cy="284.0"'), 5)
+        self.assertEqual(zero.count('cy="266.0"'), 5)
         self.assertNotIn("#e8e8e8", zero)
         self.assertNotIn("stroke-dasharray", zero)
         # Exact numbers: 50.6 labels 50.6 (never rounded to
@@ -484,17 +484,26 @@ class WebParsingTests(unittest.TestCase):
 
     def test_spectrum_svg_anchors_and_shade(self):
         # Anchors at the extremities sit at 0: left x=48,
-        # right x=624, both cy = py(0) = 284.0, shaded.
+        # right x=624, both cy = py(0) = 266.0, shaded.
+        # Extreme anchors coloured per spectrum position:
+        # violet 400 nm end, deep red 700 nm end; x-axis
+        # colour word over representative nm.
         text = web.spectrum_svg(
             web.SpectrumReading(red=50, green=100, blue=83)
         ).decode()
         self.assertEqual(text.count('class="spectrum-anchor"'), 2)
         self.assertIn(
             '<circle class="spectrum-anchor" cx="48.0" '
-            'cy="284.0"', text)
+            'cy="266.0"', text)
         self.assertIn(
             '<circle class="spectrum-anchor" cx="624.0" '
-            'cy="284.0"', text)
+            'cy="266.0"', text)
+        self.assertIn('fill="#7e57c2"', text)
+        self.assertIn('fill="#b71c1c"', text)
+        for word, nm in (("Blue", "450 nm"), ("Green", "530 nm"),
+                         ("Red", "660 nm")):
+            self.assertIn(f">{word}</text>", text)
+            self.assertIn(f">{nm}</text>", text)
         self.assertEqual(text.count('class="spectrum-shade"'), 1)
         self.assertIn(
             'fill="url(#seneye-spectrum-gradient)" '
@@ -537,10 +546,10 @@ class WebParsingTests(unittest.TestCase):
         self.assertEqual(zero.count('class="spectrum-anchor"'), 2)
         self.assertIn(
             '<circle class="spectrum-anchor" cx="48.0" '
-            'cy="284.0"', zero)
+            'cy="266.0"', zero)
         self.assertIn(
             '<circle class="spectrum-anchor" cx="624.0" '
-            'cy="284.0"', zero)
+            'cy="266.0"', zero)
         self.assertEqual(zero.count('class="spectrum-shade"'), 1)
         # Green only: no anchor, no shade, no invented curve.
         text = web.spectrum_svg(

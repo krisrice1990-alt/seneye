@@ -144,6 +144,11 @@ class _FakeRegistry:
     def __init__(self, items):
         self.entities = {item.entity_id: item for item in items}
         self.updates = []
+        self.removed = []
+
+    def async_remove(self, entity_id):
+        self.removed.append(entity_id)
+        self.entities.pop(entity_id, None)
 
     def async_update_entity(self, entity_id, **updates):
         self.updates.append((entity_id, updates))
@@ -159,7 +164,8 @@ class _FakeRegistry:
 
 
 class RegistryRepairTests(unittest.TestCase):
-    def _repair(self, items, entry=None, live_entries=None):
+    def _repair(self, items, entry=None, live_entries=None,
+                par_device_ids=()):
         entry = entry or FakeEntry()
         registry = _FakeRegistry(items)
         module = types.ModuleType(
@@ -187,7 +193,8 @@ class RegistryRepairTests(unittest.TestCase):
         )
         try:
             counts = entity_mod.async_repair_registry_entities(
-                hass, entry, ["1"]
+                hass, entry, ["1"],
+                par_device_ids=par_device_ids,
             )
         finally:
             if previous is None:
@@ -239,6 +246,57 @@ class RegistryRepairTests(unittest.TestCase):
             registry.entities["sensor.reef_limit"].hidden_by,
             "integration",
         )
+
+    def test_duplicate_lux_removed_only_on_par_tank(self):
+        # v0.5.19: stale distinct-Lux sensors/picture on a
+        # Reef (PAR) tank are removed from the registry;
+        # the same keys on a Lux-only tank, other entities,
+        # and another live entry's entities are untouched.
+        entry = FakeEntry()
+        other = FakeEntry(entry_id="entry-2")
+        identity = const.entry_identity(entry)
+        items = [
+            _RegistryItem(
+                f"sensor.reef_{key}",
+                const.entity_unique_id(identity, "1", key),
+            )
+            for key in ("lux_light_red", "lux_light_green",
+                        "lux_light_blue", "light_red")
+        ] + [
+            _RegistryItem(
+                "image.reef_lux_spectrum_curve",
+                const.entity_unique_id(
+                    identity, "1", "lux_spectrum_curve"),
+                domain="image",
+            ),
+            _RegistryItem(
+                "sensor.home_lux_light_red",
+                const.entity_unique_id(
+                    identity, "2", "lux_light_red"),
+            ),
+            _RegistryItem(
+                "sensor.other_lux_light_red",
+                const.entity_unique_id(
+                    identity, "1", "lux_light_red"),
+                config_entry_id="entry-2",
+            ),
+        ]
+        registry, counts = self._repair(
+            items, entry=entry, live_entries=[entry, other],
+            par_device_ids=["1"],
+        )
+        self.assertEqual(counts["removed"], 4)
+        self.assertEqual(
+            sorted(registry.removed),
+            ["image.reef_lux_spectrum_curve",
+             "sensor.reef_lux_light_blue",
+             "sensor.reef_lux_light_green",
+             "sensor.reef_lux_light_red"],
+        )
+        for kept in ("sensor.reef_light_red",
+                     "sensor.home_lux_light_red",
+                     "sensor.other_lux_light_red"):
+            self.assertIn(kept, registry.entities)
 
     def test_orphan_adopted_keeping_entity_id(self):
         entry = FakeEntry()

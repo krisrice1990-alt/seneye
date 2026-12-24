@@ -894,7 +894,7 @@ def spectrum_svg(
     entity because HA's markdown card strips inline SVG.
     """
     width, height = 640, 320
-    left, right, top, bottom = 48, 16, 52, 36
+    left, right, top, bottom = 48, 16, 52, 54
     plot_w = width - left - right
     plot_h = height - top - bottom
     values = reading.channels()
@@ -965,9 +965,11 @@ def spectrum_svg(
         f'<circle class="spectrum-anchor" cx="{x:.1f}" '
         f'cy="{py(0.0):.1f}" r="5" '
         f'fill="{colour}"/>'
+        # Extreme anchors coloured per spectrum position:
+        # violet at the 400 nm end, deep red at 700 nm.
         for channel, x, colour in (
-            ("blue", left, "#42a5f5"),
-            ("red", width - right, "#ef5350"),
+            ("blue", left, "#7e57c2"),
+            ("red", width - right, "#b71c1c"),
         )
         if values[channel] is not None
     )
@@ -997,10 +999,16 @@ def spectrum_svg(
                 f'font-weight="bold" text-anchor="middle">'
                 f"{label} {_exact(value)}%</text>"
             )
+        # X-axis: colour word (in its channel colour) over
+        # the representative wavelength, per tester ask.
         marks.append(
+            f'<text x="{centre:.1f}" y="{height - 30}" '
+            f'fill="{colour}" font-size="14" '
+            f'font-weight="bold" text-anchor="middle">'
+            f'{channel.capitalize()}</text>'
             f'<text x="{centre:.1f}" y="{height - 12}" '
             f'fill="#9aa3b2" font-size="12" '
-            f'text-anchor="middle">{channel.capitalize()} '
+            f'text-anchor="middle">'
             f'{_WAVELENGTH_NM[channel]} nm</text>'
         )
     # Count-aware caption: never claim three points (or a
@@ -1077,11 +1085,13 @@ def spectrum_svg(
         f"<title>{safe_title}</title>"
         f'<rect width="{width}" height="{height}" fill="#14171d"/>'
         f'<defs><linearGradient id="seneye-spectrum-gradient" '
-        f'x1="{centres[0]:.1f}" y1="0" x2="{centres[2]:.1f}" '
+        f'x1="{left}" y1="0" x2="{width - right}" '
         f'y2="0" gradientUnits="userSpaceOnUse">'
-        f'<stop offset="0" stop-color="#42a5f5"/>'
-        f'<stop offset="0.5" stop-color="#66bb6a"/>'
-        f'<stop offset="1" stop-color="#ef5350"/>'
+        f'<stop offset="0" stop-color="#7e57c2"/>'
+        f'<stop offset="0.167" stop-color="#42a5f5"/>'
+        f'<stop offset="0.433" stop-color="#66bb6a"/>'
+        f'<stop offset="0.867" stop-color="#ef5350"/>'
+        f'<stop offset="1" stop-color="#b71c1c"/>'
         f'</linearGradient></defs>'
         + caption
         + "".join(grid)
