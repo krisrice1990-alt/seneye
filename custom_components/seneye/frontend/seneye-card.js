@@ -63,7 +63,7 @@
  *                               still judge. The generated
  *                               dashboard sets it from the
  *                               range-lines pick)
- *   show_stats: false          (Min / Max / Avg under the
+ *   show_stats: false          (Min / Avg / Max under the
  *                               history graph for the
  *                               displayed 24h/7d period,
  *                               default off; RAW RGB shows
@@ -365,7 +365,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.26";
+const SENEYE_CARD_VERSION = "0.5.27";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -771,7 +771,7 @@ const I18N = {
     heater_alarm: "Heater alarm",
     hide_header: "Hide header", hide_top_border: "Hide top border", hide_buttons: "Hide buttons", parameter: "Parameter",
     heat: "Heat", heat_cool: "Heat/cool", auto: "Auto", pause: "Pause", turn_heater_off: "Turn heater off?", confirm: "Confirm", cancel: "Cancel", decrease_target: "Decrease heater target", increase_target: "Increase heater target",
-    graph_buttons_shown: "Graph buttons shown", hide_chip_row: "Hide graph buttons", all_graph_hidden: "All graph readings are hidden — tick one in the card editor.", show_stats: "Show min, max and average", accent_theme: "Use HA theme" },
+    graph_buttons_shown: "Graph buttons shown", hide_chip_row: "Hide graph buttons", all_graph_hidden: "All graph readings are hidden — tick one in the card editor.", show_stats: "Show min, average and max", accent_theme: "Use HA theme" },
   es: { unknown: "desconocido", unavailable: "no disponible", light_spectrum: "RAW Spectrum", no_spectrum_data: "Aún no hay datos de espectro", temperature: "Temperatura", nh3: "Amoníaco NH3",
     nh4: "Amonio NH4", o2: "Oxígeno O2", light: "Luz",
     reef: "Arrecife", freshwater: "Agua dulce", pond: "Estanque",
@@ -796,7 +796,7 @@ const I18N = {
     heater_alarm: "Alarma del calentador",
     hide_header: "Ocultar encabezado", hide_top_border: "Ocultar borde superior", hide_buttons: "Ocultar botones", parameter: "Parámetro",
     heat: "Calentar", heat_cool: "Calentar/enfriar", auto: "Automático", pause: "Pausar", turn_heater_off: "¿Apagar el calentador?", confirm: "Confirmar", cancel: "Cancelar", decrease_target: "Reducir objetivo del calentador", increase_target: "Aumentar objetivo del calentador",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Botones del gráfico visibles", hide_chip_row: "Ocultar botones del gráfico", all_graph_hidden: "Todas las lecturas del gráfico están ocultas: marca una en el editor de la tarjeta.", show_stats: "Mostrar mínimo, máximo y promedio", accent_theme: "Usar tema de HA" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Botones del gráfico visibles", hide_chip_row: "Ocultar botones del gráfico", all_graph_hidden: "Todas las lecturas del gráfico están ocultas: marca una en el editor de la tarjeta.", show_stats: "Mostrar mínimo, promedio y máximo", accent_theme: "Usar tema de HA" },
   fr: { unknown: "inconnu", unavailable: "indisponible", light_spectrum: "RAW Spectrum", no_spectrum_data: "Pas encore de données de spectre", temperature: "Température", nh3: "Ammoniac NH3",
     nh4: "Ammonium NH4", o2: "Oxygène O2", light: "Lumière",
     reef: "Récifal", freshwater: "Eau douce", pond: "Bassin",
@@ -821,7 +821,7 @@ const I18N = {
     heater_alarm: "Alarme du chauffage",
     hide_header: "Masquer l'en-tête", hide_top_border: "Masquer la bordure supérieure", hide_buttons: "Masquer les boutons", parameter: "Paramètre",
     heat: "Chauffer", heat_cool: "Chauffer/refroidir", auto: "Auto", pause: "Pause", turn_heater_off: "Arrêter le chauffage ?", confirm: "Confirmer", cancel: "Annuler", decrease_target: "Diminuer la consigne du chauffage", increase_target: "Augmenter la consigne du chauffage",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Boutons du graphique affichés", hide_chip_row: "Masquer les boutons du graphique", all_graph_hidden: "Toutes les mesures du graphique sont masquées — cochez-en une dans l'éditeur de la carte.", show_stats: "Afficher le minimum, le maximum et la moyenne", accent_theme: "Utiliser le thème HA" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Boutons du graphique affichés", hide_chip_row: "Masquer les boutons du graphique", all_graph_hidden: "Toutes les mesures du graphique sont masquées — cochez-en une dans l'éditeur de la carte.", show_stats: "Afficher le minimum, la moyenne et le maximum", accent_theme: "Utiliser le thème HA" },
   de: { unknown: "unbekannt", unavailable: "nicht verfügbar", light_spectrum: "RAW Spectrum", no_spectrum_data: "Noch keine Spektrumdaten", temperature: "Temperatur", nh3: "Ammoniak NH3",
     nh4: "Ammonium NH4", o2: "Sauerstoff O2", light: "Licht",
     reef: "Riff", freshwater: "Süßwasser", pond: "Teich",
@@ -847,7 +847,7 @@ const I18N = {
     heater_alarm: "Heizungsalarm",
     hide_header: "Kopfzeile ausblenden", hide_top_border: "Oberer Rand ausblenden", hide_buttons: "Schaltflächen ausblenden", parameter: "Parameter",
     heat: "Heizen", heat_cool: "Heizen/Kühlen", auto: "Auto", pause: "Pausieren", turn_heater_off: "Heizung ausschalten?", confirm: "Bestätigen", cancel: "Abbrechen", decrease_target: "Heizungsziel senken", increase_target: "Heizungsziel erhöhen",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Sichtbare Diagrammschaltflächen", hide_chip_row: "Diagrammschaltflächen ausblenden", all_graph_hidden: "Alle Diagrammmesswerte sind ausgeblendet – aktivieren Sie einen im Karten-Editor.", show_stats: "Minimum, Maximum und Durchschnitt anzeigen", accent_theme: "HA-Design verwenden" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Sichtbare Diagrammschaltflächen", hide_chip_row: "Diagrammschaltflächen ausblenden", all_graph_hidden: "Alle Diagrammmesswerte sind ausgeblendet – aktivieren Sie einen im Karten-Editor.", show_stats: "Minimum, Durchschnitt und Maximum anzeigen", accent_theme: "HA-Design verwenden" },
   it: { unknown: "sconosciuto", unavailable: "non disponibile", light_spectrum: "RAW Spectrum", no_spectrum_data: "Nessun dato spettrale ancora", temperature: "Temperatura", nh3: "Ammoniaca NH3",
     nh4: "Ammonio NH4", o2: "Ossigeno O2", light: "Luce",
     reef: "Barriera", freshwater: "Acqua dolce", pond: "Laghetto",
@@ -873,7 +873,7 @@ const I18N = {
     heater_alarm: "Allarme riscaldatore",
     hide_header: "Nascondi intestazione", hide_top_border: "Nascondi bordo superiore", hide_buttons: "Nascondi pulsanti", parameter: "Parametro",
     heat: "Riscalda", heat_cool: "Riscalda/raffredda", auto: "Auto", pause: "Pausa", turn_heater_off: "Spegnere il riscaldatore?", confirm: "Conferma", cancel: "Annulla", decrease_target: "Riduci obiettivo riscaldatore", increase_target: "Aumenta obiettivo riscaldatore",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Pulsanti del grafico mostrati", hide_chip_row: "Nascondi pulsanti del grafico", all_graph_hidden: "Tutte le letture del grafico sono nascoste: selezionane una nell'editor della scheda.", show_stats: "Mostra minimo, massimo e media", accent_theme: "Usa tema HA" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Pulsanti del grafico mostrati", hide_chip_row: "Nascondi pulsanti del grafico", all_graph_hidden: "Tutte le letture del grafico sono nascoste: selezionane una nell'editor della scheda.", show_stats: "Mostra minimo, media e massimo", accent_theme: "Usa tema HA" },
   pt: { unknown: "desconhecido", unavailable: "indisponível", light_spectrum: "RAW Spectrum", no_spectrum_data: "Ainda sem dados de espectro", temperature: "Temperatura", nh3: "Amônia NH3",
     nh4: "Amônio NH4", o2: "Oxigênio O2", light: "Luz",
     reef: "Recife", freshwater: "Água doce", pond: "Lago",
@@ -898,7 +898,7 @@ const I18N = {
     heater_alarm: "Alarme do aquecedor",
     hide_header: "Ocultar cabeçalho", hide_top_border: "Ocultar borda superior", hide_buttons: "Ocultar botões", parameter: "Parâmetro",
     heat: "Aquecer", heat_cool: "Aquecer/resfriar", auto: "Automático", pause: "Pausar", turn_heater_off: "Desligar o aquecedor?", confirm: "Confirmar", cancel: "Cancelar", decrease_target: "Diminuir alvo do aquecedor", increase_target: "Aumentar alvo do aquecedor",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Botões do gráfico mostrados", hide_chip_row: "Ocultar botões do gráfico", all_graph_hidden: "Todas as leituras do gráfico estão ocultas — marque uma no editor do cartão.", show_stats: "Mostrar mínimo, máximo e média", accent_theme: "Usar tema do HA" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Botões do gráfico mostrados", hide_chip_row: "Ocultar botões do gráfico", all_graph_hidden: "Todas as leituras do gráfico estão ocultas — marque uma no editor do cartão.", show_stats: "Mostrar mínimo, média e máximo", accent_theme: "Usar tema do HA" },
   nl: { unknown: "onbekend", unavailable: "niet beschikbaar", light_spectrum: "RAW Spectrum", no_spectrum_data: "Nog geen spectrumgegevens", temperature: "Temperatuur", nh3: "Ammoniak NH3",
     nh4: "Ammonium NH4", o2: "Zuurstof O2", light: "Licht",
     reef: "Rif", freshwater: "Zoetwater", pond: "Vijver",
@@ -923,7 +923,7 @@ const I18N = {
     heater_alarm: "Verwarmeralarm",
     hide_header: "Koptekst verbergen", hide_top_border: "Bovenrand verbergen", hide_buttons: "Knoppen verbergen", parameter: "Parameter",
     heat: "Verwarmen", heat_cool: "Verwarmen/koelen", auto: "Auto", pause: "Pauzeren", turn_heater_off: "Verwarmer uitschakelen?", confirm: "Bevestigen", cancel: "Annuleren", decrease_target: "Verwarmerdoel verlagen", increase_target: "Verwarmerdoel verhogen",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Getoonde grafiekknoppen", hide_chip_row: "Grafiekknoppen verbergen", all_graph_hidden: "Alle grafiekmetingen zijn verborgen — vink er een aan in de kaarteditor.", show_stats: "Minimum, maximum en gemiddelde tonen", accent_theme: "HA-thema gebruiken" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Getoonde grafiekknoppen", hide_chip_row: "Grafiekknoppen verbergen", all_graph_hidden: "Alle grafiekmetingen zijn verborgen — vink er een aan in de kaarteditor.", show_stats: "Minimum, gemiddelde en maximum tonen", accent_theme: "HA-thema gebruiken" },
   pl: { unknown: "nieznane", unavailable: "niedostępne", light_spectrum: "RAW Spectrum", no_spectrum_data: "Brak danych widma", temperature: "Temperatura", nh3: "Amoniak NH3",
     nh4: "Amon NH4", o2: "Tlen O2", light: "Światło",
     reef: "Rafa", freshwater: "Słodkowodne", pond: "Staw",
@@ -949,7 +949,7 @@ const I18N = {
     heater_alarm: "Alarm grzałki",
     hide_header: "Ukryj nagłówek", hide_top_border: "Ukryj górną ramkę", hide_buttons: "Ukryj przyciski", parameter: "Parametr",
     heat: "Grzej", heat_cool: "Grzanie/chłodzenie", auto: "Auto", pause: "Wstrzymaj", turn_heater_off: "Wyłączyć grzałkę?", confirm: "Potwierdź", cancel: "Anuluj", decrease_target: "Zmniejsz cel grzałki", increase_target: "Zwiększ cel grzałki",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Pokazane przyciski wykresu", hide_chip_row: "Ukryj przyciski wykresu", all_graph_hidden: "Wszystkie odczyty wykresu są ukryte — zaznacz jeden w edytorze karty.", show_stats: "Pokaż minimum, maksimum i średnią", accent_theme: "Użyj motywu HA" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Pokazane przyciski wykresu", hide_chip_row: "Ukryj przyciski wykresu", all_graph_hidden: "Wszystkie odczyty wykresu są ukryte — zaznacz jeden w edytorze karty.", show_stats: "Pokaż minimum, średnią i maksimum", accent_theme: "Użyj motywu HA" },
   ja: { unknown: "不明", unavailable: "利用不可", light_spectrum: "RAW Spectrum", no_spectrum_data: "スペクトルデータはまだありません", temperature: "水温", nh3: "アンモニア NH3",
     nh4: "アンモニウム NH4", o2: "酸素 O2", light: "ライト",
     reef: "リーフ", freshwater: "淡水", pond: "池",
@@ -974,7 +974,7 @@ const I18N = {
     heater_alarm: "ヒーターアラーム",
     hide_header: "ヘッダーを隠す", hide_top_border: "上部ボーダーを隠す", hide_buttons: "ボタンを隠す", parameter: "パラメーター",
     heat: "暖房", heat_cool: "暖房/冷房", auto: "自動", pause: "一時停止", turn_heater_off: "ヒーターをオフにしますか？", confirm: "確認", cancel: "キャンセル", decrease_target: "ヒーター目標を下げる", increase_target: "ヒーター目標を上げる",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "表示するグラフボタン", hide_chip_row: "グラフボタンを隠す", all_graph_hidden: "すべてのグラフ測定値が非表示です。カードエディターで1つ選択してください。", show_stats: "最小・最大・平均を表示", accent_theme: "HAテーマを使う" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "表示するグラフボタン", hide_chip_row: "グラフボタンを隠す", all_graph_hidden: "すべてのグラフ測定値が非表示です。カードエディターで1つ選択してください。", show_stats: "最小・平均・最大を表示", accent_theme: "HAテーマを使う" },
   zh: { unknown: "未知", unavailable: "不可用", light_spectrum: "RAW Spectrum", no_spectrum_data: "暂无光谱数据", temperature: "温度", nh3: "氨 NH3",
     nh4: "铵 NH4", o2: "氧气 O2", light: "光照",
     reef: "珊瑚礁", freshwater: "淡水", pond: "池塘",
@@ -999,7 +999,7 @@ const I18N = {
     heater_alarm: "加热器警报",
     hide_header: "隐藏标题", hide_top_border: "隐藏顶部边框", hide_buttons: "隐藏按钮", parameter: "参数",
     heat: "加热", heat_cool: "制热/制冷", auto: "自动", pause: "暂停", turn_heater_off: "关闭加热器？", confirm: "确认", cancel: "取消", decrease_target: "降低加热器目标", increase_target: "提高加热器目标",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "显示的图表按钮", hide_chip_row: "隐藏图表按钮", all_graph_hidden: "所有图表读数均已隐藏 — 请在卡片编辑器中勾选一项。", show_stats: "显示最小值、最大值和平均值", accent_theme: "使用 HA 主题" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "显示的图表按钮", hide_chip_row: "隐藏图表按钮", all_graph_hidden: "所有图表读数均已隐藏 — 请在卡片编辑器中勾选一项。", show_stats: "显示最小值、平均值和最大值", accent_theme: "使用 HA 主题" },
 };
 const LANGUAGES = ["auto", ...Object.keys(I18N)];
 
@@ -1385,17 +1385,28 @@ function seneyeHistoryPoints(rows) {
   return [...byTime.values()].sort((a, b) => a[0] - b[0]);
 }
 // Split history points into drawable segments. A segment
-// breaks at a null (unavailable/unknown/missing) row and
-// at a silent gap — no rows at all — longer than the gap
-// threshold, so the line never interpolates diagonally
-// across an outage as if it was measured through it. The
-// threshold follows the series' own sample spacing
-// (2.5x the median spacing, so one missed sample still
-// joins but two or more break), floored and capped by
-// the displayed period (window/96 to window/4) so a
-// chatty series does not break on a hiccup and a sparse
-// one does not join across most of the graph. Real zeros
-// are ordinary points and never break a segment.
+// breaks at a null (unavailable/unknown/missing) row —
+// that is a real outage, and the line never interpolates
+// across it. A silent gap — no rows at all — is different:
+// Home Assistant history is change-only, so a stable
+// reading (a temperature holding 26.3 for an hour) writes
+// no rows while the entity stays available with that
+// value. Breaking there punched holes in flat graphs
+// (reporter, v0.5.26), so a silent gap past the soft
+// threshold step-holds instead: the last reported value
+// runs flat to the next reported point, then steps to it
+// — the state Home Assistant actually held, no diagonal
+// ramp and no invented intermediate values. Only a silent
+// gap longer than the hard threshold (window/6, at least
+// the soft one) breaks, so a genuinely missing stretch
+// (recorder down, entity gone) still shows as missing.
+// The soft threshold follows the series' own sample
+// spacing (2.5x the median spacing), floored and capped
+// by the displayed period (window/96 to window/4). Real
+// zeros are ordinary points and never break a segment.
+// Hold points carry a third "hold" element so dot
+// rendering can skip them; they are not reported points
+// and never enter the Min/Avg/Max stats.
 function seneyeHistorySegments(points, windowStart, windowEnd) {
   const byTime = new Map();
   for (const point of points || []) {
@@ -1419,24 +1430,35 @@ function seneyeHistorySegments(points, windowStart, windowEnd) {
     : sorted.length > 1
       ? Math.max(1, sorted[sorted.length - 1][0] - sorted[0][0])
       : 86400000;
-  const gapMs = median === null ? windowMs / 4
+  const softGapMs = median === null ? windowMs / 4
     : Math.min(windowMs / 4,
         Math.max(windowMs / 96, median * 2.5));
+  const hardGapMs = Math.max(windowMs / 6, softGapMs);
   const segments = [];
   let segment = [];
   for (const point of sorted) {
-    if (point[1] === null ||
-        (segment.length &&
-          point[0] - segment[segment.length - 1][0] > gapMs)) {
+    if (point[1] === null) {
       if (segment.length) segments.push(segment);
       segment = [];
+      continue;
     }
-    if (point[1] !== null) segment.push(point);
+    if (segment.length) {
+      const prev = segment[segment.length - 1];
+      const gap = point[0] - prev[0];
+      if (gap > hardGapMs) {
+        segments.push(segment);
+        segment = [];
+      } else if (gap > softGapMs) {
+        // Step-hold the held state flat to this point.
+        segment.push([point[0], prev[1], "hold"]);
+      }
+    }
+    segment.push(point);
   }
   if (segment.length) segments.push(segment);
   return segments;
 }
-// Min / Max / Avg of the reported points inside the
+// Min / Avg / Max of the reported points inside the
 // displayed window (nulls never count, real zeros do),
 // or null when the window holds no reported point — the
 // stats line then shows nothing rather than invented
@@ -1465,9 +1487,10 @@ function historySvg(points, min, max, accent,
     warning = null) {
   // Real timestamps on the axis (the actual 24h window, not
   // first/last point stretched to the edges), line segments
-  // break at unavailable/unknown rows and at silent gaps
-  // past the spacing-relative threshold — never
-  // interpolated across a gap — and an isolated point
+  // break at unavailable/unknown rows and at very long
+  // silent gaps; a shorter silent gap (unchanged value,
+  // change-only history) step-holds flat — never a
+  // diagonal ramp — and an isolated point
   // draws as a dot.
   const w = 640, h = 230, left = 56, right = 14, top = 22,
     bottom = 28;
@@ -1595,8 +1618,8 @@ function rgbHistorySvg(series, windowStart, windowEnd) {
   // RAW RGB history: the three reported spectrum sensors
   // as three lines (red/green/blue), each with a faint
   // fill of its own colour. Spectrum points are sparse, so
-  // short gaps join (dots kept on the points); an outage
-  // (unavailable rows, or no rows past the gap threshold)
+  // short gaps join (dots kept on the reported points); an
+  // outage (unavailable rows, or a very long silent gap)
   // breaks the line. A channel with no points is named in
   // the legend as no data, never drawn as zero.
   const w = 640, h = 230, left = 56, right = 14, top = 22,
@@ -1612,18 +1635,19 @@ function rgbHistorySvg(series, windowStart, windowEnd) {
     ((t - windowStart) / Math.max(1, windowEnd - windowStart)) * pw;
   const py = (v) => top + ((hi - v) / (hi - lo || 1)) * ph;
   // Break across outages, same rule as every history
-  // series: an unavailable/unknown row, or a silent gap
-  // past the spacing-relative threshold, ends the segment
-  // — the line never interpolates across an outage as if
-  // the spectrum was measured through it. Shorter sparse
-  // gaps still join, dots kept; a reported 0 (lights off)
+  // series: an unavailable/unknown row, or a very long
+  // silent gap, ends the segment — the line never
+  // interpolates across an outage as if the spectrum was
+  // measured through it. Shorter silent gaps step-hold
+  // the held value flat; a reported 0 (lights off)
   // is a real point and joins like any other.
   const paths = channels.map(([channel, , colour]) => {
     const segments = seneyeHistorySegments(
       series[channel] || [], windowStart, windowEnd);
     if (!segments.length) return "";
     return segments.map((seg) => {
-      const dots = seg.map(([t, v]) =>
+      const dots = seg.filter((point) => !point[2])
+        .map(([t, v]) =>
         `<circle class="rgb-point" cx="${px(t).toFixed(1)}" cy="${py(v).toFixed(1)}" ` +
         `r="3.5" fill="${colour}"/>`).join("");
       if (seg.length === 1) return dots;
@@ -3125,7 +3149,7 @@ class SeneyeBaseCard extends HTMLElement {
     this._render();
   }
 
-  // Min / Max / Avg under the graph (show_stats, default
+  // Min / Avg / Max under the graph (show_stats, default
   // off), from the same history the graph draws and for
   // the displayed period — switching 24h/7d reloads the
   // history, so the stats recompute with it and never
@@ -3152,8 +3176,8 @@ class SeneyeBaseCard extends HTMLElement {
         return `<span class="history-stat-channel">${dot}${label} ` +
           (stat
             ? `Min ${seneyeFormatGraphValue(stat.min)}% · ` +
-              `Max ${seneyeFormatGraphValue(stat.max)}% · ` +
-              `Avg ${seneyeFormatGraphValue(stat.avg)}%`
+              `Avg ${seneyeFormatGraphValue(stat.avg)}% · ` +
+              `Max ${seneyeFormatGraphValue(stat.max)}%`
             : "—") + `</span>`;
       }).join("");
       return `<p class="history-stats" data-history-stats="rgb">${spans}<span class="history-stats-period">(${period})</span></p>`;
@@ -3168,7 +3192,7 @@ class SeneyeBaseCard extends HTMLElement {
           : "");
       const shown = (v) => `${seneyeFormatGraphValue(v)}` +
         (unit ? ` ${esc(unit)}` : "");
-      return `<p class="history-stats" data-history-stats="${esc(key)}">Min ${shown(stat.min)} · Max ${shown(stat.max)} · Avg ${shown(stat.avg)} <span class="history-stats-period">(${period})</span></p>`;
+      return `<p class="history-stats" data-history-stats="${esc(key)}">Min ${shown(stat.min)} · Avg ${shown(stat.avg)} · Max ${shown(stat.max)} <span class="history-stats-period">(${period})</span></p>`;
     }
     return "";
   }

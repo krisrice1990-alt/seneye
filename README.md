@@ -438,8 +438,13 @@ hand. There are six, all sharing the same look settings:
   disclaimer as RAW: Seneye reports only B/G/R %, not a
   measured wavelength spectrum; a Lux-only tank gets the
   chip from its Lux spectrum). History lines break across
-  gaps and outages instead of drawing a diagonal through
-  them or interpolating values that were never reported —
+  outages (unavailable/unknown) and very long missing
+  stretches instead of drawing a diagonal through them;
+  a shorter silent stretch — Home Assistant history is
+  change-only, so a stable reading writes no rows — holds
+  the last reported value flat to the next point, the
+  state Home Assistant actually held, with no invented
+  intermediate values —
   an isolated point shows as a dot, and a reported **0**
   (lights off) is a real point, drawn and joined like any
   other, not treated as missing. A **RAW** chip showing the
@@ -464,8 +469,8 @@ hand. There are six, all sharing the same look settings:
   dashed limit lines themselves are green for your limit
   min, red for your limit max and orange for the warning
   line (grey while limits are unconfirmed). With **Show
-  min, max and average** on (`show_stats: true` in YAML, off
-  by default) a Min/Max/Avg line sits under the graph for
+  min, average and max** on (`show_stats: true` in YAML, off
+  by default) a Min/Avg/Max line sits under the graph for
   the displayed 24h/7d period and recomputes when you switch
   period; RAW RGB shows one line per channel, and the RAW
   Spectrum curve is current-only, so it has no period stats.
@@ -487,7 +492,7 @@ placeholder — it never substitutes a different reading.
 limit colours, user-limit lines grey while unconfirmed;
 the range-lines pick below can hide the lines). The same
 gap breaks and reported-0 handling apply there, and **Show
-min, max and average** adds the Min/Max/Avg line under that
+min, average and max** adds the Min/Avg/Max line under that
 graph too when it is on. The Dashboard form pick above and
 **Configure → Card look → Card set** are the same pick —
 **Full card**, **Card set** or **Compact strip card** — kept
@@ -513,7 +518,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.26**) so a stale cached card file
+version (**Seneye cards v0.5.27**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -540,7 +545,7 @@ picker, dropdowns and toggles. A few hand-made-card options
 live only in the card editor (or YAML), not in Configure:
 hide header / hide top border / hide buttons, the graph
 card's Parameter selector, Graph buttons shown and Hide
-graph buttons, Show min, max and average (`show_stats` —
+graph buttons, Show min, average and max (`show_stats` —
 the generated dashboard's equivalent is **Dashboard graph
 statistics** under Graphs), and the feed button label. Each card's visual
 editor covers the options that card renders, for hand-made
@@ -708,9 +713,9 @@ cards:
   Opening a generated-dashboard card in the editor changes
   nothing by itself: readings or sections unticked in
   Configure stay unticked until you change something.
-- **Show min, max and average** — off by default
+- **Show min, average and max** — off by default
   (`show_stats: true` in YAML), on the full, readings,
-  light, compact and graph cards: a Min/Max/Avg line under
+  light, compact and graph cards: a Min/Avg/Max line under
   the history graph for the displayed 24h/7d period,
   recomputed when you switch period. RAW RGB shows one line
   per channel; the RAW Spectrum curve is current-only, so it
@@ -725,12 +730,12 @@ cards:
 Tiles is the default look; Rings/Gauges are opt-in.
 
 **Card shows Configuration error / "Custom element doesn't
-exist"?** Update to v0.5.26 or newer, restart Home Assistant,
+exist"?** Update to v0.5.27 or newer, restart Home Assistant,
 then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.26` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.27` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -756,7 +761,7 @@ touched.
 | **Dashboard** | Layout form, cards shown (status, spectrum, each reading), extra cards: out-of-limits warning, gauges, slide countdown, 30-day trends, tank compare, big spectrum, show unused tanks, dashboard columns (auto / 2 / 3 / 4) |
 | **Card look** | Card set (full card / card set / compact strip), accent source + colour picker, theme, preset, language, tile size, look (tiles / rings / gauges), layout, tank photo + which tank it belongs to, buttons, feed shortcut entity + which tank it belongs to, heater controller entity (or hand-mapped heater pieces) + which tank the heater belongs to — shipped-card forms only, except the photo (built-in forms show it as a picture card) and the heater climate entity (built-in forms tile it under the temperature; hand-mapped pieces show on shipped cards only) |
 | **Readings** | Temperature unit, NH4 unit, light spectrum fetch, card reading tiles shown and their order |
-| **Graphs** | Dashboard graph style (panel / single / off), user-limit line overlay, dashboard graph statistics (Min/Max/Avg under the generated panel/single graphs) |
+| **Graphs** | Dashboard graph style (panel / single / off), user-limit line overlay, dashboard graph statistics (Min/Avg/Max under the generated panel/single graphs) |
 | **Safety ranges** | Confirm your user limits: Reef / Freshwater / Off (numbers tweaked on the tank's device page; unconfirmed until you save a pick here) |
 
 Card look defaults are clean: full card, English, dark theme,
@@ -815,14 +820,14 @@ More detail on the Dashboard and Graphs picks.
   edited yourself is never overwritten — delete it to get
   the generated one back.
 - **Dashboard graph statistics** — off by default
-  (**Configure → Graphs**). On adds a Min/Max/Avg line
+  (**Configure → Graphs**). On adds a Min/Avg/Max line
   under each generated Panel/Single graph card, for the
   displayed 24h/7d period, recomputed when you switch
   period. RAW RGB shows one line per channel; the RAW
   Spectrum curve is current-only, so it has no period
   stats. It does not change the HA built-in forms or a
   graph card you added yourself — a hand-made card has its
-  own **Show min, max and average** tick (`show_stats`).
+  own **Show min, average and max** tick (`show_stats`).
 - **Show unused tanks** — off by default (**Configure →
   Dashboard**): a clearly unused tank (no slide, and only
   placeholder values or no readings at all) is hidden from
@@ -1142,9 +1147,10 @@ and grow from when the sensors first record. In the Seneye
 graph card each channel's line and dots are coloured to
 match (red, green, blue — chip, header and legend dots
 too), the RAW RGB view carries the same little "i"
-spectrum disclaimer as RAW, the lines break across gaps
-and outages instead of interpolating, and a reported 0
-(lights off) is drawn as a real point. The seneye.me
+spectrum disclaimer as RAW, the lines break across outages
+and very long missing stretches instead of interpolating
+(shorter silent stretches hold the last value flat), and a
+reported 0 (lights off) is drawn as a real point. The seneye.me
 widget payloads carry older points, but the integration
 keeps only the latest fresh point and does not import the
 older ones, so a brand-new graph fills in over the first
@@ -1170,17 +1176,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.26 release** — use
+import links below are pinned to the **v0.5.27 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.26%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.27%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.26/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.27/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp

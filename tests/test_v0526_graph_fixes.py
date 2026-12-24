@@ -5,7 +5,7 @@ diagonal ramp across a long empty gap with vertical
 bars/gaps; grey R/G/B chip dots; RAW RGB missing the
 spectrum disclaimer; spectrum note clipped at the right
 edge; °C superscript-like beside the big number. Plus the
-opt-in Min/Max/Avg stats line (show_stats, default off).
+opt-in Min/Avg/Max stats line (show_stats, default off).
 """
 
 import json
@@ -132,7 +132,9 @@ function pointsGraph(points, config = {}, hours = 24) {
   out.zeros = pointsGraph(
     [[t0, 0], [t0 + 0.5 * H, 0], [t0 + H, 0],
      [t0 + 1.5 * H, 10], [t0 + 2 * H, 20]]);
-  // One missed 30-min sample joins; two missed break.
+  // One missed 30-min sample joins; two missed (1.5h
+  // silent) step-hold since v0.5.27 — change-only history
+  // means silent is usually just an unchanged value.
   out.oneMissed = pointsGraph(
     [...cluster(0, 5, 24), ...cluster(3, 5, 26)]);
   out.twoMissed = pointsGraph(
@@ -323,7 +325,8 @@ class GraphFixTests(unittest.TestCase):
 
     def test_gap_threshold_follows_spacing(self):
         self.assertEqual(len(_lines(self.out["oneMissed"])), 1)
-        self.assertEqual(len(_lines(self.out["twoMissed"])), 2)
+        # v0.5.27: a 1.5h silent gap step-holds, one line.
+        self.assertEqual(len(_lines(self.out["twoMissed"])), 1)
         # Sparse-but-regular series still joins.
         self.assertEqual(len(_lines(self.out["sparse"])), 1)
 
@@ -432,7 +435,7 @@ class GraphFixTests(unittest.TestCase):
         html = self.out["statsOn"]
         self.assertIn('data-history-stats="temperature"', html)
         self.assertIn(
-            "Min 24.0 °C · Max 26.0 °C · Avg 25.0 °C", html)
+            "Min 24.0 °C · Avg 25.0 °C · Max 26.0 °C", html)
         self.assertIn("(24h)", html)
         # Hand-written YAML string boolean honoured.
         self.assertIn("data-history-stats", self.out["statsString"])
@@ -440,10 +443,10 @@ class GraphFixTests(unittest.TestCase):
     def test_stats_rgb_per_channel(self):
         html = self.out["statsRgb"]
         self.assertIn('data-history-stats="rgb"', html)
-        self.assertIn("R Min 10.0% · Max 40.0% · Avg 25.0%",
+        self.assertIn("R Min 10.0% · Avg 25.0% · Max 40.0%",
                       html)
         self.assertIn("G —", html)
-        self.assertIn("B Min 80.0% · Max 100% · Avg 90.0%",
+        self.assertIn("B Min 80.0% · Avg 90.0% · Max 100%",
                       html)
 
     def test_stats_no_data_no_line(self):
@@ -455,11 +458,11 @@ class GraphFixTests(unittest.TestCase):
 
     def test_stats_period_switch_recomputes(self):
         self.assertIn(
-            "Min 24.0 °C · Max 26.0 °C · Avg 25.0 °C",
+            "Min 24.0 °C · Avg 25.0 °C · Max 26.0 °C",
             self.out["stats24h"])
         self.assertIn("(24h)", self.out["stats24h"])
         self.assertIn(
-            "Min 20.0 °C · Max 26.0 °C · Avg 23.3 °C",
+            "Min 20.0 °C · Avg 23.3 °C · Max 26.0 °C",
             self.out["stats7d"])
         self.assertIn("(7d)", self.out["stats7d"])
 
@@ -467,7 +470,7 @@ class GraphFixTests(unittest.TestCase):
         for html in (self.out["graphEditorHtml"],
                      self.out["fullEditorHtml"]):
             self.assertIn('id="show_stats"', html)
-            self.assertIn("Show min, max and average", html)
+            self.assertIn("Show min, average and max", html)
         self.assertNotIn(
             'id="show_stats"', self.out["statusEditorHtml"])
         self.assertTrue(self.out["editorStatsOn"]["show_stats"])
