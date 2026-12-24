@@ -202,7 +202,10 @@ RESERVED_READING_KEYS = frozenset({
     "lux_light_red", "lux_light_green", "lux_light_blue",
     "spectrum_curve", "lux_spectrum_curve",
     "temperature_safe_min", "temperature_safe_max",
-    "ph_safe_min", "ph_safe_max", "nh3_safe_max", "o2_safe_min",
+    "ph_safe_min", "ph_safe_max", "nh3_warning", "nh3_safe_max",
+    "nh4_warning", "nh4_safe_max", "o2_safe_min",
+    "par_safe_min", "par_safe_max", "lux_safe_min",
+    "lux_safe_max", "kelvin_safe_min", "kelvin_safe_max",
 })
 
 # One warning per distinct parse problem per run: a corrupt

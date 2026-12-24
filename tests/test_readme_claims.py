@@ -155,7 +155,9 @@ class ReauditGroupCReadmeTest(unittest.TestCase):
 
     def test_range_lines_no_water_pick(self):
         self.assertNotIn("water graphs only", README)
-        self.assertIn("no separate water", README)
+        # Lines cover water and light; warning lines named.
+        self.assertIn("water and light graphs", README)
+        self.assertIn("NH3 warning", README)
 
     def test_unconfirmed_banner_is_note_not_warning(self):
         self.assertIn("limits unconfirmed", README)

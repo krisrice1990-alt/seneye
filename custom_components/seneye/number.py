@@ -33,16 +33,20 @@ from .api import SeneyeDevice
 from .const import (
     CONF_CONCENTRATION_UNIT,
     CONF_GRAPH_RANGES,
+    CONF_NH4_UNIT,
     CONF_TEMPERATURE_UNIT,
     RANGE_LINE_BOUNDS,
+    RANGE_LINE_NAMES,
     RANGE_LINE_PAIRS,
     RANGE_LINES,
+    RANGE_PAIRS_ALLOW_EQUAL,
     RANGE_PRESET_VALUES,
     graph_range_values_preset,
     graph_ranges_confirmed,
     range_limit_attributes,
     validate_concentration_unit,
     validate_graph_ranges,
+    validate_nh4_unit,
     validate_range_value,
     validate_temperature_unit,
 )
@@ -50,22 +54,12 @@ from .coordinator import SeneyeCoordinator
 from .entity import (
     SeneyeEntity,
     async_add_discovered_entities,
+    current_model_allows,
     reading_is_available,
 )
 from .ranges import range_value, set_range_value, to_canonical, to_display
 
 _LOGGER = logging.getLogger(__name__)
-
-# Line key -> number setting name on the device page.
-_LINE_NAMES = {
-    "temperature_safe_min": "Temperature user limit min setting",
-    "temperature_safe_max": "Temperature user limit max setting",
-    "ph_safe_min": "pH user limit min setting",
-    "ph_safe_max": "pH user limit max setting",
-    "nh3_safe_max": "Ammonia (NH3) user limit max setting",
-    "o2_safe_min": "Oxygen (O2) user limit min setting",
-}
-
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -85,12 +79,20 @@ async def async_setup_entry(
     temperature_unit = validate_temperature_unit(
         entry.options.get(CONF_TEMPERATURE_UNIT)
     )
+    nh4_unit = validate_nh4_unit(entry.options.get(CONF_NH4_UNIT))
 
     def build(device: SeneyeDevice) -> list[NumberEntity]:
-        # Standard water limit settings up front and visible
-        # (so the device page is complete from the start).
+        # Standard limit settings up front and visible (so
+        # the device page is complete from the start), for
+        # the readings this model has: no PAR settings on a
+        # Home/Pond. Unknown model gets the full set, and
+        # availability re-checks the current model.
         entities = []
         for reading_key, line_keys in RANGE_LINES.items():
+            if not current_model_allows(
+                device.type_code, reading_key
+            ):
+                continue
             for line_key in line_keys:
                 entity = SeneyeRangeNumber(
                     coordinator,
@@ -102,6 +104,7 @@ async def async_setup_entry(
                     reading_key=reading_key,
                     concentration_unit=concentration_unit,
                     temperature_unit=temperature_unit,
+                    nh4_unit=nh4_unit,
                 )
                 entities.append(entity)
         return entities
@@ -128,6 +131,7 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
         reading_key: str | None = None,
         concentration_unit: str,
         temperature_unit: str,
+        nh4_unit: str = "ppb",
     ) -> None:
         super().__init__(
             coordinator, entry, device_id, f"{line_key}_setting"
@@ -137,32 +141,45 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
         self._confirmed = confirmed
         self._reading_key = reading_key
         self._temperature_unit = temperature_unit
-        self._attr_name = _LINE_NAMES[line_key] + (
+        self._nh4_unit = nh4_unit
+        self._attr_name = RANGE_LINE_NAMES[line_key] + (
             "" if confirmed else " (unconfirmed)"
         )
-        # Units mirror the reading options exactly, so the number
-        # reads the same as the graph axis it moves.
+        # Units mirror the reading exactly, so the number
+        # reads the same as the graph axis it moves: NH4 in
+        # its picked ppb/ppm, PAR/Lux/Kelvin in theirs.
         if line_key.startswith("temperature_"):
             self._attr_native_unit_of_measurement = temperature_unit
         elif line_key.startswith("ph_"):
             self._attr_native_unit_of_measurement = "pH"
+        elif line_key.startswith("nh4_"):
+            self._attr_native_unit_of_measurement = nh4_unit
+        elif line_key.startswith("par_"):
+            self._attr_native_unit_of_measurement = "µmol/s·m²"
+        elif line_key.startswith("lux_"):
+            self._attr_native_unit_of_measurement = "lx"
+        elif line_key.startswith("kelvin_"):
+            self._attr_native_unit_of_measurement = "K"
         else:
             self._attr_native_unit_of_measurement = concentration_unit
         low, high, step = RANGE_LINE_BOUNDS[line_key]
         self._attr_native_min_value = to_display(
-            line_key, low, temperature_unit
+            line_key, low, temperature_unit, nh4_unit
         )
         self._attr_native_max_value = to_display(
-            line_key, high, temperature_unit
+            line_key, high, temperature_unit, nh4_unit
         )
         # A Celsius step is a smaller Fahrenheit step; keep the
         # box usable in both (0.1 C = 0.18 F, round to 0.1 F).
-        self._attr_native_step = (
-            step if temperature_unit == "°C" or not line_key.startswith(
-                "temperature_"
-            ) else 0.1
-        )
-
+        # NH4 canonical step is ppm; in ppb it is 1000x.
+        if line_key.startswith("nh4_") and nh4_unit == "ppb":
+            self._attr_native_step = step * 1000
+        else:
+            self._attr_native_step = (
+                step if temperature_unit == "°C"
+                or not line_key.startswith("temperature_")
+                else 0.1
+            )
     @property
     def available(self) -> bool:
         # Follows the reading it belongs to, not just its
@@ -183,7 +200,10 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
     @property
     def native_value(self) -> float:
         return to_display(
-            self._line_key, self._canonical(), self._temperature_unit
+            self._line_key,
+            self._canonical(),
+            self._temperature_unit,
+            self._nh4_unit,
         )
 
     @property
@@ -283,7 +303,8 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
             del pending[pending_key]
             low = state["values"][min_key]
             high = state["values"][max_key]
-            if low >= high:
+            allow_equal = pair in RANGE_PAIRS_ALLOW_EQUAL
+            if low > high or (low == high and not allow_equal):
                 # Inverted pair: roll both lines back to
                 # what was in place before the restore. If
                 # even that pair was inverted (corrupt
@@ -308,7 +329,14 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
                 keep_previous = (
                     previous[min_key] is not None
                     and previous[max_key] is not None
-                    and previous[min_key] < previous[max_key]
+                    and (
+                        previous[min_key] < previous[max_key]
+                        or (
+                            allow_equal
+                            and previous[min_key]
+                            == previous[max_key]
+                        )
+                    )
                 )
                 for line_key in pair:
                     raw = state["previous"].get(line_key)
@@ -346,10 +374,13 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
             sibling_key,
             self._preset,
         )
+        allow_equal = pair in RANGE_PAIRS_ALLOW_EQUAL
         crosses = (
-            restored >= sibling
+            restored > sibling
+            or (restored == sibling and not allow_equal)
             if self._line_key == min_key
-            else restored <= sibling
+            else restored < sibling
+            or (restored == sibling and not allow_equal)
         )
         if crosses:
             # May still be half of a valid shifted pair:
@@ -370,31 +401,41 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         canonical = to_canonical(
-            self._line_key, float(value), self._temperature_unit
+            self._line_key,
+            float(value),
+            self._temperature_unit,
+            self._nh4_unit,
         )
         clamped = validate_range_value(self._line_key, canonical)
         if clamped is None:
             raise HomeAssistantError("That range value is not a number")
-        # Min must stay below max, or the lines cross and the
-        # user-limit zone reads backwards.
-        for min_key, max_key in RANGE_LINE_PAIRS:
+        # Min/warning must not cross max, or the lines cross
+        # and the user-limit zone reads backwards. Warning
+        # may sit exactly on the max (zero-width amber zone).
+        for pair in RANGE_LINE_PAIRS:
+            min_key, max_key = pair
+            allow_equal = pair in RANGE_PAIRS_ALLOW_EQUAL
             if self._line_key == min_key:
                 sibling = range_value(
                     self.coordinator, self._device_id, max_key, self._preset
                 )
-                if clamped >= sibling:
+                if clamped > sibling or (
+                    clamped == sibling and not allow_equal
+                ):
                     raise HomeAssistantError(
-                        "User limit min must be below user "
-                        "limit max"
+                        f"{RANGE_LINE_NAMES[min_key]} must be "
+                        f"below {RANGE_LINE_NAMES[max_key]}"
                     )
             elif self._line_key == max_key:
                 sibling = range_value(
                     self.coordinator, self._device_id, min_key, self._preset
                 )
-                if clamped <= sibling:
+                if clamped < sibling or (
+                    clamped == sibling and not allow_equal
+                ):
                     raise HomeAssistantError(
-                        "User limit max must be above user "
-                        "limit min"
+                        f"{RANGE_LINE_NAMES[max_key]} must be "
+                        f"above {RANGE_LINE_NAMES[min_key]}"
                     )
         set_range_value(
             self.coordinator, self._device_id, self._line_key, clamped

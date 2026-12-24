@@ -864,14 +864,16 @@ class WiringTests(unittest.TestCase):
         nh4 = build({"nh4_decimals": "bad"})
         self.assertEqual(nh4.native_value, 52.123456)
 
-        # Options flow saves the pick as an int through the validator.
-        entry = FakeEntry(options={})
+        # No Configure pick since v0.5.20: a stored value is
+        # honoured silently and survives saving Readings;
+        # submitting the removed key changes nothing.
+        entry = FakeEntry(options={"nh4_decimals": 3})
         flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
-        created = asyncio.run(flow.async_step_readings({"nh4_decimals": "3"}))
+        created = asyncio.run(flow.async_step_readings({}))
         self.assertEqual(created["data"]["nh4_decimals"], 3)
         created = asyncio.run(flow.async_step_readings({"nh4_decimals": "bad"}))
-        self.assertEqual(created["type"], "form")
-        self.assertIn("nh4_decimals", created["errors"])
+        self.assertEqual(created["type"], "create_entry")
+        self.assertEqual(created["data"]["nh4_decimals"], 3)
 
     def test_options_labels_and_descriptions_present(self):
         # Sectioned HA-native options: menu + five sections,
@@ -882,7 +884,6 @@ class WiringTests(unittest.TestCase):
         sections = {
             "dashboard": {
                 "dashboard_form", "dashboard_cards",
-                "dashboard_card_order", "dashboard_header",
                 "dashboard_alert_banner", "dashboard_gauges",
                 "dashboard_slide_countdown",
                 "dashboard_long_term_stats", "dashboard_tank_compare",
@@ -890,7 +891,6 @@ class WiringTests(unittest.TestCase):
             },
             "card_look": {
                 "dashboard_card_set",
-                "dashboard_accent_mode",
                 "dashboard_accent", "dashboard_theme",
                 "dashboard_preset", "dashboard_language",
                 "dashboard_tile_size", "dashboard_layout",
@@ -899,12 +899,11 @@ class WiringTests(unittest.TestCase):
                 "dashboard_feed_entity",
             },
             "readings": {
-                "poll_interval_minutes", "concentration_unit",
-                "temperature_unit", "nh4_unit", "nh4_decimals",
+                "temperature_unit", "nh4_unit",
                 "spectrum", "dashboard_readings",
             },
             "graphs": {
-                "dashboard_graph_hours", "dashboard_range_lines",
+                "dashboard_range_lines",
             },
             "safety": {"graph_ranges"},
         }
@@ -958,12 +957,10 @@ class WiringTests(unittest.TestCase):
             "dashboard": {
                 "dashboard_form": "SelectSelector",
                 "dashboard_cards": "SelectSelector",
-                "dashboard_header": "BooleanSelector",
                 "dashboard_gauges": "BooleanSelector",
             },
             "card_look": {
                 "dashboard_card_set": "SelectSelector",
-                "dashboard_accent_mode": "SelectSelector",
                 "dashboard_accent": "ColorRGBSelector",
                 "dashboard_theme": "SelectSelector",
                 "dashboard_language": "SelectSelector",
@@ -972,11 +969,11 @@ class WiringTests(unittest.TestCase):
                 "dashboard_feed_entity": "EntitySelector",
             },
             "readings": {
-                "poll_interval_minutes": "NumberSelector",
+                "temperature_unit": "SelectSelector",
                 "spectrum": "BooleanSelector",
                 "dashboard_readings": "SelectSelector",
             },
-            "graphs": {"dashboard_graph_hours": "SelectSelector"},
+            "graphs": {"dashboard_range_lines": "SelectSelector"},
             "safety": {"graph_ranges": "SelectSelector"},
         }
         for step, fields in expected.items():
@@ -994,10 +991,10 @@ class WiringTests(unittest.TestCase):
         entry = FakeEntry(options={"dashboard_theme": "light"})
         flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
         created = asyncio.run(
-            flow.async_step_graphs({"dashboard_graph_hours": "12"})
+            flow.async_step_graphs({"dashboard_range_lines": "none"})
         )
         self.assertEqual(created["data"]["dashboard_theme"], "light")
-        self.assertEqual(created["data"]["dashboard_graph_hours"], 12)
+        self.assertEqual(created["data"]["dashboard_range_lines"], "none")
 
     def test_options_flow_saves_card_look(self):
         entry = FakeEntry(options={})
@@ -1378,11 +1375,14 @@ class WiringTests(unittest.TestCase):
             result["menu_options"],
             ["dashboard", "card_look", "readings", "graphs", "safety"],
         )
+        # No poll pick since v0.5.20: submitting the removed
+        # key is ignored, the stored value survives merged
+        # (setup clamps it), and saving never errors on it.
         created = asyncio.run(
             flow.async_step_readings({"poll_interval_minutes": 999})
         )
-        self.assertEqual(created["type"], "form")
-        self.assertIn("poll_interval_minutes", created["errors"])
+        self.assertEqual(created["type"], "create_entry")
+        self.assertEqual(created["data"]["poll_interval_minutes"], 999)
 
     def test_reservation_owner_only_release(self):
         token = config_flow._reserve_account("a@b.example")
@@ -2424,8 +2424,8 @@ class DashboardTests(unittest.TestCase):
             manifest["dependencies"], ["frontend", "http"]
         )
         self.assertEqual(manifest["after_dependencies"], ["lovelace"])
-        self.assertEqual(manifest["version"], "0.5.19")
-        self.assertEqual(const.VERSION, "0.5.19")
+        self.assertEqual(manifest["version"], "0.5.20")
+        self.assertEqual(const.VERSION, "0.5.20")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -2471,7 +2471,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.19",
+            "/seneye-card/seneye-card.js?v=0.5.20",
         )
 
         registered = []
@@ -2524,13 +2524,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(registered[0].url_path, "/seneye-card")
         self.assertTrue(registered[0].path.endswith("frontend"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.19"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.20"]
         )
         # Lovelace module resource created for dashboards.
         self.assertEqual(
             resources.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.19"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.20"}],
         )
         # Second call: static path once per run, no duplicate
         # resource (extra-JS stub appends; real HA dedupes).
@@ -2556,11 +2556,11 @@ class DashboardTests(unittest.TestCase):
             {"id": "c", "res_type": "module",
              "url": "/hacsfiles/other/other.js"},
             {"id": "d", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.19"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.20"},
             {"id": "e", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.19"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.20"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.19"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.20"},
             {"id": "g", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=custom"},
         ])
@@ -2583,7 +2583,7 @@ class DashboardTests(unittest.TestCase):
             {"id": "a", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=0.5.1"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.19"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.20"},
         ])
         hass2b.data["lovelace"] = _Lovelace(different)
         self.assertTrue(
@@ -2593,7 +2593,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             different.updated,
             [("a", {"res_type": "module",
-                    "url": "/seneye-card/seneye-card.js?v=0.5.19"})],
+                    "url": "/seneye-card/seneye-card.js?v=0.5.20"})],
         )
         self.assertEqual(different.deleted, [])
 
@@ -2730,14 +2730,13 @@ class DashboardTests(unittest.TestCase):
         ]
 
     def _settings(self, **options):
-        # Feature tests configure the standard extras
+        # Feature tests configure the extra presentations
         # explicitly: gauges/slide countdown/big spectrum
-        # default ON in the integration (v0.5.11), so this
-        # helper turns them off unless a test asks for them,
-        # keeping each test about the feature it names. The
-        # default-on behaviour itself is covered by
-        # test_dashboard_settings_defaults_identical and
-        # test_standard_extras_default_on.
+        # default OFF since v0.5.20, and this helper pins
+        # them off unless a test asks for them, keeping
+        # each test about the feature it names. The
+        # defaults themselves are covered by
+        # test_dashboard_settings_defaults_identical.
         for key in (
             "dashboard_gauges",
             "dashboard_slide_countdown",
@@ -2757,11 +2756,11 @@ class DashboardTests(unittest.TestCase):
             dashboard_header="on",
             dashboard_range_lines="all",
             dashboard_alert_banner="on",
-            dashboard_gauges="on",
-            dashboard_slide_countdown="on",
+            dashboard_gauges="off",
+            dashboard_slide_countdown="off",
             dashboard_long_term_stats="off",
             dashboard_tank_compare="off",
-            dashboard_big_spectrum="on",
+            dashboard_big_spectrum="off",
         )
         for form in ("seneye", "compact", "grouped"):
             plain = dashboard_mod.build_dashboard_config(
@@ -2999,16 +2998,22 @@ class DashboardTests(unittest.TestCase):
             self.assertIn("reef_temperature_safe_min", str(config))
 
     def test_options_flow_saves_dashboard_settings(self):
-        entry = FakeEntry(options={})
+        # Card order / header / graph hours have no pick
+        # since v0.5.20: values stored by older versions
+        # survive saving either section (honoured silently),
+        # and a fresh entry stores none of them (defaults:
+        # status first, header on, 24h).
+        entry = FakeEntry(options={
+            "dashboard_card_order": "water",
+            "dashboard_header": "off",
+            "dashboard_graph_hours": 48,
+        })
         flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
         created = asyncio.run(flow.async_step_dashboard({
             "dashboard_cards": ["status", "temperature"],
-            "dashboard_card_order": "water",
-            "dashboard_header": False,
         }))
         data = created["data"]
         created = asyncio.run(flow.async_step_graphs({
-            "dashboard_graph_hours": "48",
             "dashboard_range_lines": "none",
         }))
         data = {**data, **created["data"]}
@@ -3019,16 +3024,18 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(data["dashboard_card_order"], "water")
         self.assertEqual(data["dashboard_header"], "off")
         self.assertEqual(data["dashboard_range_lines"], "none")
+        entry = FakeEntry(options={})
+        flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
         created = asyncio.run(flow.async_step_dashboard({}))
         data = created["data"]
         created = asyncio.run(flow.async_step_graphs({}))
         data = {**data, **created["data"]}
-        self.assertEqual(data["dashboard_graph_hours"], 24)
+        for key in ("dashboard_graph_hours", "dashboard_card_order",
+                    "dashboard_header"):
+            self.assertNotIn(key, data)
         self.assertEqual(
             data["dashboard_cards"], list(const.DASHBOARD_CARD_KEYS)
         )
-        self.assertEqual(data["dashboard_card_order"], "status")
-        self.assertEqual(data["dashboard_header"], "on")
         self.assertEqual(data["dashboard_range_lines"], "all")
 
     def _cards(self, config, view=0):
@@ -3061,7 +3068,22 @@ class DashboardTests(unittest.TestCase):
                 },
                 conditions,
             )
-            self.assertEqual(len(conditions), 6, form)
+            # Temp/pH min+max, NH3/NH4 max, O2 min. Warning
+            # lines and light limits never banner.
+            self.assertEqual(len(conditions), 7, form)
+            self.assertIn(
+                {
+                    "condition": "numeric_state",
+                    "entity_id": "sensor.reef_nh4",
+                    "above": "sensor.reef_nh4_safe_max",
+                },
+                conditions,
+            )
+            self.assertFalse(any(
+                "warning" in str(c) or "_par_" in str(c)
+                or "_lux_" in str(c) or "_kelvin_" in str(c)
+                for c in conditions
+            ), form)
             content = banner["card"]["content"]
             self.assertIn("outside your user limits", content)
             self.assertIn("Temperature low", content)
@@ -3135,6 +3157,7 @@ class DashboardTests(unittest.TestCase):
             "temperature_safe_max": 26.0,
             "ph_safe_min": 7.8,
             "ph_safe_max": 8.5,
+            "nh3_warning": 0.01,
             "nh3_safe_max": 0.02,
             "o2_safe_min": 6.5,
         }
@@ -3190,6 +3213,7 @@ class DashboardTests(unittest.TestCase):
             "temperature_safe_max": 25.0,
             "ph_safe_min": 8.0,
             "ph_safe_max": 8.0,
+            "nh3_warning": 0.0,
             "nh3_safe_max": 0.0,
             "o2_safe_min": 0.0,
         }
@@ -3492,14 +3516,11 @@ class DashboardTests(unittest.TestCase):
         created = asyncio.run(flow.async_step_dashboard({}))
         data = created["data"]
         self.assertEqual(data["dashboard_alert_banner"], "on")
-        # Standard extras default on; trends/compare opt-in.
+        # Extra presentations all opt-in since v0.5.20.
         for key in (
             "dashboard_gauges",
             "dashboard_slide_countdown",
             "dashboard_big_spectrum",
-        ):
-            self.assertEqual(data[key], "on", key)
-        for key in (
             "dashboard_long_term_stats",
             "dashboard_tank_compare",
         ):
@@ -3512,7 +3533,7 @@ class DashboardTests(unittest.TestCase):
         )
         self.assertEqual(
             const.validate_dashboard_toggle("dashboard_gauges", "junk"),
-            "on",
+            "off",
         )
         self.assertEqual(
             const.validate_dashboard_toggle(
@@ -4745,6 +4766,16 @@ class GraphRangeTests(unittest.TestCase):
         self.assertEqual(reef["ph_safe_max"], 8.5)
         self.assertEqual(reef["nh3_safe_max"], 0.02)
         self.assertEqual(reef["o2_safe_min"], 6.5)
+        # Reporter setpoints for the new Reef limits.
+        self.assertEqual(reef["nh3_warning"], 0.02)
+        self.assertEqual(reef["nh4_warning"], 0.1)
+        self.assertEqual(reef["nh4_safe_max"], 0.25)
+        self.assertEqual(reef["par_safe_min"], 30.0)
+        self.assertEqual(reef["par_safe_max"], 50.0)
+        self.assertEqual(reef["lux_safe_min"], 1200.0)
+        self.assertEqual(reef["lux_safe_max"], 3000.0)
+        self.assertEqual(reef["kelvin_safe_min"], 5000.0)
+        self.assertEqual(reef["kelvin_safe_max"], 7500.0)
         fresh = const.RANGE_PRESET_VALUES["freshwater"]
         self.assertEqual(fresh["temperature_safe_min"], 23.0)
         self.assertEqual(fresh["temperature_safe_max"], 26.0)
@@ -4752,10 +4783,27 @@ class GraphRangeTests(unittest.TestCase):
         self.assertEqual(fresh["ph_safe_max"], 7.5)
         self.assertEqual(fresh["nh3_safe_max"], 0.02)
         self.assertEqual(fresh["o2_safe_min"], 6.0)
-        # No lines where there is no honest default.
+        self.assertEqual(fresh["nh3_warning"], 0.01)
+        self.assertEqual(fresh["nh4_warning"], 0.05)
+        self.assertEqual(fresh["nh4_safe_max"], 0.25)
+        self.assertEqual(fresh["par_safe_min"], 20.0)
+        self.assertEqual(fresh["par_safe_max"], 60.0)
+        self.assertEqual(fresh["lux_safe_min"], 1000.0)
+        self.assertEqual(fresh["lux_safe_max"], 4000.0)
+        self.assertEqual(fresh["kelvin_safe_min"], 4500.0)
+        self.assertEqual(fresh["kelvin_safe_max"], 6500.0)
         self.assertEqual(
-            set(const.RANGE_LINES), {"temperature", "ph", "nh3", "o2"}
+            set(const.RANGE_LINES),
+            {"temperature", "ph", "nh3", "nh4", "o2",
+             "par", "lux", "kelvin"},
         )
+        # Every preset covers every line, warning <= max.
+        for preset in const.RANGE_PRESET_VALUES.values():
+            self.assertEqual(set(preset), set(const.RANGE_LINE_KEYS))
+            self.assertLessEqual(
+                preset["nh3_warning"], preset["nh3_safe_max"])
+            self.assertLessEqual(
+                preset["nh4_warning"], preset["nh4_safe_max"])
         # Options flow saves the pick through the validator.
         entry = FakeEntry(options={})
         flow = config_flow.SeneyeConfigFlow.async_get_options_flow(entry)
@@ -4795,7 +4843,13 @@ class GraphRangeTests(unittest.TestCase):
             self.assertIsNone(entity.entity_description.state_class)
             self.assertTrue(entity.available)
             self.assertIn("(unconfirmed)", entity.entity_description.name)
-            self.assertIn("user limit", entity.entity_description.name)
+            # Short names, no truncating "user limit ... setting".
+            self.assertEqual(
+                entity.entity_description.name,
+                const.RANGE_LINE_NAMES[
+                    entity.entity_description.key
+                ] + " (unconfirmed)",
+            )
             attrs = entity.extra_state_attributes
             self.assertFalse(attrs["confirmed"])
             self.assertEqual(
@@ -4861,20 +4915,29 @@ class GraphRangeTests(unittest.TestCase):
         self.assertEqual(
             self._build_numbers({"graph_ranges": "off"}, coordinator), {}
         )
-        # Light-only device (Group 8B): standard water lines/
-        # numbers exist hidden + unavailable, never fake.
+        # Light-only device (Group 8B): water lines/numbers
+        # exist hidden + unavailable, never fake; the light
+        # lines follow their reported readings.
         light = self._device(("par", "lux", "kelvin"))
         _entry, coordinator, added = self._build_sensors({}, light)
-        lines = [
-            entity for entity in added
+        lines = {
+            entity.entity_description.key: entity
+            for entity in added
             if isinstance(entity, sensor_mod.SeneyeRangeSensor)
-        ]
+        }
         self.assertTrue(lines)
-        self.assertTrue(all(not e.available for e in lines))
+        for key, entity in lines.items():
+            if key.startswith(("par_", "lux_", "kelvin_")):
+                self.assertTrue(entity.available, key)
+            else:
+                self.assertFalse(entity.available, key)
         numbers = self._build_numbers({}, coordinator, light)
         self.assertEqual(set(numbers), set(const.RANGE_LINE_KEYS))
-        self.assertTrue(all(not e.available
-                            for e in numbers.values()))
+        for key, entity in numbers.items():
+            if key.startswith(("par_", "lux_", "kelvin_")):
+                self.assertTrue(entity.available, key)
+            else:
+                self.assertFalse(entity.available, key)
 
     def test_number_tweak_moves_line_and_pair_guard(self):
         _entry, coordinator, added = self._build_sensors({})
@@ -5071,8 +5134,9 @@ class GraphRangeTests(unittest.TestCase):
                 )
             return graphs
 
-        # Seneye style: water graphs carry lines, light/NH4 do
-        # not. No confirmation flag here, so lines are grey
+        # Seneye style: every reading graph carries its
+        # lines, warning lines included. No confirmation
+        # flag here, so lines are grey
         # unconfirmed suggestions that judge nothing.
         cards = {c["title"]: c for c in cards_for("seneye", with_lines)}
         temp_entities = cards["Temperature"]["entities"]
@@ -5089,6 +5153,7 @@ class GraphRangeTests(unittest.TestCase):
         self.assertEqual(
             [e["name"] for e in cards["Ammonia (NH3)"]["entities"]],
             ["Ammonia (NH3)",
+             "Unconfirmed warning (not judging)",
              "Unconfirmed limit max (not judging)"],
         )
         self.assertEqual(
@@ -5096,8 +5161,20 @@ class GraphRangeTests(unittest.TestCase):
             ["Oxygen (O2)",
              "Unconfirmed limit min (not judging)"],
         )
-        for title in ("Ammonium (NH4)", "PAR", "Lux", "Kelvin"):
-            self.assertEqual(len(cards[title]["entities"]), 1, title)
+        self.assertEqual(
+            [e["name"] for e in cards["Ammonium (NH4)"]["entities"]],
+            ["Ammonium (NH4)",
+             "Unconfirmed warning (not judging)",
+             "Unconfirmed limit max (not judging)"],
+        )
+        for title in ("PAR", "Lux", "Kelvin"):
+            self.assertEqual(
+                [e["name"] for e in cards[title]["entities"]],
+                [title,
+                 "Unconfirmed limit min (not judging)",
+                 "Unconfirmed limit max (not judging)"],
+                title,
+            )
         # Grouped water graphs carry lines too.
         grouped = {c["title"]: c for c in cards_for("grouped", with_lines)}
         self.assertEqual(len(grouped["pH"]["entities"]), 3)
@@ -5185,8 +5262,11 @@ class GraphRangeTests(unittest.TestCase):
         }
         numbers = self._build_numbers(options, coordinator, device)
         for entity in lines.values():
-            self.assertIn(
-                "user limit", entity.entity_description.name
+            self.assertEqual(
+                entity.entity_description.name,
+                const.RANGE_LINE_NAMES[
+                    entity.entity_description.key
+                ],
             )
             self.assertNotIn(
                 "unconfirmed", entity.entity_description.name
@@ -5195,9 +5275,10 @@ class GraphRangeTests(unittest.TestCase):
                 entity.extra_state_attributes["confirmed"]
             )
             self.assertTrue(entity.available)
-        for entity in numbers.values():
-            self.assertIn("user limit", entity._attr_name)
-            self.assertIn("setting", entity._attr_name)
+        for key, entity in numbers.items():
+            self.assertEqual(
+                entity._attr_name, const.RANGE_LINE_NAMES[key]
+            )
             self.assertTrue(entity.available)
         # Failed poll: limits unavailable like the readings.
         coordinator.last_update_success = False
@@ -5390,11 +5471,14 @@ class SpectrumTests(unittest.TestCase):
         config = dashboard_mod.build_dashboard_config(
             "seneye", "entry-1",
             [{"name": "Reef", "entities": entities}],
+            dashboard_mod.DashboardSettings.from_options(
+                {"dashboard_big_spectrum": "on"}
+            ),
         )
         types = [c["type"] for c in config["views"][0]["cards"]]
         # Status, then big-spectrum stack (curve picture +
-        # B/G/R tiles, default on) near the top, then the
-        # RGB history once, then reading graphs.
+        # B/G/R tiles, opt-in since v0.5.20) near the top,
+        # then the RGB history once, then reading graphs.
         self.assertEqual(
             types[:2], ["entities", "vertical-stack"]
         )
@@ -5876,10 +5960,13 @@ class SpectrumTests(unittest.TestCase):
             + dashboard_mod.LUX_SPECTRUM_KEYS
         ):
             entities[key] = f"sensor.reef_{key}"
+        big = dashboard_mod.DashboardSettings.from_options(
+            {"dashboard_big_spectrum": "on"}
+        )
         config = dashboard_mod.build_dashboard_config(
             "seneye", "entry-1",
             [{"name": "Reef", "entities": entities,
-              "spectrum_source": "par"}],
+              "spectrum_source": "par"}], big,
         )
         cards = config["views"][0]["cards"]
         titles = [
@@ -5919,7 +6006,7 @@ class SpectrumTests(unittest.TestCase):
         }
         config = dashboard_mod.build_dashboard_config(
             "seneye", "entry-1",
-            [{"name": "Reef", "entities": lux_only}],
+            [{"name": "Reef", "entities": lux_only}], big,
         )
         cards = config["views"][0]["cards"]
         titles = [
@@ -5931,10 +6018,11 @@ class SpectrumTests(unittest.TestCase):
         # Spectrum tick off hides Lux cards too.
         settings = dashboard_mod.DashboardSettings.from_options(
             {
+                "dashboard_big_spectrum": "on",
                 "dashboard_cards": [
                     k for k in const.DASHBOARD_CARD_KEYS
                     if k != "spectrum"
-                ]
+                ],
             }
         )
         config = dashboard_mod.build_dashboard_config(
@@ -5961,7 +6049,10 @@ class SpectrumTests(unittest.TestCase):
         devices = [{"name": "Reef 6 Foot", "entities": entities}]
         for form in ("seneye", "grouped"):
             config = dashboard_mod.build_dashboard_config(
-                form, "entry-1", devices
+                form, "entry-1", devices,
+                dashboard_mod.DashboardSettings.from_options(
+                    {"dashboard_big_spectrum": "on"}
+                ),
             )
             cards = [
                 card
@@ -5983,7 +6074,7 @@ class SpectrumTests(unittest.TestCase):
                 picture[0]["entity"],
                 "image.reef_6_foot_light_spectrum",
             )
-            # Big spectrum default on: RGB history once.
+            # Big spectrum on: RGB history once.
             rgb = [
                 c for c in cards
                 if c.get("title") == "RAW Spectrum RGB"

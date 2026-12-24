@@ -2041,8 +2041,10 @@ class CardEditorTests(unittest.TestCase):
                             "activate_slide"},
             "seneye-readings-card": {"temperature", "nh3", "o2",
                                      "ph_safe_max"},
+            # Known Reef: duplicate Lux spectrum pickers are
+            # hidden (sensors do not exist since v0.5.19).
             "seneye-light-card": {"par", "lux", "kelvin",
-                                  "lux_light_blue"},
+                                  "light_blue"},
             "seneye-status-card": {"status", "slide_days_left",
                                    "slide_expired",
                                    "maintenance_switch"},
@@ -2057,6 +2059,13 @@ class CardEditorTests(unittest.TestCase):
             with self.subTest(tag=tag):
                 result = self.out[tag]
                 self.assertTrue(keys <= set(result["pickerKeys"]))
+                # Known Reef: dead duplicate Lux spectrum
+                # pickers hidden in every editor (v0.5.20).
+                self.assertFalse(
+                    {k for k in result["pickerKeys"]
+                     if k.startswith("lux_light_")},
+                    tag,
+                )
                 self.assertGreaterEqual(
                     result["htmlPickers"], len(result["pickerKeys"]))
                 # Auto-filled from hass.states and saved to config.

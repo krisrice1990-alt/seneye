@@ -26,7 +26,13 @@
  *     disconnected / out_of_water / wrong_slide /
  *       slide_expired / stale_readings   (problem sensors)
  *     temperature_safe_min / temperature_safe_max /
- *       ph_safe_min / ph_safe_max / nh3_safe_max / o2_safe_min
+ *       ph_safe_min / ph_safe_max / nh3_warning /
+ *       nh3_safe_max / nh4_warning / nh4_safe_max /
+ *       o2_safe_min / par_safe_min / par_safe_max /
+ *       lux_safe_min / lux_safe_max / kelvin_safe_min /
+ *       kelvin_safe_max   (user-limit lines; NH3/NH4
+ *       warning = amber zone below the max; light limits
+ *       colour tiles/graphs only, never the alert strip)
  *     light_red / light_green / light_blue        (spectrum;
  *                               titled by its source widget)
  *     lux_light_red / lux_light_green / lux_light_blue
@@ -144,13 +150,23 @@ const PROBLEMS = [
   ["slide_expired", "Slide expired"],
   ["stale_readings", "Stale readings"],
 ];
-// Reading -> [user-limit-min key, user-limit-max key].
+// Reading -> user-limit entity keys. Warning (NH3/NH4
+// only) is the amber zone between warning and max.
 const RANGES = {
-  temperature: ["temperature_safe_min", "temperature_safe_max"],
-  ph: ["ph_safe_min", "ph_safe_max"],
-  nh3: [null, "nh3_safe_max"],
-  o2: ["o2_safe_min", null],
+  temperature: { min: "temperature_safe_min",
+    max: "temperature_safe_max" },
+  ph: { min: "ph_safe_min", max: "ph_safe_max" },
+  nh3: { warning: "nh3_warning", max: "nh3_safe_max" },
+  nh4: { warning: "nh4_warning", max: "nh4_safe_max" },
+  o2: { min: "o2_safe_min" },
+  par: { min: "par_safe_min", max: "par_safe_max" },
+  lux: { min: "lux_safe_min", max: "lux_safe_max" },
+  kelvin: { min: "kelvin_safe_min", max: "kelvin_safe_max" },
 };
+// Readings whose breach raises the alert strip: water
+// only. Light below min at night is lights-off, and a
+// warning-zone NH3/NH4 is amber, not an alarm.
+const ALERT_KEYS = ["temperature", "ph", "nh3", "nh4", "o2"];
 const ALL_READINGS = [...WATER, ...LIGHT];
 const PRESETS = {
   reef: { label: "Reef", icon: "🐠", accent: "#26a69a" },
@@ -189,12 +205,21 @@ const ENTITY_FIELDS = {
     ["lux_light_blue", "RAW Spectrum (Lux) blue entity", ["sensor"], ["lux_light_blue"]],
   ],
   ranges: [
-    ["temperature_safe_min", "Temperature user limit min entity", ["sensor", "number"], ["temperature_safe_min", "temperature_safe_min_setting"]],
-    ["temperature_safe_max", "Temperature user limit max entity", ["sensor", "number"], ["temperature_safe_max", "temperature_safe_max_setting"]],
-    ["ph_safe_min", "pH user limit min entity", ["sensor", "number"], ["ph_safe_min", "ph_safe_min_setting"]],
-    ["ph_safe_max", "pH user limit max entity", ["sensor", "number"], ["ph_safe_max", "ph_safe_max_setting"]],
-    ["nh3_safe_max", "NH3 user limit max entity", ["sensor", "number"], ["nh3_safe_max", "nh3_safe_max_setting"]],
-    ["o2_safe_min", "O2 user limit min entity", ["sensor", "number"], ["o2_safe_min", "o2_safe_min_setting"]],
+    ["temperature_safe_min", "Temp min limit entity", ["sensor", "number"], ["temperature_safe_min", "temperature_safe_min_setting"]],
+    ["temperature_safe_max", "Temp max limit entity", ["sensor", "number"], ["temperature_safe_max", "temperature_safe_max_setting"]],
+    ["ph_safe_min", "pH min limit entity", ["sensor", "number"], ["ph_safe_min", "ph_safe_min_setting"]],
+    ["ph_safe_max", "pH max limit entity", ["sensor", "number"], ["ph_safe_max", "ph_safe_max_setting"]],
+    ["nh3_warning", "NH3 warning entity", ["sensor", "number"], ["nh3_warning", "nh3_warning_setting"]],
+    ["nh3_safe_max", "NH3 max limit entity", ["sensor", "number"], ["nh3_safe_max", "nh3_safe_max_setting"]],
+    ["nh4_warning", "NH4 warning entity", ["sensor", "number"], ["nh4_warning", "nh4_warning_setting"]],
+    ["nh4_safe_max", "NH4 max limit entity", ["sensor", "number"], ["nh4_safe_max", "nh4_safe_max_setting"]],
+    ["o2_safe_min", "O2 min limit entity", ["sensor", "number"], ["o2_safe_min", "o2_safe_min_setting"]],
+    ["par_safe_min", "PAR min limit entity", ["sensor", "number"], ["par_safe_min", "par_safe_min_setting"]],
+    ["par_safe_max", "PAR max limit entity", ["sensor", "number"], ["par_safe_max", "par_safe_max_setting"]],
+    ["lux_safe_min", "Lux min limit entity", ["sensor", "number"], ["lux_safe_min", "lux_safe_min_setting"]],
+    ["lux_safe_max", "Lux max limit entity", ["sensor", "number"], ["lux_safe_max", "lux_safe_max_setting"]],
+    ["kelvin_safe_min", "Kelvin min limit entity", ["sensor", "number"], ["kelvin_safe_min", "kelvin_safe_min_setting"]],
+    ["kelvin_safe_max", "Kelvin max limit entity", ["sensor", "number"], ["kelvin_safe_max", "kelvin_safe_max_setting"]],
   ],
   status: [
     ["status", "Status entity", ["sensor"], ["status"]],
@@ -228,7 +253,9 @@ const EDITOR_ENTITY_KEYS = {
     ...groupKeys("buttons")],
   readings: [...groupKeys("water"), ...groupKeys("light"),
     ...groupKeys("ranges")],
-  light: [...groupKeys("light")],
+  light: [...groupKeys("light"),
+    "par_safe_min", "par_safe_max", "lux_safe_min",
+    "lux_safe_max", "kelvin_safe_min", "kelvin_safe_max"],
   status: [...groupKeys("status"), ...groupKeys("buttons")],
   compact: [...groupKeys("water"), ...groupKeys("light"),
     ...groupKeys("ranges"), "status"],
@@ -238,7 +265,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.19";
+const SENEYE_CARD_VERSION = "0.5.20";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -1019,7 +1046,8 @@ function seneyeNormalizeConfig(config) {
   return normalized;
 }
 function historySvg(points, min, max, accent,
-    confirmed = true, windowStart = null, windowEnd = null) {
+    confirmed = true, windowStart = null, windowEnd = null,
+    warning = null) {
   // Real timestamps on the axis (the actual 24h window, not
   // first/last point stretched to the edges), line segments
   // break at unavailable/unknown gaps — never interpolated
@@ -1029,7 +1057,9 @@ function historySvg(points, min, max, accent,
   const pw = w - left - right, ph = h - top - bottom;
   const numeric = points.filter((point) => point[1] !== null);
   const values = numeric.map((point) => point[1]);
-  const lo = Math.min(...values, ...(min !== null ? [min] : []));
+  const lo = Math.min(...values,
+    ...(min !== null ? [min] : []),
+    ...(warning !== null ? [warning] : []));
   const hi = Math.max(...values, ...(max !== null ? [max] : []));
   const span = hi - lo || 1;
   const pad = span * 0.12;
@@ -1054,7 +1084,9 @@ function historySvg(points, min, max, accent,
   // coloured by value against the user's limits (reporter:
   // above the limit red, below the limit dodger blue):
   // dodger blue below min, green inside the range, amber
-  // at max, red above it. One limit only colours its side;
+  // at max, red above it. A warning line (NH3/NH4) makes
+  // green below warning, amber warning-to-max, red above
+  // max. One limit only colours its side;
   // no confirmed limits keeps the plain height gradient
   // (green low, through yellow, to orange/red high).
   // Never flat per-segment in/out columns: an excursion
@@ -1064,6 +1096,12 @@ function historySvg(points, min, max, accent,
   const gradientStops = (() => {
     const loLim = confirmed ? min : null;
     const hiLim = confirmed ? max : null;
+    const warnLim = confirmed ? warning : null;
+    if (warnLim !== null && hiLim !== null) {
+      return [[0, "#43a047"], [offsetOf(warnLim), "#fb8c00"],
+        [offsetOf((warnLim + hiLim) / 2), "#f57c00"],
+        [offsetOf(hiLim), "#e53935"], [1, "#e53935"]];
+    }
     if (loLim !== null && hiLim !== null) {
       return [[0, "#1e90ff"], [offsetOf(loLim), "#43a047"],
         [offsetOf((loLim + hiLim) / 2), "#9ccc65"],
@@ -1107,19 +1145,29 @@ function historySvg(points, min, max, accent,
   ).join("");
   const lineColour = confirmed ? "#43a047" : "#9e9e9e";
   const lineText = confirmed ? "#66bb6a" : "#bdbdbd";
-  const rangeLine = (v, label) => v === null ? "" :
-    `<line x1="${left}" y1="${py(v)}" x2="${w - right}" y2="${py(v)}"
-       stroke="${lineColour}" stroke-width="2" stroke-dasharray="7 5"/>
-     <text x="${left + 6}" y="${py(v) - 5}" fill="${lineText}" font-size="13"
-       font-weight="700" text-anchor="start">${confirmed
-         ? `Your limit ${label}` : `Unconfirmed limit ${label}`} ${v}</text>`;
+  const rangeLine = (v, label) => {
+    if (v === null) return "";
+    const isWarning = label === "warning";
+    const stroke = isWarning && confirmed
+      ? "#fb8c00" : lineColour;
+    const text = isWarning && confirmed
+      ? "#ffb74d" : lineText;
+    const name = isWarning
+      ? (confirmed ? "Your warning" : "Unconfirmed warning")
+      : (confirmed
+        ? `Your limit ${label}` : `Unconfirmed limit ${label}`);
+    return `<line x1="${left}" y1="${py(v)}" x2="${w - right}" y2="${py(v)}"
+       stroke="${stroke}" stroke-width="2" stroke-dasharray="7 5"/>
+     <text x="${left + 6}" y="${py(v) - 5}" fill="${text}" font-size="13"
+       font-weight="700" text-anchor="start">${name} ${v}</text>`;
+  };
   const last = numeric[numeric.length - 1];
   const timeLabel = (t) => new Date(t).toLocaleTimeString(
     [], { hour: "2-digit", minute: "2-digit" });
   return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="history graph">
     <defs><linearGradient id="seneye-history-gradient" x1="0" y1="${py(y0).toFixed(1)}" x2="0" y2="${py(y1).toFixed(1)}" gradientUnits="userSpaceOnUse">${gradientStops}</linearGradient></defs>
     ${grid}
-    ${rangeLine(min, "min")}${rangeLine(max, "max")}
+    ${rangeLine(min, "min")}${rangeLine(warning, "warning")}${rangeLine(max, "max")}
     ${paths}
     <circle cx="${px(last[0])}" cy="${py(last[1])}" r="5" fill="${esc(accent)}"/>
     <text x="${px(last[0]) - 8}" y="${Math.max(py(last[1]) - 10, 15)}" class="tick"
@@ -1407,18 +1455,27 @@ class SeneyeBaseCard extends HTMLElement {
   // confirmed=false until the user confirms a preset in
   // Safety ranges; an entity with no such attribute is the
   // user's own pick and counts as their limit), and why any
-  // bound cannot be judged.
+  // bound cannot be judged. The original water bounds are
+  // always required; NH4/light bounds and the warning bound
+  // are required only once configured, so a hand-made card
+  // from before those limits existed stays plain instead
+  // of turning "not checked".
   _rangeInfo(key) {
-    const [minKey, maxKey] = RANGES[key] || [null, null];
-    const bound = (boundKey) => {
+    const def = RANGES[key] || {};
+    const entities = this._entities();
+    const anyConfigured = Object.values(def)
+      .some((boundKey) => entities[boundKey]);
+    const bound = (boundKey, required) => {
       if (!boundKey) return { defined: false, value: null,
-        confirmed: true };
+        confirmed: true, configured: false, required: false };
       const state = this._state(boundKey);
       const value = state && state.value !== null
         ? state.value : null;
       const confirmed =
         state?.attributes?.confirmed !== false;
       return { defined: true, value, confirmed,
+        configured: Boolean(entities[boundKey]),
+        required: Boolean(required),
         reason: value === null
           ? (this._missingReason(boundKey) || "not a number")
           : !confirmed
@@ -1426,21 +1483,29 @@ class SeneyeBaseCard extends HTMLElement {
               "confirm in Configure → Safety ranges"
             : null };
     };
-    const min = bound(minKey);
-    const max = bound(maxKey);
-    const bounds = [min, max].filter((b) => b.defined);
-    return { min, max,
+    const alwaysRequired = ["temperature", "ph", "nh3", "o2"]
+      .includes(key);
+    const min = bound(def.min, alwaysRequired || anyConfigured);
+    const max = bound(def.max, alwaysRequired || anyConfigured);
+    const warning = bound(def.warning,
+      Boolean(def.warning && entities[def.warning]));
+    const bounds = [min, max, warning]
+      .filter((b) => b.defined);
+    const required = bounds.filter((b) => b.required);
+    return { min, max, warning, anyConfigured,
       unconfirmed: bounds.some(
-        (b) => b.value !== null && !b.confirmed),
-      complete: bounds.length > 0 &&
-        bounds.every((b) => b.value !== null && b.confirmed) };
+        (b) => b.configured && b.value !== null && !b.confirmed),
+      complete: required.length > 0 &&
+        required.every((b) => b.value !== null && b.confirmed) };
   }
 
-  // "bad" only on a real confirmed bound crossed; "good"
-  // only when every defined bound is real, confirmed and
-  // the value is inside; anything else is "unknown" — never
-  // an implied in-range, and never judged against an
-  // unconfirmed preset suggestion.
+  // "bad" only on a real confirmed min/max crossed; "warn"
+  // in the NH3/NH4 warning zone; "good" only when every
+  // required bound is real, confirmed and the value is
+  // inside; anything else is "unknown" — never an implied
+  // in-range, and never judged against an unconfirmed
+  // preset suggestion. Light/NH4 with no limit entities
+  // configured at all stay plain (no judgement invented).
   _judge(key, value) {
     if (!RANGES[key]) return "";
     // Lines and warning both turned off: no judgement
@@ -1448,12 +1513,19 @@ class SeneyeBaseCard extends HTMLElement {
     // colour for a check the user switched off.
     if (this._config?.show_range_lines === false &&
         this._config?.show_alert === false) return "";
+    const { min, max, warning, complete, anyConfigured } =
+      this._rangeInfo(key);
+    if (!anyConfigured &&
+        !["temperature", "ph", "nh3", "o2"].includes(key)) {
+      return "";
+    }
     if (value === null || value === undefined) return "unknown";
-    const { min, max, complete } = this._rangeInfo(key);
     if ((min.confirmed && min.value !== null &&
           value < min.value) ||
         (max.confirmed && max.value !== null &&
           value > max.value)) return "bad";
+    if (warning.confirmed && warning.value !== null &&
+        value >= warning.value) return "warn";
     return complete ? "good" : "unknown";
   }
 
@@ -1463,29 +1535,32 @@ class SeneyeBaseCard extends HTMLElement {
       : "user limits not checked";
   }
 
-  // Readings the alert strip is responsible for: every
-  // warning reading whose reading or limit entity is
-  // configured, plus any in the tile pick. Unticking a
-  // tile/graph never silences its warning -- the generated
-  // dashboard hands the warning entities over even for
-  // unticked readings. With nothing configured at all the
-  // kind's default water readings placeholder as not
-  // checked, never an implied all-clear.
+  // Readings the alert strip is responsible for: the water
+  // readings (never light, never the warning zone) whose
+  // reading or limit entity is configured, plus any in the
+  // tile pick. NH4 joins only once its max limit is
+  // configured. Unticking a tile/graph never silences its
+  // warning -- the generated dashboard hands the warning
+  // entities over even for unticked readings. With nothing
+  // configured at all the default water readings
+  // placeholder as not checked, never an implied all-clear.
   _alertKeys() {
     const entities = this._entities();
     const picked = Array.isArray(this._config?.readings)
       ? this._config.readings : [];
-    const keys = Object.keys(RANGES).filter((key) =>
-      this._supported(key) &&
-      (entities[key] ||
-       RANGES[key].some((bound) => bound && entities[bound]) ||
-       picked.includes(key)));
+    const keys = ALERT_KEYS.filter((key) => {
+      if (!this._supported(key)) return false;
+      if (key === "nh4") {
+        return Boolean(entities[RANGES.nh4.max]);
+      }
+      return Boolean(entities[key] ||
+        Object.values(RANGES[key])
+          .some((bound) => entities[bound]) ||
+        picked.includes(key));
+    });
     if (keys.length) return keys;
-    const defaults = this.kind === "compact"
-      ? ["temperature", "ph", "nh3", "o2"]
-      : WATER.map(([key]) => key);
-    return defaults.filter((key) =>
-      RANGES[key] && this._supported(key));
+    return ["temperature", "ph", "nh3", "o2"].filter((key) =>
+      this._supported(key));
   }
 
   _alertInfo() {
@@ -1523,8 +1598,9 @@ class SeneyeBaseCard extends HTMLElement {
           alerts[alerts.length - 1] +=
             " (other bound not checked)";
         } else {
-          const reasons = [min, max]
-            .filter((bound) => bound.defined &&
+          const { warning } = this._rangeInfo(key);
+          const reasons = [min, max, warning]
+            .filter((bound) => bound.required &&
               bound.value === null)
             .map((bound) => bound.reason);
           unchecked.push(`${this._title(key)} ` +
@@ -1592,10 +1668,9 @@ class SeneyeBaseCard extends HTMLElement {
   // Ring/gauge fill, 0..1, on a disclosed scale only:
   // confirmed user limits (position between min/max, or
   // fraction of a single limit), Light's real 0-100%, or
-  // no fill at all. No invented full-scales (NH4/PAR/Lux/
-  // Kelvin have no honest scale here) and no warn zone:
-  // colour is green/red from the user's bounds only, via
-  // _judge. Zero is empty.
+  // no fill at all. No invented full-scales: colour and
+  // fill come from the user's bounds only, via _judge
+  // (amber in the NH3/NH4 warning zone). Zero is empty.
   _dialFraction(key, value) {
     if (value === null || value === undefined) return 0;
     const clamp = (f) => Math.max(0, Math.min(1, f));
@@ -1842,8 +1917,10 @@ class SeneyeBaseCard extends HTMLElement {
   // Which spectrum graph this tank gets, titled by source
   // widget. One graph only: when both widgets supplied data
   // the PAR spectrum is shown and the identical Lux copy is
-  // not drawn again (the lux_light_* sensors stay for
-  // dashboards that use them). A Lux-only tank keeps its Lux
+  // not drawn again (on a Reef the duplicate lux_light_*
+  // sensors are not created at all since v0.5.19; a saved
+  // lux_light_* config key is still accepted and only ever
+  // drawn as this fallback). A Lux-only tank keeps its Lux
   // graph; an unknown/mixed primary keeps the neutral title.
   // Home/Pond: Lux only — a PAR-widget point is never shown
   // for them.
@@ -2291,12 +2368,13 @@ class SeneyeBaseCard extends HTMLElement {
     const key = this._historyKey;
     if (!key) return "";
     const showLines = this._config?.show_range_lines !== false;
-    const [minKey, maxKey] = Array.isArray(RANGES[key])
-      ? RANGES[key] : [null, null];
-    const min = showLines && minKey
-      ? this._rangeState(minKey) : null;
-    const max = showLines && maxKey
-      ? this._rangeState(maxKey) : null;
+    const def = RANGES[key] || {};
+    const min = showLines && def.min
+      ? this._rangeState(def.min) : null;
+    const max = showLines && def.max
+      ? this._rangeState(def.max) : null;
+    const warning = showLines && def.warning
+      ? this._rangeState(def.warning) : null;
     let body;
     if (this._history?.loading) body = `<p>${esc(this._t("loading"))}</p>`;
     else if (this._history?.error) body = `<p>${esc(this._history.error)}</p>`;
@@ -2306,13 +2384,14 @@ class SeneyeBaseCard extends HTMLElement {
     } else if (this._history?.points) {
       body = historySvg(this._history.points, min, max,
         this._accent(), !this._rangeInfo(key).unconfirmed,
-        this._history.windowStart, this._history.windowEnd);
+        this._history.windowStart, this._history.windowEnd,
+        warning);
     } else body = `<p>${esc(this._t("loading"))}</p>`;
     const entityId = this._entities()[key];
     const rangeNote = showLines && RANGES[key] &&
         this._history?.points
       ? (() => {
-          const { complete, min, max, unconfirmed } =
+          const { complete, min, max, warning, unconfirmed } =
             this._rangeInfo(key);
           if (complete) return "";
           if (unconfirmed) {
@@ -2321,8 +2400,8 @@ class SeneyeBaseCard extends HTMLElement {
               `graph is not judged. Confirm in Configure ` +
               `→ Safety ranges.</p>`;
           }
-          const reasons = [min, max]
-            .filter((b) => b.defined && b.value === null)
+          const reasons = [min, max, warning]
+            .filter((b) => b.required && b.value === null)
             .map((b) => b.reason);
           return `<p class="history-note">User limits ` +
             `${esc(reasons.join(", ") || "not set up")} — ` +
@@ -2739,6 +2818,9 @@ class SeneyeBaseCard extends HTMLElement {
       .tile.selected { outline: 3px solid var(--accent); }
       .tile.good { border-color: rgba(102,187,106,.65);
         box-shadow: inset 0 -4px 0 rgba(102,187,106,.75); }
+      .tile.warn { border-color: rgba(251,140,0,.85);
+        box-shadow: inset 0 -4px 0 rgba(251,140,0,.9);
+        background: rgba(251,140,0,.12); }
       .tile.bad { border-color: rgba(239,83,80,.8);
         box-shadow: inset 0 -4px 0 rgba(239,83,80,.9);
         background: rgba(219,68,55,.13); }
@@ -2802,6 +2884,8 @@ class SeneyeBaseCard extends HTMLElement {
         flex-direction: column; align-items: center; gap: 1px; }
       .strip-item.good { border-color: rgba(102,187,106,.65); }
       .strip-item.unknown { border-color: rgba(158,158,158,.7); }
+      .strip-item.warn { border-color: rgba(251,140,0,.85);
+        background: rgba(251,140,0,.12); }
       .strip-item.bad { border-color: rgba(239,83,80,.8);
         background: rgba(219,68,55,.13); }
       .strip-item.selected { outline: 3px solid var(--accent); }
@@ -2835,7 +2919,7 @@ class SeneyeBaseCard extends HTMLElement {
         stroke-width: 9; stroke-linecap: round;
         transition: stroke-dasharray .4s; }
       .dial.good .dial-value, .slide-ring.good .dial-value { stroke: #43a047; }
-      .slide-ring.warn .dial-value { stroke: #fb8c00; }
+      .dial.warn .dial-value, .slide-ring.warn .dial-value { stroke: #fb8c00; }
       .dial.bad .dial-value, .slide-ring.bad .dial-value { stroke: #e53935; }
       .dial.unknown .dial-value { stroke: #9e9e9e;
         stroke-dasharray: 6 6; }
@@ -3165,6 +3249,14 @@ class SeneyeCardEditor extends HTMLElement {
     return [...keys.map((key) => ENTITY_FIELD_BY_KEY[key]),
       ...genericFields]
       .filter(([key]) => this._supported(key))
+      // Known Reef: the duplicate Lux spectrum sensors do
+      // not exist (v0.5.19), so their pickers are dead
+      // clutter — hide them. The config keys stay accepted
+      // (a saved lux_light_* pick is never pruned or
+      // errored, and still draws as the spectrum fallback),
+      // and unknown-model / Lux-only tanks keep the pickers.
+      .filter(([key]) => !(model === "reef" &&
+        key.startsWith("lux_light_")))
       .map((field) => {
         // Home/Pond spectrum entities are the Lux spectrum;
         // never label them PAR on a tank with no PAR.
@@ -3283,7 +3375,8 @@ class SeneyeCardEditor extends HTMLElement {
       feed_label: ["full", "status"],
       show_buttons: ["full", "status"],
       show_alert: ["full", "readings", "compact"],
-      show_range_lines: ["full", "readings", "compact", "graph"],
+      show_range_lines: ["full", "readings", "light",
+        "compact", "graph"],
       show_spectrum: ["full", "light"],
       show_status: ["full", "status", "compact"],
     };
@@ -3469,6 +3562,8 @@ class SeneyeCardEditor extends HTMLElement {
           background: transparent; color: inherit; font-size: 1.05rem; }
         p { opacity: .75; line-height: 1.5; }
         ha-entity-picker { display: block; margin: 10px 0; }
+        summary { margin: 14px 0 6px; font-weight: 650;
+          cursor: pointer; }
       </style>
       <label for="seneye_device">Seneye device</label>
       ${devices.length ? `<select id="seneye_device"
@@ -3497,12 +3592,17 @@ class SeneyeCardEditor extends HTMLElement {
       get mixed up.</p>` : ""}`
       : `<p>No Seneye device found yet — pick its entities
       below, or check the Seneye integration is set up.</p>`}
-      <label>Entities</label>
-      <p>Pick each Seneye entity. With one Seneye device its
-      entities are filled in for you; with several tanks,
-      pick the device above first — entities are never
-      filled in from another tank or another integration.</p>
+      <details id="seneye-entities"
+        ${(this._entitiesOpen ?? !devices.length) ? "open" : ""}>
+      <summary>Advanced: entity picks</summary>
+      <p>Picking your Seneye device above fills these in.
+      Open this only to change an entity by hand. With one
+      Seneye device its entities are filled in for you; with
+      several tanks, pick the device above first — entities
+      are never filled in from another tank or another
+      integration.</p>
       ${this._entityFields().map(entityField).join("")}
+      </details>
       <label for="name">Tank name</label>
       <input id="name" type="text" value="${esc(c.name || "")}">
       ${showPhoto ? `<label for="photo">Tank photo URL (header)</label>
@@ -3573,7 +3673,8 @@ class SeneyeCardEditor extends HTMLElement {
         Out-of-limits alert strip (a reading or user limit
         that cannot be checked, or unconfirmed limits, are
         shown as not checked, never as in range)</label>` : ""}
-      ${["full", "readings", "compact", "graph"].includes(kind)
+      ${["full", "readings", "light", "compact", "graph"]
+        .includes(kind)
         ? `<label><input id="show_range_lines" type="checkbox"
         ${c.show_range_lines !== false ? "checked" : ""}>
         User-limit lines on the in-card graph (off hides the
@@ -3585,7 +3686,7 @@ class SeneyeCardEditor extends HTMLElement {
           : "Status / slide / problem section"}</label>` : ""}
       ${showSpectrum ? `<label><input id="show_spectrum" type="checkbox"
         ${c.show_spectrum !== false ? "checked" : ""}>
-        Spectrum graphs (${this._model() === "home" ||
+        RAW Spectrum graph (${this._model() === "home" ||
           this._model() === "pond" ? "Lux" : "PAR / Lux"} curve)</label>` : ""}
       ${showFeed ? `<label><input id="show_buttons" type="checkbox"
         ${c.show_buttons !== false ? "checked" : ""}>
@@ -3637,6 +3738,11 @@ class SeneyeCardEditor extends HTMLElement {
       this._changed({ show_spectrum: e.target.checked }));
     on("seneye_device", "change", (e) =>
       this._deviceChanged(e.target.value));
+    // Keep the advanced fold as the user left it across
+    // the re-render every change triggers.
+    on("seneye-entities", "toggle", (e) => {
+      this._entitiesOpen = e.target.open;
+    });
     this.shadowRoot.querySelectorAll("[data-entity-select]")
       .forEach((selectEl) => {
         selectEl.addEventListener("change", () =>
@@ -3755,7 +3861,8 @@ const SENEYE_CARDS = [
   ["seneye-compact-card", "compact", "Seneye compact card",
     "One-line strip: tank name, status and the key readings."],
   ["seneye-graph-card", "graph", "Seneye graph card",
-    "24-hour graph with a reading picker and user-limit lines.",
+    "24h/7d graph with short reading chips, a RAW RGB " +
+    "chip, limit colours and user-limit lines.",
     { reading: "temperature" }],
 ];
 

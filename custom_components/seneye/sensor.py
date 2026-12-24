@@ -33,6 +33,7 @@ from .const import (
     CONF_NH4_DECIMALS,
     CONF_NH4_UNIT,
     CONF_TEMPERATURE_UNIT,
+    RANGE_LINE_NAMES,
     RANGE_LINES,
     graph_ranges_confirmed,
     range_limit_attributes,
@@ -307,13 +308,15 @@ async def async_setup_entry(
             entities.append(entity)
         # User-limit lines for the dashboard graphs: constant
         # sensors the history-graph overlays on the reading.
-        # Standard water lines up front (hidden graph
-        # helpers). While the
+        # Standard lines up front (hidden graph helpers),
+        # for the readings this model has. While the
         # preset is unconfirmed the lines still exist, named
         # and attributed as an unconfirmed suggestion, but
         # nothing judges against them.
         if graph_ranges != "off":
             for reading_key, line_keys in RANGE_LINES.items():
+                if not model_allows(reading_key):
+                    continue
                 reading_description = with_unit(
                     next(
                         description
@@ -335,9 +338,7 @@ async def async_setup_entry(
                             # Seneye measured this constant.
                             state_class=None,
                             name=(
-                                f"{reading_description.name} "
-                                f"user limit "
-                                f"{line_key.rsplit('_', 1)[1]}"
+                                RANGE_LINE_NAMES[line_key]
                                 + (
                                     ""
                                     if ranges_confirmed
@@ -349,6 +350,7 @@ async def async_setup_entry(
                         confirmed=ranges_confirmed,
                         reading_key=reading_key,
                         temperature_unit=temperature_unit,
+                        nh4_unit=nh4_unit,
                     )
                     for line_key in line_keys
                 )
@@ -777,6 +779,7 @@ class SeneyeRangeSensor(SeneyeEntity, SensorEntity):
         confirmed: bool = False,
         reading_key: str | None = None,
         temperature_unit: str,
+        nh4_unit: str = "ppb",
     ) -> None:
         super().__init__(coordinator, entry, device_id, description.key)
         self.entity_description = description
@@ -784,6 +787,7 @@ class SeneyeRangeSensor(SeneyeEntity, SensorEntity):
         self._confirmed = confirmed
         self._reading_key = reading_key
         self._temperature_unit = temperature_unit
+        self._nh4_unit = nh4_unit
         if description.precision is not None:
             self._attr_suggested_display_precision = (
                 description.precision
@@ -808,7 +812,10 @@ class SeneyeRangeSensor(SeneyeEntity, SensorEntity):
             self._preset,
         )
         return to_display(
-            self.entity_description.key, canonical, self._temperature_unit
+            self.entity_description.key,
+            canonical,
+            self._temperature_unit,
+            self._nh4_unit,
         )
 
     @property

@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.19"
+VERSION = "0.5.20"
 
 def entry_identity(entry: object) -> str:
     """Stable identity prefix for device/entity unique ids.
@@ -238,6 +238,10 @@ def parse_entity_unique_id_any(
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"  # noqa: S105 - config key name, not a secret
 
+# No Configure pick since v0.5.20: polling is fixed at
+# the 5-minute default below, and a poll interval stored
+# by an older version is still honoured silently (never
+# made slower) so nobody's setup changes under them.
 # Readings only change every 30 minutes on the device, and Seneye's
 # API is rate-limited (exact limit undocumented; ~20 requests/hour is
 # the community-reported figure). The primary device-list call
@@ -270,6 +274,8 @@ def validate_poll_interval(value: object) -> int:
         min(MAX_POLL_INTERVAL_MINUTES, minutes),
     )
 
+# No Configure pick since v0.5.20 (label-only); a unit
+# stored by an older version is still honoured silently.
 # NH3/O2 concentration unit. seneye.me shows ppm; mg/L is
 # approximately the same number in water (1 mg/L ≈ 1 ppm, an
 # approximation that depends on density), so this only changes
@@ -295,6 +301,9 @@ def validate_nh4_unit(value: object) -> str:
     """Return a safe NH4 unit from stored options."""
     return value if value in NH4_UNITS else DEFAULT_NH4_UNIT
 
+# No Configure pick since v0.5.20 (HA handles display
+# precision per entity); decimals stored by an older
+# version are still honoured silently.
 # NH4 rounding: decimal places in the display hint only. The
 # state itself stays exactly as Seneye reported it (raw), so
 # history/automations never lose precision to a display pick.
@@ -363,10 +372,14 @@ def validate_dashboard_form(value: object) -> str:
 # graphs. Home Assistant's history-graph card has no threshold
 # or shaded band option, so each line is a constant sensor
 # overlaid on the reading's graph (same unit, so they share one
-# axis). Only water readings get lines: NH4 safety depends on
-# pH/temperature (NH3 already covers it) and PAR/LUX/Kelvin
-# have no honest default. Values are canonical: Celsius, pH,
-# ppm. The number entities on the device page let the user
+# axis). Water readings and the light readings (PAR/Lux/
+# Kelvin) get lines; light lines judge tiles/graphs only,
+# never the out-of-limits banner (lights-off at night is
+# normal, not an alarm). NH3/NH4 also get a warning line
+# below their max. Values are canonical: Celsius, pH, ppm
+# (NH4 included, whatever unit its sensor displays), PAR,
+# lux and kelvin. The number entities on the device page
+# let the user
 # tweak each line; picking a different preset resets the
 # tweaks to that preset.
 #
@@ -404,56 +417,134 @@ GRAPH_RANGE_LABELS = {
     "off": "Off (no user-limit lines)",
 }
 
-# Reading key -> range line keys for that reading, in draw order.
+# Reading key -> range line keys for that reading, in draw
+# order (warning before max so the amber zone reads first).
 RANGE_LINES = {
     "temperature": ("temperature_safe_min", "temperature_safe_max"),
     "ph": ("ph_safe_min", "ph_safe_max"),
-    "nh3": ("nh3_safe_max",),
+    "nh3": ("nh3_warning", "nh3_safe_max"),
+    "nh4": ("nh4_warning", "nh4_safe_max"),
     "o2": ("o2_safe_min",),
+    "par": ("par_safe_min", "par_safe_max"),
+    "lux": ("lux_safe_min", "lux_safe_max"),
+    "kelvin": ("kelvin_safe_min", "kelvin_safe_max"),
 }
 RANGE_LINE_KEYS = tuple(
     line for lines in RANGE_LINES.values() for line in lines
 )
+# Short display names for the limit line sensors and their
+# number settings (reporter: the old "Ammonia (NH3) user
+# limit max setting" truncated on the device page). Display
+# only; unique ids keep the line keys above.
+RANGE_LINE_NAMES = {
+    "temperature_safe_min": "Temp min limit",
+    "temperature_safe_max": "Temp max limit",
+    "ph_safe_min": "pH min limit",
+    "ph_safe_max": "pH max limit",
+    "nh3_warning": "NH3 warning",
+    "nh3_safe_max": "NH3 max limit",
+    "nh4_warning": "NH4 warning",
+    "nh4_safe_max": "NH4 max limit",
+    "o2_safe_min": "O2 min limit",
+    "par_safe_min": "PAR min limit",
+    "par_safe_max": "PAR max limit",
+    "lux_safe_min": "Lux min limit",
+    "lux_safe_max": "Lux max limit",
+    "kelvin_safe_min": "Kelvin min limit",
+    "kelvin_safe_max": "Kelvin max limit",
+}
+# Readings whose limit breach raises the out-of-limits
+# banner/alert strip: the water readings only. PAR/Lux/
+# Kelvin get graph lines and tile colours, never the
+# banner — below-min light at night is lights-off, not an
+# alarm. Warning lines never banner either; they colour
+# the tile/graph amber between warning and max.
+RANGE_ALERT_KEYS = ("temperature", "ph", "nh3", "nh4", "o2")
+RANGE_WARNING_KEYS = ("nh3_warning", "nh4_warning")
 # Preset suggestion values, canonical units (Celsius / pH /
-# ppm). Only the NH3 max (0.02 ppm, Seneye's own documented
-# "safe" band edge) is sourced from Seneye; the temperature,
-# pH and O2 numbers are unsourced suggestions the user must
+# ppm / PAR / lux / kelvin). Only the NH3 max (0.02 ppm,
+# Seneye's own documented "safe" band edge) is sourced from
+# Seneye; the rest are unsourced suggestions the user must
 # confirm or tweak for their own tank, never Seneye limits.
+# The Reef NH4/PAR/Lux/Kelvin and warning numbers are a
+# reef reporter's own setpoints, offered as the suggestion.
 RANGE_PRESET_VALUES = {
     "reef": {
         "temperature_safe_min": 24.0,
         "temperature_safe_max": 27.0,
         "ph_safe_min": 7.8,
         "ph_safe_max": 8.5,
+        "nh3_warning": 0.02,
         "nh3_safe_max": 0.02,
+        "nh4_warning": 0.1,
+        "nh4_safe_max": 0.25,
         "o2_safe_min": 6.5,
+        "par_safe_min": 30.0,
+        "par_safe_max": 50.0,
+        "lux_safe_min": 1200.0,
+        "lux_safe_max": 3000.0,
+        "kelvin_safe_min": 5000.0,
+        "kelvin_safe_max": 7500.0,
     },
     "freshwater": {
         "temperature_safe_min": 23.0,
         "temperature_safe_max": 26.0,
         "ph_safe_min": 6.5,
         "ph_safe_max": 7.5,
+        "nh3_warning": 0.01,
         "nh3_safe_max": 0.02,
+        "nh4_warning": 0.05,
+        "nh4_safe_max": 0.25,
         "o2_safe_min": 6.0,
+        "par_safe_min": 20.0,
+        "par_safe_max": 60.0,
+        "lux_safe_min": 1000.0,
+        "lux_safe_max": 4000.0,
+        "kelvin_safe_min": 4500.0,
+        "kelvin_safe_max": 6500.0,
     },
 }
 
 # Sane bounds + step for the tweakable number entities, canonical
 # units. Temperature bounds/step are converted when the user
-# picked Fahrenheit.
+# picked Fahrenheit; NH4 bounds/step are canonical ppm and
+# converted when its sensor displays ppb.
 RANGE_LINE_BOUNDS = {
     "temperature_safe_min": (0.0, 40.0, 0.1),
     "temperature_safe_max": (0.0, 40.0, 0.1),
     "ph_safe_min": (0.0, 14.0, 0.1),
     "ph_safe_max": (0.0, 14.0, 0.1),
+    "nh3_warning": (0.0, 1.0, 0.001),
     "nh3_safe_max": (0.0, 1.0, 0.001),
+    "nh4_warning": (0.0, 1.0, 0.001),
+    "nh4_safe_max": (0.0, 1.0, 0.001),
     "o2_safe_min": (0.0, 20.0, 0.1),
+    "par_safe_min": (0.0, 10000.0, 1.0),
+    "par_safe_max": (0.0, 10000.0, 1.0),
+    "lux_safe_min": (0.0, 250000.0, 10.0),
+    "lux_safe_max": (0.0, 250000.0, 10.0),
+    "kelvin_safe_min": (0.0, 30000.0, 100.0),
+    "kelvin_safe_max": (0.0, 30000.0, 100.0),
 }
 
-# Min/max line pairs that must stay ordered (min below max).
+# Line pairs that must stay ordered. Min/max pairs are
+# strict (min below max); warning/max pairs allow equal —
+# the Reef suggestion's NH3 warning sits on the existing
+# 0.02 max until the user raises the max, and a warning
+# equal to the max is a zero-width amber zone, not an
+# inverted one.
 RANGE_LINE_PAIRS = (
     ("temperature_safe_min", "temperature_safe_max"),
     ("ph_safe_min", "ph_safe_max"),
+    ("nh3_warning", "nh3_safe_max"),
+    ("nh4_warning", "nh4_safe_max"),
+    ("par_safe_min", "par_safe_max"),
+    ("lux_safe_min", "lux_safe_max"),
+    ("kelvin_safe_min", "kelvin_safe_max"),
+)
+RANGE_PAIRS_ALLOW_EQUAL = (
+    ("nh3_warning", "nh3_safe_max"),
+    ("nh4_warning", "nh4_safe_max"),
 )
 
 
@@ -573,6 +664,10 @@ def validate_spectrum(value: object) -> str:
 # v0.3.9 dashboard exactly; changing one rebuilds the generated
 # dashboard (edited dashboards are still never touched).
 #
+# No Configure pick since v0.5.20 (the graph card has
+# its own 24h/7d picker); hours stored by an older
+# version are still honoured silently, new entries get
+# the 24-hour default.
 # Graph hours: history-graph window for reading + spectrum RGB
 # graphs. The Grouped 7-day statistics graphs are not affected.
 CONF_DASHBOARD_GRAPH_HOURS = "dashboard_graph_hours"
@@ -646,6 +741,9 @@ def validate_dashboard_cards(value: object) -> tuple[str, ...]:
     return tuple(key for key in DASHBOARD_CARD_KEYS if key in picked)
 
 
+# No Configure pick since v0.5.20; an order stored by
+# an older version is still honoured silently, new
+# entries get Status first.
 # Card order: what comes first on the dashboard.
 CONF_DASHBOARD_CARD_ORDER = "dashboard_card_order"
 DASHBOARD_CARD_ORDERS = ("status", "water", "light")
@@ -668,6 +766,9 @@ def validate_dashboard_card_order(value: object) -> str:
     )
 
 
+# No Configure pick since v0.5.20; a pick stored by an
+# older version is still honoured silently, new entries
+# get the header reading on.
 # Header reading: current value tile over each graph (on), or a
 # plain graph title (off). Compact tiles always show values;
 # that is the point of the Compact form.
@@ -694,8 +795,8 @@ def validate_dashboard_header(value: object) -> str:
 # Range-line overlay: which graphs draw the user-limit lines.
 # Dashboard overlay only: the limit line sensors and the
 # tweakable number settings are never deleted by this pick
-# (Graph ranges Off above is what removes those). Only water
-# readings have range lines, so there is no separate "water"
+# (Graph ranges Off above is what removes those). There is
+# no separate "water"
 # pick: it drew exactly the same lines as "all" (a no-op
 # choice). A stored "water" from older versions reads as
 # "all", which is what it always drew.
@@ -726,11 +827,14 @@ def validate_dashboard_range_lines(value: object) -> str:
 # defaults ON: with confirmed limits it is a conditional
 # card, invisible while every reading is inside them; while
 # limits are unconfirmed it shows the confirm note instead.
-# Gauges, slide countdown and big spectrum are standard
-# presentations, so they default ON too (v0.5.10: a tester
-# found them untoggled and the light curve missing from the
-# dashboard). 30-day trends and tank compare stay opt-in.
-# A stored explicit pick always wins over these defaults.
+# Gauges, slide countdown and big spectrum duplicate what
+# the card already shows (reading tiles, slide life, the
+# in-card RAW Spectrum curve), so since v0.5.20 they default
+# OFF, like 30-day trends and tank compare. A stored
+# explicit pick always wins over these defaults: entries
+# that saved the Dashboard section before v0.5.20 keep the
+# stored on/off exactly (the form wrote every toggle), and
+# only entries with nothing stored get the new defaults.
 CONF_DASHBOARD_ALERT_BANNER = "dashboard_alert_banner"
 CONF_DASHBOARD_GAUGES = "dashboard_gauges"
 CONF_DASHBOARD_SLIDE_COUNTDOWN = "dashboard_slide_countdown"
@@ -738,15 +842,15 @@ CONF_DASHBOARD_LONG_TERM_STATS = "dashboard_long_term_stats"
 CONF_DASHBOARD_TANK_COMPARE = "dashboard_tank_compare"
 CONF_DASHBOARD_BIG_SPECTRUM = "dashboard_big_spectrum"
 DASHBOARD_TOGGLE_CHOICES = ("on", "off")
-# Toggle key -> default. Standard presentations on;
-# 30-day trends and tank compare opt-in.
+# Toggle key -> default. Only the warning banner is on;
+# every extra presentation is opt-in.
 DASHBOARD_TOGGLE_DEFAULTS = {
     CONF_DASHBOARD_ALERT_BANNER: "on",
-    CONF_DASHBOARD_GAUGES: "on",
-    CONF_DASHBOARD_SLIDE_COUNTDOWN: "on",
+    CONF_DASHBOARD_GAUGES: "off",
+    CONF_DASHBOARD_SLIDE_COUNTDOWN: "off",
     CONF_DASHBOARD_LONG_TERM_STATS: "off",
     CONF_DASHBOARD_TANK_COMPARE: "off",
-    CONF_DASHBOARD_BIG_SPECTRUM: "on",
+    CONF_DASHBOARD_BIG_SPECTRUM: "off",
 }
 
 
@@ -840,6 +944,42 @@ def dashboard_accent_rgb(value: object) -> list[int]:
     """Accent colour as [r, g, b] for the options colour picker."""
     hex_value = validate_dashboard_accent(value) or DEFAULT_DASHBOARD_ACCENT
     return [int(hex_value[i:i + 2], 16) for i in (1, 3, 5)]
+
+
+# Preset accent colours, mirroring the card's PRESETS.
+# Since v0.5.20 Configure has ONE accent pick (the colour
+# picker); the old mode+colour pair is read only to work
+# out the colour an existing entry is already showing, so
+# the picker starts on exactly that colour and saving
+# changes nothing until the user picks a different one.
+DASHBOARD_PRESET_ACCENTS = {
+    "none": DEFAULT_DASHBOARD_ACCENT,
+    "reef": DEFAULT_DASHBOARD_ACCENT,
+    "freshwater": "#66bb6a",
+    "pond": "#42a5f5",
+}
+
+
+def effective_dashboard_accent(
+    mode: object, accent: object, preset: object
+) -> str:
+    """The accent colour an entry currently shows, as hex.
+
+    Custom mode with a real colour shows that colour;
+    anything else (auto, custom with no colour, legacy
+    entries) shows the preset colour, neutral teal with
+    no preset — exactly what the card renders.
+    """
+    if validate_dashboard_accent_mode(mode, accent) == "custom":
+        colour = validate_dashboard_accent(accent)
+        if colour:
+            return colour
+    preset_key = (
+        preset.strip().lower() if isinstance(preset, str) else ""
+    )
+    return DASHBOARD_PRESET_ACCENTS.get(
+        preset_key, DEFAULT_DASHBOARD_ACCENT
+    )
 
 
 CONF_DASHBOARD_THEME = "dashboard_theme"

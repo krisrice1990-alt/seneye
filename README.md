@@ -59,13 +59,6 @@ Check any log before posting it anyway.
   no unit. Nothing is invented for a device or reading Seneye
   has not named.
 
-**Logs are welcome, and needed.** If your device or a reading is
-missing or wrong, or anything does not work, please open a
-[GitHub issue](https://github.com/krisrice1990-alt/seneye/issues)
-and attach the debug log and diagnostics download (steps under
-"Something wrong, or testing it?" below). Say which Seneye model
-you have and what seneye.me shows compared to Home Assistant.
-That is how missing devices and readings get found and fixed.
 Never post your password or a slide code.
 
 ## What you get
@@ -76,16 +69,15 @@ One device per tank, with the readings your model reports:
 |---|---|
 | Temperature | °C or °F (options; Seneye reports °C) |
 | pH | pH units; needs an active slide |
-| Ammonia (NH3) | ppm or mg/L (options, same number), needs an active slide |
+| Ammonia (NH3) | ppm (same number in mg/L), needs an active slide |
 | Ammonium (NH4) | ppb or ppm (options; Seneye sends ppb, ppm = ppb ÷ 1000), calculated by Seneye |
-| Oxygen (O2) | ppm or mg/L (options, same number), calculated by Seneye |
+| Oxygen (O2) | ppm (same number in mg/L), calculated by Seneye |
 | Light | % — Home/Pond only; a Reef has no Light reading |
 | Lux | lx (lux) — only when the tank reports it |
 | PAR | µmol/s·m² — Reef only; a Home/Pond has no PAR here (a light upgrade on a Home/Pond is unproven and not shown as PAR) |
 | Kelvin | K (colour temperature) — only when the tank reports it |
-| PAR light red / green / blue, or Lux light red / green / blue | Spectrum %, from seneye.me, named for the widget that supplied it (neutral "Light red/green/blue" while no current point); see RAW Spectrum below |
+| PAR light red / green / blue, or Lux light red / green / blue | The one RAW RGB set, spectrum % from seneye.me, named for the widget that supplied it (neutral "Light red/green/blue" while no current point). On a Reef there is no separate Lux set — both widgets report the same percentages, so the duplicate Lux sensors and RAW Spectrum (Lux) picture were removed in v0.5.19; a Home/Pond keeps its Lux set as its only spectrum. See RAW Spectrum below |
 | RAW Spectrum (PAR) / RAW Spectrum (Lux) | B/G/R curve picture (image entity), from seneye.me, titled by its source widget; neutral "RAW Spectrum" while no current point |
-| Lux light red / green / blue | The one RAW RGB set on a Lux-only model (Home/Pond). On a Reef (PAR) there is no separate Lux set: both widgets report the same percentages, so the duplicate Lux sensors and RAW Spectrum (Lux) picture were removed in v0.5.19 |
 | Status | Connected / Disconnected / unknown when Seneye does not report it, with slide and status attributes |
 | Slide expires / Slide serial / Last reading | Diagnostic; unknown when Seneye does not report them |
 | Slide days left | Diagnostic; whole days rounded up, with exact days and source in attributes; unknown when Seneye reports neither expiry nor days left |
@@ -94,8 +86,8 @@ One device per tank, with the readings your model reports:
 | Maintenance | Switch — turn maintenance mode on/off; state shows unknown until Seneye reports it or the switch is used (duration below) |
 | Activate slide | Text — type the code from a new slide packet to activate it on that tank |
 | Disconnected / Out of water / Wrong slide / Slide expired / Stale readings | Problem binary sensors — on means attention needed, unknown means Seneye did not report it |
-| Temperature / pH user limit min/max, Ammonia (NH3) user limit max, Oxygen (O2) user limit min | Hidden diagnostic line sensors for the graphs — your set limits, not measurements (no statistics/history points are faked for them); labelled *(unconfirmed)* until you confirm a preset in Safety ranges, and unavailable with the tank/poll like the reading |
-| Temperature / pH user limit min/max setting, Ammonia (NH3) user limit max setting, Oxygen (O2) user limit min setting | Number settings on the device page (Configuration) — tweak your limits here; same unconfirmed labelling and availability |
+| Temp / pH / PAR / Lux / Kelvin min/max limit, NH3 / NH4 warning + max limit, O2 min limit | Hidden diagnostic line sensors for the graphs — your set limits, not measurements (no statistics/history points are faked for them); labelled *(unconfirmed)* until you confirm a preset in Safety ranges, and unavailable with the tank/poll like the reading |
+| Same names as number settings | On the device page (Configuration) — tweak your limits here; same unconfirmed labelling and availability. NH4 settings read in the same ppb/ppm unit as the NH4 sensor |
 | Any other reading Seneye reports | Plain sensor named from the reported key, no unit invented for it; it also gets a dashboard graph/tile and a card tile (generic readings show by default and hide when every Dashboard card is unticked) |
 
 Reading sensors carry `last_experiment`, `reading_age_minutes`, and
@@ -108,25 +100,23 @@ proper problem sensors, and multiple tanks without duplicating YAML.
 Good to know:
 
 - **Readings update every 30 minutes** on the device. Polling faster
-  does not make fresher data. Default poll is 5 minutes (adjustable
-  3–30 in the integration options). The main device list usually
+  does not make fresher data, so polling runs every
+  5 minutes. The main device list usually
   covers all tanks in one request; missing fields are filled from
   other Seneye routes and merged, with cooldowns so a route that
   does not help is not hammered.
-- **Units are in the integration options.** NH3 and O2:
-  ppm (default, same as seneye.me) or mg/L, same number either
-  way. NH4: ppb (default — that is what Seneye sends) or ppm
-  (ppb ÷ 1000, so NH4 reads 1:1 with NH3). NH4 rounding is also
-  in the options: decimal places in ppb (default 2, so 52.12 ppb;
-  ppm mode adds three places, 0.05212 ppm). That rounding is
-  display only: the sensor state and history keep Seneye's
-  exact reported number. NH3/O2 ppm and mg/L are
-  approximately 1:1 in water, not exactly equal — only the
-  label changes, the number is Seneye's.
-  Temperature: °C (default) or °F. pH, light %, lux, PAR and
-  Kelvin only come in one unit. If option names show as raw keys
-  (like `nh4_unit`) after an update, restart Home Assistant once
-  so it reloads the new labels.
+- **Units.** NH3 and O2 show ppm, same as seneye.me.
+  NH4: ppb (default — that is
+  what Seneye sends) or ppm in the options (ppb ÷ 1000, so
+  NH4 reads 1:1 with NH3), shown to 2 decimal places in ppb
+  (52.12 ppb; ppm mode adds three places, 0.05212 ppm) —
+  display only, the sensor state and history keep Seneye's
+  exact reported number, and Home Assistant's per-entity
+  display precision can change it. Temperature: °C
+  (default) or °F in the options. pH, light %, lux, PAR
+  and Kelvin only come in one unit. If option names show
+  as raw keys (like `nh4_unit`) after an update, restart
+  Home Assistant once so it reloads the new labels.
 - **pH and NH3 need an active slide.** Slide life is shown
   from Seneye's reported days left / expiry date; the bar,
   ring and countdown dial scale assumes a 30-day slide life
@@ -348,7 +338,8 @@ hand. There are six, all sharing the same look settings:
 
 - **Seneye card** — everything in one card: tank name and
   status, out-of-range alert strip, big reading tiles coloured
-  green/red against your confirmed user limits, the light row
+  green/amber/red against your confirmed user limits, the
+  light row
   (PAR/Lux/Kelvin), one RAW Spectrum curve drawn in-card
   (PAR when the tank reports it, otherwise Lux),
   slide life, problem pills, and buttons for Maintenance and
@@ -364,8 +355,14 @@ hand. There are six, all sharing the same look settings:
   no status, slide or problem section.
 - **Seneye compact card** — one-line strip: name, status and
   the key readings, good for a wall tablet.
-- **Seneye graph card** — 24-hour graph with a reading picker
-  and user-limit lines.
+- **Seneye graph card** — graph with short reading chips
+  (°C, pH, NH3, NH4, O2, PAR, Lux, Kelvin, RGB, Light; the
+  full name shows in the header), a **24h / 7d** picker, a
+  **RAW RGB** chip graphing the red/green/blue history as
+  joined lines with dots, and limit colours: dodger blue
+  below your limit min, green inside your limits, amber in
+  the NH3/NH4 warning zone, red above your limit max, with
+  the dashed limit lines (warning line included).
 
 Missing or unavailable readings, problems and slide data
 show a placeholder with the real reason (entity not picked,
@@ -379,9 +376,9 @@ is labelled not checked / unconfirmed, never in range.
 The graph card keeps a picked-but-missing reading as its own
 placeholder — it never substitutes a different reading.
 
-**Tap a tile** for its 24-hour graph in the card, user-limit
-lines included (grey while unconfirmed; the range-lines pick
-below can hide the lines). The Dashboard form pick above and
+**Tap a tile** for its graph in the card (24h / 7d picker,
+limit colours, user-limit lines grey while unconfirmed;
+the range-lines pick below can hide the lines). The Dashboard form pick above and
 **Configure → Card look → Card set** are the same pick —
 **Full card**, **Card set** or **Compact strip card** — kept
 in sync whichever place you change it.
@@ -390,11 +387,14 @@ Use them on your own dashboard too: add a card, pick any
 **Seneye … card**, and open its editor. It starts with a
 **Seneye device** picker — pick your tank and its entities
 fill in (switching device replaces the entity picks and
-tank name with that device's). The **Entities** section
-below has a picker for exactly the entities that card kind
-reads (the compact editor, for example, has no maintenance,
-activate or feed pickers because the strip never renders
-buttons). With
+tank name with that device's). The individual entity
+pickers sit folded under **Advanced: entity picks** — open
+it only to change an entity by hand (it holds exactly the
+entities that card kind reads; the compact editor, for
+example, has no maintenance, activate or feed pickers
+because the strip never renders buttons). On a known Reef
+the duplicate Lux spectrum pickers are not offered at all.
+With
 one Seneye device its entities are filled in for you — and
 auto-fill keeps retrying as Home Assistant finishes loading,
 so an editor opened early still picks up late devices and
@@ -403,7 +403,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.19**) so a stale cached card file
+version (**Seneye cards v0.5.20**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -428,28 +428,30 @@ look, Readings, Graphs and Safety ranges, with a colour
 picker, dropdowns and toggles. Each card's visual editor
 covers the same options for hand-made cards:
 
-- **Entities** — picker for every entity the card reads,
-  filled in from the Seneye device you pick (never from
-  another tank or another integration).
+- **Advanced: entity picks** — folded away by default;
+  picker for every entity the card reads, filled in from
+  the Seneye device you pick (never from another tank or
+  another integration).
 - **Readings** — tick which tiles show and arrow them into
   order. Unticking every reading shows no tiles; it is never
   turned back into all readings.
 - **Tile size** — small, medium (default) or large.
 - **Look** — Tiles (default, unchanged), **Rings** (a coloured
   ring per reading: green inside your confirmed user limits,
-  red outside, no orange warn zone, with Seneye's trend arrow
+  amber in the NH3/NH4 warning zone, red outside, with
+  Seneye's trend arrow
   ↗ ↘ ≈ where the sensor reports one; slide life becomes a
   ring on the assumed 30-day scale — red at 0/expired, yellow
   1–7 days, green 8+, the same scheme as the slide bar and
   the dashboard countdown dial) or **Gauges** (same colours,
   value in the middle of a gauge arc). Ring fill is position
   between your limit min/max (or fraction of a single limit),
-  Light as percent of 100%, and no fill at all where there is
-  no honest scale — NH4, lux, PAR and Kelvin draw in your
-  accent colour with an empty ring, not an invented
-  full-scale. Zero is an empty ring. Also in
+  Light as percent of 100%, and no fill at all where no
+  limit is set up for the reading — an empty ring in your
+  accent colour, not an invented full-scale. Zero is an
+  empty ring. Also in
   **Configure → Card look → Card look**. Tap a ring/gauge for
-  its 24-hour graph, same as a tile. Compact strip and graph
+  its 24h/7d graph, same as a tile. Compact strip and graph
   cards keep their own look.
   Rings/gauges design inspired by
   [Elwinmage's ha-reef-card](https://github.com/Elwinmage/ha-reef-card)
@@ -457,12 +459,15 @@ covers the same options for hand-made cards:
   code here is our own; his card also reads this integration
   directly if you want his full card set.
 - **Preset** — None (default, no preset label), Reef,
-  Freshwater or Pond: icon, label and accent colour. A tank
-  is never labelled Reef unless you pick it.
-- **Accent colour** — in Configure, pick **Use preset colour**
-  (default; neutral teal with no preset) or **Custom colour**
-  to override the preset. In the card editor, **Use preset
-  colour** clears a custom accent back to the preset.
+  Freshwater or Pond: icon and label. A tank is never
+  labelled Reef unless you pick it.
+- **Accent colour** — one colour picker in Configure. It
+  starts on the colour your card already shows (your
+  custom colour, or your preset colour — neutral teal
+  with no preset), so saving without touching it changes
+  nothing; pick a different colour to override the preset.
+  In the card editor, **Use preset colour** clears a
+  custom accent back to the preset.
 - **Theme** — Dark (default in Configure), Light, or Auto (your
   Home Assistant theme).
 - **Tank photo URL** — photo header behind the tank name, on
@@ -489,21 +494,15 @@ covers the same options for hand-made cards:
   Polish, Japanese or Chinese for the card labels, English
   fallback. Integration settings stay English for now.
 
-The integration registers the card JavaScript as a Lovelace
-resource as well as serving it, and the card waits for Home
-Assistant's frontend before registering itself. The card
-editor starts with a **Seneye device** picker: pick your
-device and its entities fill in; every entity can still be
-changed under it. Tiles is the default
-look; Rings/Gauges are opt-in.
+Tiles is the default look; Rings/Gauges are opt-in.
 
 **Card shows Configuration error / "Custom element doesn't
-exist"?** Update to v0.5.19 or newer, restart Home Assistant,
+exist"?** Update to v0.5.20 or newer, restart Home Assistant,
 then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.19` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.20` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -526,14 +525,14 @@ touched.
 
 | Section | Settings |
 | --- | --- |
-| **Dashboard** | Layout form, cards shown (status, spectrum, each reading), card order, header reading, extra cards: out-of-limits warning, gauges, slide countdown, 30-day trends, tank compare, big spectrum |
-| **Card look** | Card set (full card / card set / compact strip), accent colour source + custom colour picker, theme, preset, language, tile size, look (tiles / rings / gauges), layout, tank photo, buttons, feed shortcut entity — shipped-card forms only, except the photo, which built-in forms show as a picture card |
-| **Readings** | Poll interval, NH3/O2 unit, temperature unit, NH4 unit and rounding, light spectrum fetch, card reading tiles shown and their order |
-| **Graphs** | Graph hours, user-limit line overlay |
+| **Dashboard** | Layout form, cards shown (status, spectrum, each reading), extra cards: out-of-limits warning, gauges, slide countdown, 30-day trends, tank compare, big spectrum |
+| **Card look** | Card set (full card / card set / compact strip), accent colour picker, theme, preset, language, tile size, look (tiles / rings / gauges), layout, tank photo, buttons, feed shortcut entity — shipped-card forms only, except the photo, which built-in forms show as a picture card |
+| **Readings** | Temperature unit, NH4 unit, light spectrum fetch, card reading tiles shown and their order |
+| **Graphs** | User-limit line overlay |
 | **Safety ranges** | Confirm your user limits: Reef / Freshwater / Off (numbers tweaked on the tank's device page; unconfirmed until you save a pick here) |
 
 Card look defaults are clean: full card, English, dark theme,
-no preset label with the preset/neutral-teal accent, medium
+no preset label with the neutral-teal accent, medium
 tiles, full layout,
 every reading shown, buttons on, no photo, no feed shortcut.
 Card look applies to the shipped-card forms on every tank;
@@ -544,12 +543,8 @@ The spectrum curve on/off is the RAW Spectrum card tick in
 **Dashboard** (the website fetch itself is the RAW Spectrum
 toggle in **Readings**).
 
-More detail on the Dashboard and Graphs picks:
+More detail on the Dashboard and Graphs picks.
 
-- **Dashboard graph hours** — 12, 24 (default), 48 or 72 hours
-  on the reading graphs in every layout, and on the spectrum
-  RGB history when Big spectrum is on. The Grouped 7-day
-  trend graphs do not change.
 - **Dashboard cards shown** — the master pick: tick which
   cards show: Status, RAW Spectrum, and each reading.
   Unticking a reading hides its graph, tile, gauge, compare
@@ -565,21 +560,10 @@ More detail on the Dashboard and Graphs picks:
   show by default and hide when everything is unticked.
   Compact built-in has no spectrum presentation unless Big
   spectrum is on.
-- **Dashboard card order** — Status first (default), Water
-  first, or Light first. In Grouped it picks which view opens
-  first (Water also moves status below the water graphs). In
-  Compact, Water/Light split the tiles into water and light
-  grids.
-- **Dashboard header reading** — current reading over each
-  graph (default), or plain graph titles. HA built-in forms
-  only; the shipped cards already show current values.
-  Compact tiles always show current values.
 - **Dashboard range lines** — user-limit lines on all graphs
   (default) or none, on the built-in graphs and the Seneye
-  card's in-card graph alike. (There is no separate water
-  pick: only water readings have lines, so it would draw
-  exactly the same as All; a stored water pick from an older
-  version reads as All.) This controls the lines only:
+  card's in-card graph alike, NH3/NH4 warning lines
+  included. This controls the lines only:
   **None** hides the lines but does not turn off the
   out-of-limits warning, gauges or tile colours, and your
   limit preset and tweaked numbers stay. Unconfirmed limits
@@ -592,16 +576,20 @@ dashboard the way you want:
   presented exactly once per tank: the alert strip on the
   Seneye card, or a warning card at the top of each tank on
   the built-in forms (and on a card set with no alert-bearing
-  card). It only appears while temperature, pH, NH3 or O2 is
-  outside your confirmed user limits; while everything is
+  card). It only appears while temperature, pH, NH3, NH4
+  or O2 is outside your confirmed user limits — PAR/Lux/
+  Kelvin limits and the NH3/NH4 warning zone colour tiles
+  and graphs only, never this warning, so lights-off at
+  night stays quiet. While everything is
   inside them it is invisible. It follows your tweaked limit
   numbers, and hiding a reading's graph or tile never hides
   its warning. While limits are unconfirmed it says so
   instead of judging; with ranges Off there is nothing to
   judge against, so no warning shows.
-- **Dashboard gauges** — on by default. Dial gauges for
+- **Dashboard gauges** — off by default (they repeat the reading tiles). Dial gauges for
   temperature, pH, NH3 and O2, green inside your confirmed
-  user limits and red outside — no yellow warn zone. The
+  user limits, amber in the NH3 warning zone, red outside.
+  The
   colours follow your limit numbers; changing a number
   rebuilds the dashboard. Only readings ticked under
   **Dashboard cards shown** get a gauge. The gauge axis
@@ -612,9 +600,8 @@ dashboard the way you want:
   with a 1.0 floor) as a
   display scale only so an out-of-limits needle still
   moves. Needs confirmed limits. There is no NH4 gauge:
-  NH4 safety depends on pH and temperature, which the NH3
-  gauge already covers.
-- **Dashboard slide countdown** — on by default. A big slide
+  its scale changes with the ppb/ppm pick.
+- **Dashboard slide countdown** — off by default (slide life already shows on the card). A big slide
   days-left dial at the top of each tank: red at 0/expired,
   yellow 1–7 days, green 8+ — the same scheme as the card
   slide bar/ring. Needs Status ticked. Its 30-day full scale
@@ -627,19 +614,19 @@ dashboard the way you want:
   tab with every tank's temperature and pH on shared graphs.
   Only appears when you have more than one tank, and only for
   readings ticked under Dashboard cards shown.
-- **Dashboard big spectrum** — on by default. The extra
-  spectrum presentation: the curve as a picture with the
+- **Dashboard big spectrum** — off by default: the in-card
+  curve is the one spectrum graph. Turn it on for the extra
+  presentation beside it — the curve as a picture with the
   blue/green/red numbers as tiles under it, plus the B/G/R
-  history graphs, beside the in-card curve. Needs the
-  RAW Spectrum card ticked under Dashboard cards, brings
-  the spectrum into the Compact layouts too, and shows a
-  note with the reason while no spectrum data exists yet
-  instead of silently vanishing. Turn it off if you only
-  want the in-card curve.
+  history graphs. Needs the RAW Spectrum card ticked under
+  Dashboard cards, brings the spectrum into the Compact
+  layouts too, and shows a note with the reason while no
+  spectrum data exists yet instead of silently vanishing.
 
 ### Graph ranges (your user limits)
 
-The water graphs can show your user-limit lines across them,
+The water and light graphs can show your user-limit lines
+across them,
 so you can see at a glance whether a reading is inside the
 limits **you** set. These are your limits, not Seneye
 measurements and not a Seneye safe zone.
@@ -662,27 +649,37 @@ number on the device page alone does not confirm the preset.
 The preset suggestions you can confirm:
 
 - **Reef** — temperature 24–27 °C, pH 7.8–8.5,
-  ammonia (NH3) under 0.02 ppm, oxygen (O2) over 6.5 ppm.
+  NH3 warning 0.02 / max 0.02 ppm, NH4 warning 0.1 /
+  max 0.25 ppm, oxygen (O2) over 6.5 ppm, PAR 30–50,
+  Lux 1200–3000, Kelvin 5000–7500.
 - **Freshwater** — temperature 23–26 °C, pH 6.5–7.5,
-  ammonia (NH3) under 0.02 ppm, oxygen (O2) over 6 ppm.
+  NH3 warning 0.01 / max 0.02 ppm, NH4 warning 0.05 /
+  max 0.25 ppm, oxygen (O2) over 6 ppm, PAR 20–60,
+  Lux 1000–4000, Kelvin 4500–6500.
 - **Off** — no lines, no judging.
 
-Only the NH3 number (0.02 ppm) comes from Seneye — it is
-Seneye's documented safe band edge. The temperature, pH and
-O2 preset numbers have no Seneye source; they are starting
+Only the NH3 max number (0.02 ppm) comes from Seneye — it
+is Seneye's documented safe band edge. The other preset
+numbers have no Seneye source; they are starting
 suggestions to confirm or change for your own tank and
 livestock, whatever model you have.
 
-Lines appear on the temperature, pH, NH3 and O2 graphs in the
-Seneye style and Grouped layouts (and on the Compact temperature
-graph). There are no lines for NH4, PAR, lux or Kelvin: NH4
-safety depends on pH and temperature (the NH3 line covers it),
-and light has no one limit — it depends on your corals or
-plants and where the monitor sits.
+Lines appear on the temperature, pH, NH3, NH4, O2, PAR, Lux
+and Kelvin graphs in the Seneye style and Grouped layouts
+(and on the Compact temperature graph), and on the Seneye
+card's in-card graph for every one of those readings. NH3
+and NH4 also draw a **warning** line: green below it, amber
+between warning and max, red above max. Light limits colour
+the tile and graph only — below-min PAR/Lux/Kelvin at night
+is lights-off, so it never raises the out-of-limits warning.
+NH4 limits are set in the same unit the NH4 sensor shows
+(ppb by default, or ppm if you picked it), so the setting,
+the line and the graph axis always agree.
 
-Want different numbers? Each line is a setting on the tank's
-device page (**Temperature user limit min setting**, **pH
-user limit max setting**, and so on, under Configuration).
+Want different numbers? Each line is a short-named setting
+on the tank's device page (**Temp min limit**, **NH3
+warning**, **PAR max limit**, and so on, under
+Configuration).
 Change it there and the graph line moves. Your tweaks survive
 restarts and confirming the same preset; picking a different
 preset in the options resets every line to that preset. A
@@ -693,12 +690,14 @@ instead of reading backwards or half-applying.
 
 Good to know:
 
-- Home Assistant's built-in graph card cannot draw shaded bands,
-  so your limits are shown as lines (Your limit min / max;
-  grey Unconfirmed limit lines while unconfirmed), not a
-  shaded gradient. The bundled Seneye cards show the same
-  lines on their in-card graphs; they do not draw shaded
-  bands either.
+- Home Assistant's built-in graph card cannot draw shaded
+  bands, so on the built-in forms your limits are lines
+  only (Your limit min / max and Your warning; grey
+  Unconfirmed lines while unconfirmed). The bundled Seneye
+  cards shade their in-card graphs by value against your
+  limits — dodger blue below min, green inside, amber in
+  the warning zone, red above max — with the same dashed
+  limit lines over the shading.
 - The limit line sensors are settings, not measurements:
   they carry no statistics state class and do not write a
   fake history point every poll, so a history graph may show
@@ -757,16 +756,16 @@ posts your login anywhere except Seneye's own hosts. You get:
   a **RAW Spectrum (PAR)** / **RAW Spectrum (Lux)** curve picture on
   the HA built-in forms — points ordered blue, green, red
   at exactly the percentages Seneye reports. **Dashboard
-  big spectrum** (on by default) adds the picture + B/G/R
-  tiles + RGB history beside the in-card curve and brings
-  the spectrum into the Compact layouts; turn it off for
-  the in-card curve only. If spectrum data has not landed
+  big spectrum** (off by default) adds the picture +
+  B/G/R tiles + RGB history beside the in-card curve and
+  brings the spectrum into the Compact layouts; leave it
+  off for the in-card curve only. If spectrum data has not landed
   yet, or the tank could not be matched to a seneye.me
   board, the card/dashboard says "No spectrum data yet"
   with the reason instead of hiding the section. Hand-made
   cards can turn the in-card curve off with the editor's
-  **Spectrum graphs** tick (or `show_spectrum: false` in
-  YAML).
+  **RAW Spectrum graph** tick (or `show_spectrum: false`
+  in YAML).
 - When the seneye.me board exposes **both** PAR and Lux
   widgets, only **one** spectrum graph is shown — the PAR
   one on a Reef, since both widgets report the same B/G/R
@@ -847,21 +846,21 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.19 release** — use
+import links below are pinned to the **v0.5.20 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.19%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.20%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.19/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.20/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
-user-limit number settings from its device page (**Temperature
-user limit min setting** and so on — the same numbers that draw
+user-limit number settings from its device page (**Temp
+min limit** and so on — the same numbers that draw
 the graph lines, so alerts and graphs always agree; needs a
 preset confirmed in **Safety ranges**, unconfirmed limits are
 ignored), the problem sensors
@@ -967,7 +966,7 @@ Assistant, so it works before you set up phone notifications.
 Honest catch: the blueprint is structure-tested, not yet
 proven live on a real tank. Test it once with a confirmed
 user limit you can cross on purpose (for example set
-Temperature user limit max setting below the current
+Temp max limit below the current
 temperature, watch the alert arrive, then put it back)
 before trusting the heater cutoff with livestock.
 

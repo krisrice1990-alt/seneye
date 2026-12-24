@@ -474,27 +474,38 @@ class MissingTankTests(unittest.TestCase):
 
 
 class DashboardDefaultTests(unittest.TestCase):
-    def test_standard_extras_on_by_default(self):
+    def test_extra_presentations_off_by_default(self):
+        # v0.5.20: gauges/countdown/big spectrum duplicate
+        # the card, so they joined trends/compare as
+        # opt-in. Only the warning banner defaults on.
         settings = dashboard_mod.DashboardSettings()
         self.assertTrue(settings.banner)
-        self.assertTrue(settings.gauges)
-        self.assertTrue(settings.slide_countdown)
-        self.assertTrue(settings.big_spectrum)
+        self.assertFalse(settings.gauges)
+        self.assertFalse(settings.slide_countdown)
+        self.assertFalse(settings.big_spectrum)
         self.assertFalse(settings.long_term_stats)
         self.assertFalse(settings.tank_compare)
+        self.assertEqual(
+            settings,
+            dashboard_mod.DashboardSettings.from_options({}),
+        )
 
-    def test_stored_explicit_off_still_honoured(self):
+    def test_stored_explicit_picks_still_honoured(self):
+        # Entries that saved the Dashboard section before
+        # v0.5.20 have every toggle stored explicitly;
+        # those picks win over the new defaults either way.
         settings = (
             dashboard_mod.DashboardSettings.from_options(
                 {
-                    const.CONF_DASHBOARD_GAUGES: "off",
+                    const.CONF_DASHBOARD_GAUGES: "on",
+                    const.CONF_DASHBOARD_SLIDE_COUNTDOWN: "on",
                     const.CONF_DASHBOARD_BIG_SPECTRUM: "off",
                 }
             )
         )
-        self.assertFalse(settings.gauges)
-        self.assertFalse(settings.big_spectrum)
+        self.assertTrue(settings.gauges)
         self.assertTrue(settings.slide_countdown)
+        self.assertFalse(settings.big_spectrum)
 
 
 class SpectrumStatusTests(unittest.TestCase):

@@ -30,9 +30,6 @@ from homeassistant.helpers.selector import (
     ColorRGBSelector,
     EntitySelector,
     EntitySelectorConfig,
-    NumberSelector,
-    NumberSelectorConfig,
-    NumberSelectorMode,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
@@ -52,8 +49,6 @@ from .api import (
     normalize_email,
 )
 from .const import (
-    CONCENTRATION_UNITS,
-    CONF_CONCENTRATION_UNIT,
     CONF_DASHBOARD_ACCENT,
     CONF_DASHBOARD_ACCENT_MODE,
     CONF_DASHBOARD_BUTTONS,
@@ -67,12 +62,9 @@ from .const import (
     CONF_DASHBOARD_THEME,
     CONF_DASHBOARD_CARD_LOOK,
     CONF_DASHBOARD_TILE_SIZE,
-    CONF_DASHBOARD_CARD_ORDER,
     CONF_DASHBOARD_CARDS,
     CONF_DASHBOARD_FEED_ENTITY,
     CONF_DASHBOARD_FORM,
-    CONF_DASHBOARD_GRAPH_HOURS,
-    CONF_DASHBOARD_HEADER,
     CONF_DASHBOARD_LANGUAGE,
     CONF_DASHBOARD_LAYOUT,
     CONF_DASHBOARD_PHOTO,
@@ -82,12 +74,8 @@ from .const import (
     CONF_GRAPH_RANGES,
     CONF_GRAPH_RANGES_CONFIRMED,
     CONF_SPECTRUM,
-    DASHBOARD_ACCENT_MODE_LABELS,
-    DASHBOARD_ACCENT_MODES,
     DASHBOARD_CARD_KEYS,
     DASHBOARD_CARD_LABELS,
-    DASHBOARD_CARD_ORDER_LABELS,
-    DASHBOARD_CARD_ORDERS,
     DASHBOARD_CARD_SET_LABELS,
     DASHBOARD_CARD_SETS,
     DASHBOARD_FORM_LABELS,
@@ -96,8 +84,6 @@ from .const import (
     DASHBOARD_LAYOUT_LABELS,
     DASHBOARD_LAYOUTS,
     DASHBOARD_FORMS,
-    DASHBOARD_GRAPH_HOUR_CHOICES,
-    DASHBOARD_GRAPH_HOUR_LABELS,
     DASHBOARD_RANGE_LINE_CHOICES,
     DASHBOARD_PRESET_LABELS,
     DASHBOARD_PRESETS,
@@ -114,33 +100,25 @@ from .const import (
     GRAPH_RANGE_LABELS,
     GRAPH_RANGES_UNCONFIRMED,
     CONF_EMAIL,
-    CONF_NH4_DECIMALS,
     CONF_NH4_UNIT,
     CONF_PASSWORD,
     CONF_TEMPERATURE_UNIT,
     DOMAIN,
-    NH4_DECIMAL_CHOICES,
-    NH4_DECIMAL_LABELS,
     NH4_UNITS,
     TEMPERATURE_UNITS,
-    MAX_POLL_INTERVAL_MINUTES,
-    MIN_POLL_INTERVAL_MINUTES,
     REQUEST_TIMEOUT,
     dashboard_accent_rgb,
+    effective_dashboard_accent,
     effective_dashboard_card_set,
     effective_dashboard_form,
     graph_ranges_confirmed,
-    validate_concentration_unit,
     validate_dashboard_accent,
     validate_dashboard_accent_mode,
     validate_dashboard_buttons,
     validate_dashboard_card_set,
-    validate_dashboard_card_order,
     validate_dashboard_cards,
     validate_dashboard_feed_entity,
     validate_dashboard_form,
-    validate_dashboard_graph_hours,
-    validate_dashboard_header,
     validate_dashboard_language,
     validate_dashboard_layout,
     validate_dashboard_photo,
@@ -152,9 +130,7 @@ from .const import (
     validate_dashboard_tile_size,
     validate_dashboard_toggle,
     validate_graph_ranges,
-    validate_nh4_decimals,
     validate_nh4_unit,
-    validate_poll_interval,
     validate_spectrum,
     validate_temperature_unit,
 )
@@ -831,7 +807,12 @@ class SeneyeOptionsFlow(OptionsFlow):
     async def async_step_dashboard(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Dashboard form, cards shown, order and extra cards."""
+        """Dashboard form, cards shown and extra cards.
+
+        Card order and header reading have no pick since
+        v0.5.20; values stored by older versions stay in
+        the merged options and are honoured silently.
+        """
         toggles = (
             CONF_DASHBOARD_ALERT_BANNER,
             CONF_DASHBOARD_GAUGES,
@@ -851,14 +832,6 @@ class SeneyeOptionsFlow(OptionsFlow):
                         options.get(CONF_DASHBOARD_CARDS)
                     )
                 ),
-                CONF_DASHBOARD_CARD_ORDER: (
-                    validate_dashboard_card_order(
-                        options.get(CONF_DASHBOARD_CARD_ORDER)
-                    )
-                ),
-                CONF_DASHBOARD_HEADER: validate_dashboard_header(
-                    options.get(CONF_DASHBOARD_HEADER)
-                ) == "on",
                 **{
                     key: validate_dashboard_toggle(
                         key, options.get(key)
@@ -869,8 +842,6 @@ class SeneyeOptionsFlow(OptionsFlow):
             errors = _invalid_option_picks(user_input, {
                 CONF_DASHBOARD_FORM: DASHBOARD_FORMS,
                 CONF_DASHBOARD_CARDS: ("list", DASHBOARD_CARD_KEYS),
-                CONF_DASHBOARD_CARD_ORDER: DASHBOARD_CARD_ORDERS,
-                CONF_DASHBOARD_HEADER: "bool",
                 **{key: "bool" for key in toggles},
             })
             if errors:
@@ -905,14 +876,6 @@ class SeneyeOptionsFlow(OptionsFlow):
                         user_input.get(CONF_DASHBOARD_CARDS)
                     )
                 ),
-                CONF_DASHBOARD_CARD_ORDER: (
-                    validate_dashboard_card_order(
-                        user_input.get(CONF_DASHBOARD_CARD_ORDER)
-                    )
-                ),
-                CONF_DASHBOARD_HEADER: validate_dashboard_header(
-                    user_input.get(CONF_DASHBOARD_HEADER)
-                ),
                 **{
                     key: validate_dashboard_toggle(
                         key, user_input.get(key)
@@ -939,20 +902,6 @@ class SeneyeOptionsFlow(OptionsFlow):
                     DASHBOARD_CARD_LABELS,
                     multiple=True,
                 ),
-                vol.Required(
-                    CONF_DASHBOARD_CARD_ORDER,
-                    default=validate_dashboard_card_order(
-                        options.get(CONF_DASHBOARD_CARD_ORDER)
-                    ),
-                ): _select(
-                    DASHBOARD_CARD_ORDERS, DASHBOARD_CARD_ORDER_LABELS
-                ),
-                vol.Required(
-                    CONF_DASHBOARD_HEADER,
-                    default=validate_dashboard_header(
-                        options.get(CONF_DASHBOARD_HEADER)
-                    ) == "on",
-                ): BooleanSelector(),
                 **{
                     vol.Required(
                         key,
@@ -978,14 +927,17 @@ class SeneyeOptionsFlow(OptionsFlow):
                 CONF_DASHBOARD_CARD_SET: (
                     effective_dashboard_card_set(options)
                 ),
-                CONF_DASHBOARD_ACCENT_MODE: (
-                    validate_dashboard_accent_mode(
+                # One accent pick since v0.5.20: the colour
+                # picker starts on the colour this entry
+                # already shows (custom colour, else preset
+                # colour), so saving untouched changes
+                # nothing.
+                CONF_DASHBOARD_ACCENT: dashboard_accent_rgb(
+                    effective_dashboard_accent(
                         options.get(CONF_DASHBOARD_ACCENT_MODE),
                         options.get(CONF_DASHBOARD_ACCENT),
+                        options.get(CONF_DASHBOARD_PRESET),
                     )
-                ),
-                CONF_DASHBOARD_ACCENT: dashboard_accent_rgb(
-                    options.get(CONF_DASHBOARD_ACCENT)
                 ),
                 CONF_DASHBOARD_THEME: validate_dashboard_theme(
                     options.get(CONF_DASHBOARD_THEME)
@@ -1019,7 +971,6 @@ class SeneyeOptionsFlow(OptionsFlow):
             })
             errors = _invalid_option_picks(user_input, {
                 CONF_DASHBOARD_CARD_SET: DASHBOARD_CARD_SETS,
-                CONF_DASHBOARD_ACCENT_MODE: DASHBOARD_ACCENT_MODES,
                 CONF_DASHBOARD_THEME: DASHBOARD_THEMES,
                 CONF_DASHBOARD_PRESET: DASHBOARD_PRESETS,
                 CONF_DASHBOARD_LANGUAGE: lambda v: (
@@ -1055,15 +1006,47 @@ class SeneyeOptionsFlow(OptionsFlow):
             if errors:
                 self._pending_option_errors = errors
                 return await self.async_step_card_look(None)
+            # Resolve the one accent pick back to the stored
+            # mode+colour pair the dashboard reads. A partial
+            # submit with no colour keeps the stored pair
+            # exactly. Otherwise the picked colour is the
+            # accent (custom), except: an entry that followed
+            # its preset, saved with the picker still on the
+            # old preset colour while the preset itself
+            # changed, follows to the new preset colour —
+            # the look it would have had before the merge.
+            old_mode = validate_dashboard_accent_mode(
+                options.get(CONF_DASHBOARD_ACCENT_MODE),
+                options.get(CONF_DASHBOARD_ACCENT),
+            )
+            old_preset = validate_dashboard_preset(
+                options.get(CONF_DASHBOARD_PRESET)
+            )
+            new_preset = validate_dashboard_preset(
+                user_input.get(CONF_DASHBOARD_PRESET)
+            )
             if accent_missing:
-                # Keep the stored accent exactly (empty means
-                # no custom colour); the filled picker value
-                # was only so validation had a colour to check.
-                user_input[CONF_DASHBOARD_ACCENT] = (
-                    validate_dashboard_accent(
-                        options.get(CONF_DASHBOARD_ACCENT)
-                    )
+                accent_mode = old_mode
+                accent_value = validate_dashboard_accent(
+                    options.get(CONF_DASHBOARD_ACCENT)
                 )
+            else:
+                accent_mode = "custom"
+                accent_value = validate_dashboard_accent(
+                    user_input.get(CONF_DASHBOARD_ACCENT)
+                )
+                if (
+                    old_mode == "auto"
+                    and new_preset != old_preset
+                    and accent_value == effective_dashboard_accent(
+                        options.get(CONF_DASHBOARD_ACCENT_MODE),
+                        options.get(CONF_DASHBOARD_ACCENT),
+                        old_preset,
+                    )
+                ):
+                    accent_value = effective_dashboard_accent(
+                        "auto", "", new_preset
+                    )
             card_set = validate_dashboard_card_set(
                 user_input.get(CONF_DASHBOARD_CARD_SET)
             )
@@ -1088,15 +1071,8 @@ class SeneyeOptionsFlow(OptionsFlow):
             return self._save({
                 **sync,
                 CONF_DASHBOARD_CARD_SET: card_set,
-                CONF_DASHBOARD_ACCENT_MODE: (
-                    validate_dashboard_accent_mode(
-                        user_input.get(CONF_DASHBOARD_ACCENT_MODE),
-                        user_input.get(CONF_DASHBOARD_ACCENT),
-                    )
-                ),
-                CONF_DASHBOARD_ACCENT: validate_dashboard_accent(
-                    user_input.get(CONF_DASHBOARD_ACCENT)
-                ),
+                CONF_DASHBOARD_ACCENT_MODE: accent_mode,
+                CONF_DASHBOARD_ACCENT: accent_value,
                 CONF_DASHBOARD_THEME: validate_dashboard_theme(
                     user_input.get(CONF_DASHBOARD_THEME)
                 ),
@@ -1149,19 +1125,15 @@ class SeneyeOptionsFlow(OptionsFlow):
                     DASHBOARD_CARD_SETS, DASHBOARD_CARD_SET_LABELS
                 ),
                 vol.Required(
-                    CONF_DASHBOARD_ACCENT_MODE,
-                    default=validate_dashboard_accent_mode(
-                        options.get(CONF_DASHBOARD_ACCENT_MODE),
-                        options.get(CONF_DASHBOARD_ACCENT),
-                    ),
-                ): _select(
-                    DASHBOARD_ACCENT_MODES,
-                    DASHBOARD_ACCENT_MODE_LABELS,
-                ),
-                vol.Required(
                     CONF_DASHBOARD_ACCENT,
                     default=dashboard_accent_rgb(
-                        options.get(CONF_DASHBOARD_ACCENT)
+                        effective_dashboard_accent(
+                            options.get(
+                                CONF_DASHBOARD_ACCENT_MODE
+                            ),
+                            options.get(CONF_DASHBOARD_ACCENT),
+                            options.get(CONF_DASHBOARD_PRESET),
+                        )
                     ),
                 ): ColorRGBSelector(),
                 vol.Required(
@@ -1238,27 +1210,23 @@ class SeneyeOptionsFlow(OptionsFlow):
     async def async_step_readings(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Units, rounding, spectrum fetch and card tiles."""
+        """Units, spectrum fetch and card tiles.
+
+        Poll interval, NH3/O2 unit and NH4 rounding have
+        no pick since v0.5.20; values stored by older
+        versions stay in the merged options and are
+        honoured silently, new entries get the defaults
+        (5-minute poll, ppm, 2 decimals).
+        """
         if user_input is not None:
             options = self._options
             user_input = self._with_stored_picks(user_input, {
-                "poll_interval_minutes": validate_poll_interval(
-                    options.get("poll_interval_minutes")
-                ),
-                CONF_CONCENTRATION_UNIT: (
-                    validate_concentration_unit(
-                        options.get(CONF_CONCENTRATION_UNIT)
-                    )
-                ),
                 CONF_TEMPERATURE_UNIT: validate_temperature_unit(
                     options.get(CONF_TEMPERATURE_UNIT)
                 ),
                 CONF_NH4_UNIT: validate_nh4_unit(
                     options.get(CONF_NH4_UNIT)
                 ),
-                CONF_NH4_DECIMALS: str(validate_nh4_decimals(
-                    options.get(CONF_NH4_DECIMALS)
-                )),
                 CONF_SPECTRUM: validate_spectrum(
                     options.get(CONF_SPECTRUM)
                 ) == "on",
@@ -1269,18 +1237,8 @@ class SeneyeOptionsFlow(OptionsFlow):
                 ),
             })
             errors = _invalid_option_picks(user_input, {
-                "poll_interval_minutes": lambda v: (
-                    isinstance(v, (int, float))
-                    and not isinstance(v, bool)
-                    and MIN_POLL_INTERVAL_MINUTES <= v
-                    <= MAX_POLL_INTERVAL_MINUTES
-                ),
-                CONF_CONCENTRATION_UNIT: CONCENTRATION_UNITS,
                 CONF_TEMPERATURE_UNIT: TEMPERATURE_UNITS,
                 CONF_NH4_UNIT: NH4_UNITS,
-                CONF_NH4_DECIMALS: lambda v: (
-                    str(v) in [str(c) for c in NH4_DECIMAL_CHOICES]
-                ),
                 CONF_SPECTRUM: "bool",
                 CONF_DASHBOARD_READINGS: (
                     "list", DASHBOARD_READING_KEYS
@@ -1290,20 +1248,11 @@ class SeneyeOptionsFlow(OptionsFlow):
                 self._pending_option_errors = errors
                 return await self.async_step_readings(None)
             return self._save({
-                "poll_interval_minutes": validate_poll_interval(
-                    user_input.get("poll_interval_minutes")
-                ),
-                CONF_CONCENTRATION_UNIT: validate_concentration_unit(
-                    user_input.get(CONF_CONCENTRATION_UNIT)
-                ),
                 CONF_TEMPERATURE_UNIT: validate_temperature_unit(
                     user_input.get(CONF_TEMPERATURE_UNIT)
                 ),
                 CONF_NH4_UNIT: validate_nh4_unit(
                     user_input.get(CONF_NH4_UNIT)
-                ),
-                CONF_NH4_DECIMALS: validate_nh4_decimals(
-                    user_input.get(CONF_NH4_DECIMALS)
                 ),
                 CONF_SPECTRUM: validate_spectrum(
                     user_input.get(CONF_SPECTRUM)
@@ -1320,26 +1269,6 @@ class SeneyeOptionsFlow(OptionsFlow):
             errors=self._take_pending_option_errors(),
             data_schema=vol.Schema({
                 vol.Required(
-                    "poll_interval_minutes",
-                    default=validate_poll_interval(
-                        options.get("poll_interval_minutes")
-                    ),
-                ): NumberSelector(
-                    NumberSelectorConfig(
-                        min=MIN_POLL_INTERVAL_MINUTES,
-                        max=MAX_POLL_INTERVAL_MINUTES,
-                        step=1,
-                        unit_of_measurement="min",
-                        mode=NumberSelectorMode.BOX,
-                    )
-                ),
-                vol.Required(
-                    CONF_CONCENTRATION_UNIT,
-                    default=validate_concentration_unit(
-                        options.get(CONF_CONCENTRATION_UNIT)
-                    ),
-                ): _select(CONCENTRATION_UNITS),
-                vol.Required(
                     CONF_TEMPERATURE_UNIT,
                     default=validate_temperature_unit(
                         options.get(CONF_TEMPERATURE_UNIT)
@@ -1351,16 +1280,6 @@ class SeneyeOptionsFlow(OptionsFlow):
                         options.get(CONF_NH4_UNIT)
                     ),
                 ): _select(NH4_UNITS),
-                vol.Required(
-                    CONF_NH4_DECIMALS,
-                    default=str(validate_nh4_decimals(
-                        options.get(CONF_NH4_DECIMALS)
-                    )),
-                ): _select(
-                    [str(p) for p in NH4_DECIMAL_CHOICES],
-                    {str(p): NH4_DECIMAL_LABELS[p]
-                     for p in NH4_DECIMAL_CHOICES},
-                ),
                 vol.Required(
                     CONF_SPECTRUM,
                     default=validate_spectrum(
@@ -1383,15 +1302,16 @@ class SeneyeOptionsFlow(OptionsFlow):
     async def async_step_graphs(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """History graph window and safe-line overlay."""
+        """Safe-line overlay on the history graphs.
+
+        Graph hours has no pick since v0.5.20 (the graph
+        card has its own 24h/7d picker); a window stored
+        by an older version stays in the merged options
+        and is honoured silently, new entries get 24h.
+        """
         if user_input is not None:
             options = self._options
             user_input = self._with_stored_picks(user_input, {
-                CONF_DASHBOARD_GRAPH_HOURS: str(
-                    validate_dashboard_graph_hours(
-                        options.get(CONF_DASHBOARD_GRAPH_HOURS)
-                    )
-                ),
                 CONF_DASHBOARD_RANGE_LINES: (
                     validate_dashboard_range_lines(
                         options.get(CONF_DASHBOARD_RANGE_LINES)
@@ -1399,12 +1319,6 @@ class SeneyeOptionsFlow(OptionsFlow):
                 ),
             })
             errors = _invalid_option_picks(user_input, {
-                CONF_DASHBOARD_GRAPH_HOURS: lambda v: (
-                    str(v) in [
-                        str(c)
-                        for c in DASHBOARD_GRAPH_HOUR_CHOICES
-                    ]
-                ),
                 CONF_DASHBOARD_RANGE_LINES:
                     DASHBOARD_RANGE_LINE_CHOICES,
             })
@@ -1412,11 +1326,6 @@ class SeneyeOptionsFlow(OptionsFlow):
                 self._pending_option_errors = errors
                 return await self.async_step_graphs(None)
             return self._save({
-                CONF_DASHBOARD_GRAPH_HOURS: (
-                    validate_dashboard_graph_hours(
-                        user_input.get(CONF_DASHBOARD_GRAPH_HOURS)
-                    )
-                ),
                 CONF_DASHBOARD_RANGE_LINES: (
                     validate_dashboard_range_lines(
                         user_input.get(CONF_DASHBOARD_RANGE_LINES)
@@ -1428,16 +1337,6 @@ class SeneyeOptionsFlow(OptionsFlow):
             step_id="graphs",
             errors=self._take_pending_option_errors(),
             data_schema=vol.Schema({
-                vol.Required(
-                    CONF_DASHBOARD_GRAPH_HOURS,
-                    default=str(validate_dashboard_graph_hours(
-                        options.get(CONF_DASHBOARD_GRAPH_HOURS)
-                    )),
-                ): _select(
-                    [str(h) for h in DASHBOARD_GRAPH_HOUR_CHOICES],
-                    {str(h): DASHBOARD_GRAPH_HOUR_LABELS[h]
-                     for h in DASHBOARD_GRAPH_HOUR_CHOICES},
-                ),
                 vol.Required(
                     CONF_DASHBOARD_RANGE_LINES,
                     default=validate_dashboard_range_lines(

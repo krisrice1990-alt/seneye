@@ -59,8 +59,6 @@
         "data": {
           "dashboard_form": "Dashboard",
           "dashboard_cards": "Dashboard cards shown",
-          "dashboard_card_order": "Dashboard card order",
-          "dashboard_header": "Dashboard header reading",
           "dashboard_alert_banner": "Dashboard out-of-limits warning",
           "dashboard_gauges": "Dashboard gauges",
           "dashboard_slide_countdown": "Dashboard slide countdown",
@@ -71,14 +69,12 @@
         "data_description": {
           "dashboard_form": "The integration builds the dashboard itself and puts it in the sidebar — pick a form, nothing to set up in Home Assistant. Full card and Card set use the shipped Seneye cards and are the same pick as Card look → Card set (changing either updates the other; the Compact strip card is the third choice there). Seneye style is stacked 24h graphs like seneye.me; HA built-in compact/grouped use Home Assistant's own cards and ignore the Card look settings except the tank photo. Pick None to remove the generated dashboard (an edited dashboard is left alone).",
           "dashboard_cards": "Tick the cards the dashboard shows, per tank. This is the master pick: unticking a reading hides its graph, tile, gauge, compare series and 30-day trend; unticking Status hides the status card and slide countdown; unticking RAW Spectrum hides every spectrum presentation. The one exception is the out-of-limits warning below — unticking a reading never silences its warning. Unticking everything leaves no reading/status/spectrum cards (extra-card toggles below still follow this pick, except the warning). Sensors still exist and record history. Generic readings Seneye reports under a new key show by default and hide when everything is unticked. Compact built-in has no spectrum presentation unless Big spectrum is on.",
-          "dashboard_card_order": "What comes first: Status (default), Water readings, or Light readings and spectrum. In Grouped it picks which view opens first. In Compact built-in, Water/Light split the tiles into water and light grids. On the shipped-card forms it orders the history graphs below the card.",
-          "dashboard_header": "Current reading shown over each graph (default), or plain graph titles. HA built-in forms only — the shipped cards already show current values, so their graphs below stay plain titled. Compact tiles always show current values.",
-          "dashboard_alert_banner": "Out-of-limits warning, presented exactly once per tank (on by default): the alert strip on the Seneye card, or a warning card at the top of each tank on the built-in forms, only visible while temperature, pH, ammonia (NH3) or oxygen (O2) is outside your confirmed user limits. Unticking a reading's card or tile never silences its warning. It follows your tweaked limit numbers. Until you confirm a preset in Safety ranges it says limits are unconfirmed and nothing is judged. With ranges Off there is nothing to judge against, so no warning shows.",
-          "dashboard_gauges": "Dial gauges for temperature, pH, ammonia (NH3) and oxygen (O2), green inside your confirmed user limits, red outside, no yellow warn zone (on by default). Only for readings ticked under Dashboard cards shown — unticking a reading hides its gauge. Colours follow your limit numbers; changing a number rebuilds the dashboard. The gauge axis extends past your limits as a display scale only. Needs confirmed limits. No NH4 gauge: its safety depends on pH and temperature, which the NH3 gauge covers.",
-          "dashboard_slide_countdown": "Big slide days-left dial at the top of each tank (on by default): red at 0/expired, yellow 1-7 days, green 8+. Needs Status ticked under Dashboard cards shown. The 30-day full scale is an assumed slide life, labelled on the dial.",
+          "dashboard_alert_banner": "Out-of-limits warning, presented exactly once per tank (on by default): the alert strip on the Seneye card, or a warning card at the top of each tank on the built-in forms, only visible while temperature, pH, ammonia (NH3), ammonium (NH4) or oxygen (O2) is outside your confirmed user limits. PAR/Lux/Kelvin limits and the NH3/NH4 warning zone colour tiles and graphs only — they never raise this warning, so lights-off at night stays quiet. Unticking a reading's card or tile never silences its warning. It follows your tweaked limit numbers. Until you confirm a preset in Safety ranges it says limits are unconfirmed and nothing is judged. With ranges Off there is nothing to judge against, so no warning shows.",
+          "dashboard_gauges": "Dial gauges for temperature, pH, ammonia (NH3) and oxygen (O2), green inside your confirmed user limits, amber in the NH3 warning zone, red outside (off by default — it repeats the reading tiles). Only for readings ticked under Dashboard cards shown — unticking a reading hides its gauge. Colours follow your limit numbers; changing a number rebuilds the dashboard. The gauge axis extends past your limits as a display scale only. Needs confirmed limits. No NH4 gauge: its scale changes with the ppb/ppm pick.",
+          "dashboard_slide_countdown": "Big slide days-left dial at the top of each tank (off by default — slide life already shows on the card): red at 0/expired, yellow 1-7 days, green 8+. Needs Status ticked under Dashboard cards shown. The 30-day full scale is an assumed slide life, labelled on the dial.",
           "dashboard_long_term_stats": "30-day trend graphs under the ticked readings (off by default; unticking a reading hides its trend too). In Grouped they replace the 7-day trends instead of duplicating them.",
           "dashboard_tank_compare": "Extra Compare tab with every tank's temperature and pH on shared graphs (off by default). Only appears with more than one tank, and only for readings ticked under Dashboard cards shown — unticking both removes the tab.",
-          "dashboard_big_spectrum": "Extra spectrum presentation (on by default): spectrum curve as a picture with the blue/green/red numbers as tiles under it, plus the B/G/R history graphs, beside the in-card curve. The curve connects Seneye's three reported B/G/R percentages from the PAR or Lux widget that supplied them — not a measured wavelength spectrum. Needs the RAW Spectrum card ticked under Dashboard cards, brings the spectrum into the Compact layouts too, and shows a note with the reason while no spectrum data exists yet."
+          "dashboard_big_spectrum": "Extra spectrum presentation (off by default — the in-card curve is the one spectrum graph): spectrum curve as a picture with the blue/green/red numbers as tiles under it, plus the B/G/R history graphs, beside the in-card curve. The curve connects Seneye's three reported B/G/R percentages from the PAR or Lux widget that supplied them — not a measured wavelength spectrum. Needs the RAW Spectrum card ticked under Dashboard cards, brings the spectrum into the Compact layouts too, and shows a note with the reason while no spectrum data exists yet."
         }
       },
       "card_look": {
@@ -95,66 +91,56 @@
           "dashboard_photo": "Tank photo URL",
           "dashboard_buttons": "Card buttons",
           "dashboard_feed_entity": "Feed shortcut entity",
-          "dashboard_card_look": "Card look (tiles / rings / gauges)",
-          "dashboard_accent_mode": "Card accent colour source"
+          "dashboard_card_look": "Card look (tiles / rings / gauges)"
         },
         "data_description": {
           "dashboard_card_set": "What the Seneye cards stack per tank: Full card (default) is everything in one card, Card set stacks the separate readings, light, status and graph cards, Compact is the one-line strip card (no spectrum or slide section). This is the same pick as Dashboard → Full card / Card set: changing it here switches the dashboard form to match, and changing the form there updates this pick — neither silently overrides the other. Every card shares the look settings below, and on your own dashboards you can add any of the six Seneye cards by hand.",
-          "dashboard_accent": "Custom accent colour for the card header line, buttons and graph lines. Only used when the accent source above is Custom colour.",
+          "dashboard_accent": "Accent colour for the card header line, buttons and graph lines. The picker starts on the colour your card already shows — your custom colour, or your preset colour (neutral teal with no preset) — so saving without touching it changes nothing. Pick a different colour to override the preset.",
           "dashboard_theme": "Dark is the default. Light for bright dashboards, or Auto to follow your Home Assistant theme.",
-          "dashboard_preset": "None (default, no preset label), Reef, Freshwater or Pond: the card icon, label and — unless a custom accent colour is picked above — the accent colour.",
+          "dashboard_preset": "None (default, no preset label), Reef, Freshwater or Pond: the card icon and label. The accent colour is the picker above; it starts on the preset colour until you pick your own.",
           "dashboard_language": "Language for the card labels. English is the default; Auto follows your Home Assistant language. Integration settings stay English.",
           "dashboard_tile_size": "Size of the reading tiles on the card: small, medium (default) or large.",
           "dashboard_layout": "Full (default) shows the spectrum curve and slide life in the card. Compact shows tiles and buttons only — no spectrum curve or slide bar in the card; the spectrum picture/history below it follows Big spectrum.",
           "dashboard_photo": "Optional photo shown behind the tank name on the Seneye card (on the first card of a card set, never repeated), and as a picture card at the top of each tank on the HA built-in forms. Paste an image link (http or https) or a Home Assistant /local/ path; leave empty for no photo.",
           "dashboard_buttons": "Maintenance toggle, Activate slide and feed shortcut buttons on the full/status cards (on by default). In a card set with Status unticked, the status card stays as the buttons host only — no status, slide or problem section. Built-in forms have no card buttons.",
           "dashboard_feed_entity": "Optional feeder entity shown as a Feed button on the card. Only button, switch, input_boolean, script or timer entities — anything else is ignored, never toggled. Leave empty for no feed button.",
-          "dashboard_card_look": "How readings draw on the card: Tiles (default), Rings (coloured ring per reading, green/red against your confirmed user limits with no orange warn zone, slide ring empties on an assumed 30-day scale and warns in the last 7 days), or Gauges (value in the middle). Ring fill is position between your limits, Light percent of 100%, or no fill where no honest scale exists (NH4, lux, PAR, Kelvin). Rings/gauges design inspired by Elwinmage ha-reef-card.",
-          "dashboard_accent_mode": "Use preset colour (default): the card accent follows the preset below, or neutral teal with no preset. Custom colour: the colour picker below wins over the preset."
+          "dashboard_card_look": "How readings draw on the card: Tiles (default), Rings (coloured ring per reading, green/amber/red against your confirmed user limits (amber in the NH3/NH4 warning zone), slide ring empties on an assumed 30-day scale and warns in the last 7 days), or Gauges (value in the middle). Ring fill is position between your limits (or fraction of a single limit), Light percent of 100%, or no fill where no limit is set up. Rings/gauges design inspired by Elwinmage ha-reef-card."
         }
       },
       "readings": {
         "title": "Readings",
-        "description": "Units, rounding, how often readings are fetched, light spectrum, and which reading tiles the card shows.",
+        "description": "Units, light spectrum, and which reading tiles the card shows.",
         "data": {
-          "poll_interval_minutes": "Poll interval",
-          "concentration_unit": "NH3 and O2 unit",
           "temperature_unit": "Temperature unit",
           "nh4_unit": "NH4 unit",
-          "nh4_decimals": "NH4 rounding (decimal places)",
           "spectrum": "RAW Spectrum",
           "dashboard_readings": "Card readings shown"
         },
         "data_description": {
-          "poll_interval_minutes": "How often to ask the Seneye cloud for readings. Readings only change every 30 minutes on the device, and the API is rate-limited, so 5 minutes is a good default. The main device list usually covers every tank in one request; if it is missing fields, extra Seneye routes are fetched and merged.",
-          "concentration_unit": "Unit for ammonia (NH3) and oxygen (O2). ppm and mg/L are approximately the same number in water (about 1:1); seneye.me shows ppm.",
           "temperature_unit": "Unit for the temperature reading. Seneye reports Celsius; Fahrenheit converts the value.",
           "nh4_unit": "Unit for ammonium (NH4). Seneye sends ppb; pick ppm to divide by 1000 so NH4 reads 1:1 with NH3.",
-          "nh4_decimals": "Decimal places shown for the NH4 reading in ppb, for example 2 shows 52.12 ppb. In ppm mode three more places are added, so 2 shows 0.05212 ppm. Display only: the reading state and history keep Seneye's exact reported number.",
           "spectrum": "Blue/green/red spectrum curve from the seneye.me website (the official API sends no colour data), titled PAR or Lux by the widget that supplied them. The curve connects Seneye's three reported B/G/R percentages only — no wavelength data is sent, so it is not a measured wavelength spectrum. On by default for tanks reporting PAR or lux (Home/Pond: lux only). This uses the website login and may break if Seneye changes the site; your other readings are never affected. Pick Off to never log in to the website.",
           "dashboard_readings": "Tick the reading tiles the Seneye card shows, in the order you tick them (shipped-card forms only; built-in graphs follow Dashboard cards shown). Unticking hides the tile only; the sensor, its history graph below the card and its out-of-limits warning stay. The spectrum curve follows the RAW Spectrum card tick in Dashboard."
         }
       },
       "graphs": {
         "title": "Graphs",
-        "description": "History graphs under the card: how many hours they show and which draw the user-limit lines.",
+        "description": "Which history graphs draw the user-limit lines. The Seneye graph card has its own 24h/7d picker.",
         "data": {
-          "dashboard_graph_hours": "Dashboard graph hours",
           "dashboard_range_lines": "Dashboard range lines"
         },
         "data_description": {
-          "dashboard_graph_hours": "How many hours the dashboard graphs show: 12, 24 (default), 48 or 72. Applies to reading graphs in every layout, and to the spectrum RGB history when Big spectrum is on. The Grouped 7-day trend graphs do not change.",
-          "dashboard_range_lines": "Which graphs draw the user-limit lines: all graphs (default) or none — built-in graphs and the Seneye card's in-card graph alike. This controls the lines only: hiding them does not turn off the out-of-limits warning, gauges or tile colours (those have their own picks), and your limit settings and tweaked numbers stay. Unconfirmed limits draw grey and judge nothing. Only water readings have lines."
+          "dashboard_range_lines": "Which graphs draw the user-limit lines: all graphs (default) or none — built-in graphs and the Seneye card's in-card graph alike. This controls the lines only: hiding them does not turn off the out-of-limits warning, gauges or tile colours (those have their own picks), and your limit settings and tweaked numbers stay. Unconfirmed limits draw grey and judge nothing. Water and PAR/Lux/Kelvin graphs have lines; NH3/NH4 also draw their warning line."
         }
       },
       "safety": {
         "title": "Safety ranges",
-        "description": "Confirm your user limits for temperature, pH, ammonia (NH3) and oxygen (O2). Until you pick Reef, Freshwater or Off here and save, the preset is an unconfirmed suggestion: lines show labelled unconfirmed and nothing judges readings against them. Each number can be tweaked on the tank's device page; picking a different preset resets the tweaks. Only the NH3 preset value comes from Seneye; the rest are suggestions for you to confirm or change.",
+        "description": "Confirm your user limits for temperature, pH, ammonia (NH3), ammonium (NH4), oxygen (O2), PAR, Lux and Kelvin, including the NH3/NH4 warning levels. Until you pick Reef, Freshwater or Off here and save, the preset is an unconfirmed suggestion: lines show labelled unconfirmed and nothing judges readings against them. Each number can be tweaked on the tank's device page; picking a different preset resets the tweaks. Only the NH3 preset value comes from Seneye; the rest are suggestions for you to confirm or change.",
         "data": {
           "graph_ranges": "User limits (confirm a preset)"
         },
         "data_description": {
-          "graph_ranges": "User-limit lines across the dashboard graphs for temperature, pH, ammonia (NH3) and oxygen (O2). There is no default preset: pick Reef or Freshwater and save to confirm those limits, or Off for no lines. Each line can be tweaked on the tank's device page; picking a different preset resets the tweaks to that preset."
+          "graph_ranges": "User-limit lines across the dashboard graphs for temperature, pH, ammonia (NH3), ammonium (NH4), oxygen (O2), PAR, Lux and Kelvin. There is no default preset: pick Reef or Freshwater and save to confirm those limits, or Off for no lines. Each line can be tweaked on the tank's device page; picking a different preset resets the tweaks to that preset."
         }
       }
     },

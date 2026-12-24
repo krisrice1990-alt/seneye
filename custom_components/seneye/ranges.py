@@ -12,7 +12,8 @@ keeps them).
 
 Current values live on the coordinator object
 (``coordinator.range_values``, keyed by (device_id, line_key),
-canonical units: Celsius / pH / ppm) so the constant line
+canonical units: Celsius / pH / ppm / PAR / lux /
+kelvin) so the constant line
 sensors and the number entities always agree, whichever platform
 Home Assistant sets up first. Anything not tweaked falls back to
 the preset value.
@@ -62,15 +63,35 @@ def set_range_value(
     return clamped
 
 
-def to_display(line_key: str, canonical: float, temperature_unit: str) -> float:
-    """Canonical -> the unit the user picked (only temperature moves)."""
+def to_display(
+    line_key: str,
+    canonical: float,
+    temperature_unit: str,
+    nh4_unit: str = "ppb",
+) -> float:
+    """Canonical -> the unit the sensor displays.
+
+    Temperature moves for Fahrenheit; NH4 canonical is ppm
+    and moves x1000 when its sensor displays ppb (the
+    default), so the limit line/setting always reads in
+    the same unit as the NH4 reading it judges.
+    """
     if line_key.startswith("temperature_") and temperature_unit == "°F":
         return canonical * 9 / 5 + 32
+    if line_key.startswith("nh4_") and nh4_unit == "ppb":
+        return canonical * 1000
     return canonical
 
 
-def to_canonical(line_key: str, display: float, temperature_unit: str) -> float:
-    """Picked unit -> canonical (only temperature moves)."""
+def to_canonical(
+    line_key: str,
+    display: float,
+    temperature_unit: str,
+    nh4_unit: str = "ppb",
+) -> float:
+    """Displayed unit -> canonical (temperature / NH4 move)."""
     if line_key.startswith("temperature_") and temperature_unit == "°F":
         return (display - 32) * 5 / 9
+    if line_key.startswith("nh4_") and nh4_unit == "ppb":
+        return display / 1000
     return display

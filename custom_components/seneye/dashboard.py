@@ -62,6 +62,7 @@ from .const import (
     CONF_DASHBOARD_CARD_LOOK,
     CONF_DASHBOARD_TILE_SIZE,
     CONF_GRAPH_RANGES,
+    CONF_NH4_UNIT,
     CONF_SPECTRUM,
     CONF_TEMPERATURE_UNIT,
     DEFAULT_DASHBOARD_CARDS,
@@ -74,7 +75,9 @@ from .const import (
     DEFAULT_DASHBOARD_THEME,
     DEFAULT_DASHBOARD_TILE_SIZE,
     DOMAIN,
+    RANGE_ALERT_KEYS,
     RANGE_LINES,
+    RANGE_WARNING_KEYS,
     effective_dashboard_card_set,
     entity_unique_id,
     entry_identity,
@@ -99,6 +102,7 @@ from .const import (
     validate_dashboard_tile_size,
     validate_dashboard_toggle,
     validate_graph_ranges,
+    validate_nh4_unit,
     validate_spectrum,
     validate_temperature_unit,
 )
@@ -275,9 +279,9 @@ class DashboardSettings:
     on): unticking a reading's card never silences its
     warning, and the warning is presented exactly once per
     tank. Extra cards only add a presentation for ticked
-    data: gauges, slide_countdown and big_spectrum are on
-    by default; long_term_stats and tank_compare are
-    opt-in.
+    data: gauges, slide_countdown, big_spectrum,
+    long_term_stats and tank_compare are all opt-in
+    (off by default since v0.5.20; a stored pick wins).
     range_lines controls limit *lines* on graphs (built-in
     and in-card) only; judging is the banner/gauges/tile
     colours' own picks. Card-look picks apply to the shipped
@@ -285,7 +289,7 @@ class DashboardSettings:
     photo (a picture card) and the dashboard picks above.
     Spectrum has one default presentation per form (in-card
     curve on shipped cards, the curve picture on built-in
-    forms); big_spectrum (default on) adds the extra
+    forms); big_spectrum (opt-in) adds the extra
     picture/tiles/RGB-history presentation.
     """
 
@@ -298,11 +302,11 @@ class DashboardSettings:
     header: str = "on"
     range_lines: str = "all"
     banner: bool = True
-    gauges: bool = True
-    slide_countdown: bool = True
+    gauges: bool = False
+    slide_countdown: bool = False
     long_term_stats: bool = False
     tank_compare: bool = False
-    big_spectrum: bool = True
+    big_spectrum: bool = False
     # Card appearance picks (v0.5.0): every card editor option
     # is also an integration setting, so the generated
     # dashboard can be changed without editing the card.
@@ -457,6 +461,7 @@ def dashboard_url_path(entry_id: str) -> str:
 # confirmed user limits; an unconfirmed suggestion draws grey
 # and is named as such, never as a safe zone.
 _RANGE_LINE_COLOR = "#43a047"
+_RANGE_WARNING_COLOR = "#fb8c00"
 _RANGE_LINE_UNCONFIRMED_COLOR = "#9e9e9e"
 
 
@@ -477,23 +482,33 @@ def _history_card(
     coloured as unconfirmed, never as a safe zone.
     """
     entities = [{"entity": entity_id, "name": title}]
-    entities.extend(
-        {
-            "entity": line_entity_id,
-            "name": (
-                f"Your limit {line_key.rsplit('_', 1)[1]}"
+    for line_key, line_entity_id in range_entities:
+        suffix = line_key.rsplit("_", 1)[1]
+        if suffix == "warning":
+            name = (
+                "Your warning"
                 if range_confirmed
-                else f"Unconfirmed limit "
-                f"{line_key.rsplit('_', 1)[1]} (not judging)"
-            ),
-            "color": (
+                else "Unconfirmed warning (not judging)"
+            )
+            color = (
+                _RANGE_WARNING_COLOR
+                if range_confirmed
+                else _RANGE_LINE_UNCONFIRMED_COLOR
+            )
+        else:
+            name = (
+                f"Your limit {suffix}"
+                if range_confirmed
+                else f"Unconfirmed limit {suffix} (not judging)"
+            )
+            color = (
                 _RANGE_LINE_COLOR
                 if range_confirmed
                 else _RANGE_LINE_UNCONFIRMED_COLOR
-            ),
-        }
-        for line_key, line_entity_id in range_entities
-    )
+            )
+        entities.append(
+            {"entity": line_entity_id, "name": name, "color": color}
+        )
     return {
         "type": "history-graph",
         "title": title,
@@ -674,16 +689,15 @@ def _spectrum_cards(
 ) -> list[dict]:
     """Built-in spectrum presentation, one graph only.
 
-    Big spectrum (default on) is the full presentation:
+    Big spectrum (opt-in, off by default since
+    v0.5.20) is the full presentation:
     curve picture + B/G/R tiles + RGB history for the one
     shown spectrum (PAR preferred when both widgets
     supplied data, Lux when that is all the tank reports;
     Home/Pond Lux only). On a Reef the duplicate distinct
     Lux sensors/picture are not created at all (v0.5.19);
     a stale set in the entity dict is never shown beside
-    the PAR spectrum. With
-    it off, the
-    curve picture only. If a widget has B/G/R sensors but
+    the PAR spectrum. With it off, the curve picture only. If a widget has B/G/R sensors but
     no curve picture entity yet, its RGB history is the
     sole presentation instead of nothing. The shipped-card
     forms draw the curve in-card and call this for the
@@ -807,8 +821,9 @@ def _spectrum_cards(
 # a limit number moves the banner threshold with no rebuild.
 # Gauge segments are static card config, so a limit tweak
 # rebuilds the dashboard (limit values are part of the sync
-# signature below). Gauge colours are green/red only, from
-# the user's own bounds — no invented yellow warn zone. The
+# signature below). Gauge colours come from the user's own
+# bounds — green/red, plus the NH3 amber warning zone
+# between its warning and max. The
 # gauge axis padding beyond the bounds is a display scale
 # only, disclosed in the README; it judges nothing.
 
@@ -816,8 +831,7 @@ _GAUGE_RED = "#db4437"
 _GAUGE_YELLOW = "#f4b400"
 _GAUGE_GREEN = "#43a047"
 # Water readings with user limits to gauge against. NH4 has
-# no gauge: its safety depends on pH/temperature (NH3 covers
-# it) and its scale changes with the ppb/ppm pick.
+# no gauge: its scale changes with the ppb/ppm pick.
 GAUGE_KEYS = ("temperature", "ph", "nh3", "o2")
 
 
@@ -882,10 +896,16 @@ def _banner_card(device: dict, settings: DashboardSettings):
         + device["name"]
         + " outside your user limits"
     ]
-    for key, line_keys in RANGE_LINES.items():
+    # Water readings only, min/max only: light readings
+    # below their min at night and NH3/NH4 in their warning
+    # zone never raise the banner.
+    for key in RANGE_ALERT_KEYS:
+        line_keys = RANGE_LINES[key]
         if key not in entities:
             continue
         for line_key in line_keys:
+            if line_key in RANGE_WARNING_KEYS:
+                continue
             if line_key not in entities:
                 continue
             reading = entities[key]
@@ -961,12 +981,14 @@ def _gauge_card(device: dict, key: str):
             {"from": high, "color": _GAUGE_RED},
         ]
     elif key == "nh3":
-        high = max(float(values[line_keys[0]]), 0.0)
+        warning = max(float(values[line_keys[0]]), 0.0)
+        high = max(float(values[line_keys[1]]), warning)
         axis_min = 0
         # Limit max tweaked to 0 must not make min == max == 0.
         axis_max = round(max(high * 2, 0.01), 4)
         segments = [
             {"from": 0, "color": _GAUGE_GREEN},
+            {"from": warning, "color": _GAUGE_YELLOW},
             {"from": high, "color": _GAUGE_RED},
         ]
     else:  # o2: inside the limit above the minimum
@@ -1455,7 +1477,7 @@ def _custom_card(
     # Warning entities are independent of the cards tick.
     alert_bearing = kind in ("full", "readings", "compact")
     if settings.banner and alert_bearing:
-        for key in RANGE_LINES:
+        for key in RANGE_ALERT_KEYS:
             if key in entities and _supported_key(device, key):
                 card_entities[key] = entities[key]
     if settings.shows("status") and kind in ("full", "status"):
@@ -1480,20 +1502,29 @@ def _custom_card(
         for key in ("maintenance_switch", "activate_slide"):
             if key in entities:
                 card_entities[key] = entities[key]
-    if kind in ("full", "readings", "compact", "graph"):
+    if kind in ("full", "readings", "light", "compact", "graph"):
         for reading_key, line_keys in RANGE_LINES.items():
+            if kind == "light" and reading_key not in LIGHT_KEYS:
+                continue
+            if kind == "readings" and reading_key in LIGHT_KEYS:
+                continue
             # Limit entities feed the warning (banner pick,
-            # alert-bearing kinds), tile colours and the
-            # in-card graph lines (range-lines overlay).
-            # Range-lines "none" hides the lines via
-            # show_range_lines below; it does not disable
-            # the warning or tile judgement.
+            # alert-bearing kinds, water readings), tile
+            # colours and the in-card graph lines. A shown
+            # reading always carries its limits so its tile
+            # can judge; range-lines "none" hides the graph
+            # lines via show_range_lines below, not the
+            # judgement.
+            judgement_on = settings.overlays_lines(
+                reading_key
+            ) or (settings.banner and alert_bearing)
             if not (
-                (settings.banner and alert_bearing)
-                or (
-                    settings.shows(reading_key)
-                    and settings.overlays_lines(reading_key)
+                (
+                    settings.banner
+                    and alert_bearing
+                    and reading_key in RANGE_ALERT_KEYS
                 )
+                or (settings.shows(reading_key) and judgement_on)
             ):
                 continue
             for line_key in line_keys:
@@ -1523,7 +1554,7 @@ def _custom_card(
     if settings.accent:
         card["accent"] = settings.accent
     if settings.range_lines == "none" and kind in (
-        "full", "readings", "compact", "graph"
+        "full", "readings", "light", "compact", "graph"
     ):
         card["show_range_lines"] = False
     # No preset label unless the user picked one: never a
@@ -2013,7 +2044,7 @@ def _devices_with_entities(
                     return True
             elif settings.shows_generic():
                 return True
-            return key in RANGE_LINES and settings.banner
+            return key in RANGE_ALERT_KEYS and settings.banner
 
         device_dict = {
             "name": device.description or "Seneye",
@@ -2053,6 +2084,9 @@ def _devices_with_entities(
             temperature_unit = validate_temperature_unit(
                 entry.options.get(CONF_TEMPERATURE_UNIT)
             )
+            nh4_unit = validate_nh4_unit(
+                entry.options.get(CONF_NH4_UNIT)
+            )
             for reading_key, line_keys in RANGE_LINES.items():
                 if reading_key not in device.readings:
                     continue
@@ -2062,14 +2096,24 @@ def _devices_with_entities(
                 # registered yet: wait and retry. Unreferenced
                 # lines never block the dashboard and are left
                 # untouched in the registry.
-                referenced = settings.banner or (
-                    settings.shows(reading_key)
-                    and (
-                        settings.overlays_lines(reading_key)
-                        or settings.gauges
-                    )
-                )
                 for line_key in line_keys:
+                    referenced = (
+                        (
+                            settings.shows(reading_key)
+                            and (
+                                settings.overlays_lines(
+                                    reading_key
+                                )
+                                or settings.gauges
+                                or settings.banner
+                            )
+                        )
+                        or (
+                            settings.banner
+                            and reading_key in RANGE_ALERT_KEYS
+                            and line_key not in RANGE_WARNING_KEYS
+                        )
+                    )
                     # Current values (preset + tweaks) in display
                     # units, for static gauge segments. Gauges
                     # only draw them when confirmed (below).
@@ -2079,6 +2123,7 @@ def _devices_with_entities(
                             coordinator, device_id, line_key, preset
                         ),
                         temperature_unit,
+                        nh4_unit,
                     )
                     if not referenced:
                         continue
