@@ -25,7 +25,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .api import SeneyeDevice
+from .api import Reading, SeneyeDevice
 from .const import (
     CONF_CONCENTRATION_UNIT,
     CONF_GRAPH_RANGES,
@@ -460,7 +460,17 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
         device = self.device
         if device is None:
             return None
-        return device.readings.get(self.entity_description.key)
+        reading = device.readings.get(
+            self.entity_description.key)
+        if (
+            self.entity_description.key == "kelvin"
+            and (reading is None or reading.curr is None)
+            and device.kelvin_is_dark()
+        ):
+            # Lights off and Seneye omitted Kelvin while
+            # the other readings arrived: 0 K (v0.5.31).
+            return Reading("kelvin", curr=0.0)
+        return reading
 
     @property
     def available(self) -> bool:
@@ -490,12 +500,9 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
             # only; the state/history keep Seneye's exact
             # reported number.
             return value
-        if self.entity_description.key == "kelvin" and value == 0:
-            # Seneye reports 0 K in darkness: that is "no
-            # colour temperature measurable", not a real 0 K
-            # measurement. Unknown, with the reason in
-            # attributes.
-            return None
+        # Kelvin 0 is darkness (lights off) and stays 0
+        # (v0.5.31, reporter ask) instead of unknown; the
+        # kelvin_note attribute says what the 0 means.
         return value
 
     def _attribute_value(
@@ -569,8 +576,8 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
             )
         if self.entity_description.key == "kelvin":
             attributes["kelvin_note"] = (
-                "Seneye reports 0 in darkness; shown unknown, "
-                "not as a real 0 K"
+                "0 means darkness (lights off), not a "
+                "measured colour temperature"
             )
         if reading.avg is not None or reading.max_value is not None:
             attributes["avg_max_unit"] = (

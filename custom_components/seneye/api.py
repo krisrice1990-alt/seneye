@@ -643,6 +643,34 @@ class SeneyeDevice:
             return int((seconds + 86_399) // 86_400)
         return self.slide_days_left_reported
 
+    def kelvin_is_dark(self) -> bool:
+        """Lights off: Kelvin is 0, not unknown (v0.5.31).
+
+        Seneye reports Kelvin 0 in darkness; sometimes it
+        omits Kelvin while the other readings still arrive
+        and every reported light reading (PAR/Lux/Light)
+        is 0. Both are darkness, shown as 0 K. A missing
+        Kelvin while any light reading is above 0 is not
+        darkness, and no readings at all proves nothing.
+        """
+        kelvin = self.readings.get("kelvin")
+        if kelvin is not None and kelvin.curr is not None:
+            return kelvin.curr == 0
+        light = [
+            self.readings[key].curr
+            for key in ("par", "lux", "light")
+            if self.readings.get(key) is not None
+            and self.readings[key].curr is not None
+        ]
+        others = any(
+            reading.curr is not None
+            for key, reading in self.readings.items()
+            if key != "kelvin"
+        )
+        return bool(light) and others and all(
+            value == 0 for value in light
+        )
+
     def reading_age(self, now: datetime | None = None) -> timedelta | None:
         if self.last_experiment is None:
             return None
@@ -678,7 +706,9 @@ class SeneyeDevice:
         not-live; it suppresses alerts, separately.
         """
         reading = self.readings.get(key)
-        if reading is None or reading.curr is None:
+        if (reading is None or reading.curr is None) and not (
+            key == "kelvin" and self.kelvin_is_dark()
+        ):
             return False
         if self.disconnected is True or self.out_of_water is True:
             return False

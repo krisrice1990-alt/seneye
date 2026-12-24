@@ -406,7 +406,9 @@ out.nh4Bad = (() => {
   return { bad: html.includes('class="tile bad"'),
     alert: html.includes("Outside your user limits") };
 })();
-// PAR below min at night: red tile, never an alert.
+// PAR 0 at night is darkness: neutral tile (v0.5.31),
+// never an alert. Nonzero below-min still colours bad
+// (covered in test_v0531_kelvin_dark.py).
 out.parLow = (() => {
   const c = card(
     { par: "sensor.par", par_safe_min: "sensor.parmin",
@@ -470,7 +472,8 @@ class CardLimitTests(unittest.TestCase):
         self.assertTrue(self.out["nh4Bad"]["alert"])
 
     def test_light_below_min_never_alerts(self):
-        self.assertTrue(self.out["parLow"]["bad"])
+        # v0.5.31: PAR 0 is lights-off darkness, neutral.
+        self.assertFalse(self.out["parLow"]["bad"])
         self.assertFalse(self.out["parLow"]["alert"])
 
     def test_old_card_without_new_limits_stays_plain(self):

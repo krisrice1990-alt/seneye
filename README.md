@@ -192,8 +192,14 @@ Good to know:
   edges. The curve only connects those reported points —
   the edge anchors at 0 are not extra measured channels — and
   it is not a measured wavelength spectrum.
-- **Kelvin 0 means darkness**, not a real 0 K: it shows
-  unknown, with the reason in attributes.
+- **Kelvin 0 means darkness** (lights off), not a measured
+  colour temperature: it shows 0 K instead of unknown —
+  including when Seneye omits Kelvin while the other
+  readings arrive and PAR/Lux/Light are all 0. A poll
+  failure or missing tank still shows unavailable. The
+  Kelvin graph runs along the bottom overnight, its
+  Min/Avg/Max stats describe the lit readings only, and
+  0 is never coloured or warned as below your limit.
 - **Zero tanks / last tank removed:** a login-proven account
   with no tanks yet is accepted and keeps retrying until a
   tank appears (a wrong password still fails as a login
@@ -549,7 +555,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.30**) so a stale cached card file
+version (**Seneye cards v0.5.31**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -766,12 +772,12 @@ cards:
 Tiles is the default look; Rings/Gauges are opt-in.
 
 **Card shows Configuration error / "Custom element doesn't
-exist"?** Update to v0.5.30 or newer, restart Home Assistant,
+exist"?** Update to v0.5.31 or newer, restart Home Assistant,
 then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.30` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.31` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -1215,17 +1221,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.30 release** — use
+import links below are pinned to the **v0.5.31 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.30%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.31%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.30/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.31/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp

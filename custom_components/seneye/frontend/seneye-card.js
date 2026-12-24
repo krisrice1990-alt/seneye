@@ -371,7 +371,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.30";
+const SENEYE_CARD_VERSION = "0.5.31";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -474,8 +474,8 @@ function seneyeSupportedKey(model, key, reported) {
 // front sits unavailable (never reported) or unknown with
 // no reading attributes; that existence proves nothing. A
 // real value proves it, and so do the attributes only a
-// reported reading carries (Kelvin 0 in darkness is
-// unknown with its kelvin_note, not a fake 0 K). The
+// reported reading carries (Kelvin in darkness is 0
+// with its kelvin_note). The
 // status entity's reported_readings attribute lists the
 // keys Seneye's payload actually carried, so a reported
 // Lux whose sensor is unavailable while the monitor is
@@ -1410,9 +1410,10 @@ function seneyeHistoryPoints(rows) {
 // real outage and the line never pretends through it —
 // and if the entity is still unavailable/unknown at the
 // window end the line stops at the last reported point
-// instead of holding to now (Kelvin unknown in darkness
-// ends at the last lit reading, then resumes when the
-// lights report again). The soft threshold for adding a
+// instead of holding to now. (Kelvin in darkness now
+// reports 0, so its line runs along the bottom overnight
+// instead of ending at the last lit reading.) The soft
+// threshold for adding a
 // hold point follows the series' own sample spacing
 // (2.5x the median spacing), floored and capped by the
 // displayed period (window/96 to window/4). Real zeros
@@ -1489,9 +1490,16 @@ function seneyeHistorySegments(points, windowStart, windowEnd) {
 // or null when the window holds no reported point — the
 // stats line then shows nothing rather than invented
 // values. Avg is the mean of the reported points.
-function seneyeHistoryStats(points, windowStart, windowEnd) {
+// Kelvin is the one exception (excludeZero): its 0 is
+// darkness, so Min/Avg/Max describe the lit readings
+// only — otherwise Min is always 0 and Avg is dragged
+// toward night. The graph itself still draws 0 at the
+// bottom overnight (v0.5.31).
+function seneyeHistoryStats(points, windowStart, windowEnd,
+    excludeZero = false) {
   const values = (points || [])
     .filter(([t, v]) => v !== null && Number.isFinite(v) &&
+      !(excludeZero && v === 0) &&
       (windowStart == null || t >= windowStart) &&
       (windowEnd == null || t <= windowEnd))
     .map(([, v]) => v);
@@ -2216,6 +2224,12 @@ class SeneyeBaseCard extends HTMLElement {
       return "";
     }
     if (value === null || value === undefined) return "unknown";
+    // A light reading at 0 is lights-off darkness, not a
+    // below-min breach: neutral, never coloured as an
+    // alarm (Kelvin 0 at night, v0.5.31; PAR/Lux/Light
+    // the same). Light never banners either (ALERT_KEYS).
+    if (["par", "lux", "kelvin", "light"].includes(key) &&
+        value === 0) return "";
     // Stale/disconnected reading: not judged as live.
     if (this._state(key)?.live === false) return "unknown";
     if ((min.confirmed && min.value !== null &&
@@ -3268,7 +3282,7 @@ class SeneyeBaseCard extends HTMLElement {
     }
     if (this._history?.points) {
       const stat = seneyeHistoryStats(this._history.points,
-        windowStart, windowEnd);
+        windowStart, windowEnd, key === "kelvin");
       if (!stat) return "";
       const unit = this._state(key)?.unit ||
         (key === "temperature"
@@ -4515,6 +4529,12 @@ class SeneyeBaseCard extends HTMLElement {
           graphState.live === false) return "unknown";
       const { min, max, warning } = this._rangeInfo(graphKey);
       const value = graphState.value;
+      // Darkness (light reading 0): neutral header value,
+      // not blue below-min (v0.5.31).
+      if (["par", "lux", "kelvin", "light"]
+          .includes(graphKey) && value === 0) {
+        return "unknown";
+      }
       if (min.confirmed && min.value !== null &&
           value < min.value) return "below";
       if (max.confirmed && max.value !== null &&

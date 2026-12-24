@@ -89,7 +89,12 @@ def reading_is_available(
     if key is None:
         return True
     reading = device.readings.get(key)
-    if reading is None or reading.curr is None:
+    if (reading is None or reading.curr is None) and not (
+        key == "kelvin" and device.kelvin_is_dark()
+    ):
+        # Kelvin in darkness is 0, not missing (v0.5.31);
+        # poll failure / missing tank is the caller's
+        # super().available check, unchanged.
         return False
     if not current_model_allows(device.type_code, key):
         return False
