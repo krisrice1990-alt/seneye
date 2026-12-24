@@ -13,6 +13,8 @@ import unittest
 
 import test_ha_wiring as wiring
 
+view_cards = wiring.view_cards
+
 config_flow = wiring.config_flow
 const = wiring.const
 dashboard_mod = wiring.dashboard_mod
@@ -68,7 +70,7 @@ def _build(devices, form="card", **options):
 
 def _panel(view):
     return [
-        card for card in view["cards"]
+        card for card in view_cards(view)
         if card["type"] == "custom:seneye-graph-card"
     ]
 
@@ -76,7 +78,7 @@ def _panel(view):
 class GraphPanelTests(unittest.TestCase):
     def test_default_is_panel_one_graph_per_reading(self):
         config = _build([_reef()])
-        cards = config["views"][0]["cards"]
+        cards = view_cards(config["views"][0])
         self.assertEqual(cards[0]["type"], "custom:seneye-card")
         panel = _panel(config["views"][0])
         self.assertEqual(
@@ -153,7 +155,7 @@ class GraphPanelTests(unittest.TestCase):
         )
         # Warning entities still ride the top card even
         # though their readings are unticked (banner on).
-        top = config["views"][0]["cards"][0]
+        top = view_cards(config["views"][0])[0]
         self.assertIn("nh3", top["entities"])
 
     def test_multi_tank_panel_per_tank(self):
@@ -176,7 +178,7 @@ class GraphPanelTests(unittest.TestCase):
     def test_card_set_and_compact_get_panel_no_duplicate(self):
         config = _build([_reef()], form="card_set")
         types = [
-            c["type"] for c in config["views"][0]["cards"]
+            c["type"] for c in view_cards(config["views"][0])
         ]
         self.assertEqual(types[:3], [
             "custom:seneye-readings-card",
@@ -189,7 +191,7 @@ class GraphPanelTests(unittest.TestCase):
         config = _build(
             [_reef()], dashboard_card_set="compact"
         )
-        cards = config["views"][0]["cards"]
+        cards = view_cards(config["views"][0])
         self.assertEqual(
             cards[0]["type"], "custom:seneye-compact-card"
         )
@@ -244,10 +246,10 @@ class GraphPanelTests(unittest.TestCase):
             ROOT / "custom_components" / "seneye"
             / "manifest.json"
         ).read_text())
-        self.assertEqual(manifest["version"], "0.5.25")
-        self.assertEqual(const.VERSION, "0.5.25")
+        self.assertEqual(manifest["version"], "0.5.26")
+        self.assertEqual(const.VERSION, "0.5.26")
         self.assertIn("Dashboard graph style", README)
-        self.assertIn("Seneye cards v0.5.25", README)
+        self.assertIn("Seneye cards v0.5.26", README)
 
 
 class LimitLineColourTests(unittest.TestCase):
@@ -260,7 +262,7 @@ class LimitLineColourTests(unittest.TestCase):
         })
         config = _build([device], form="seneye")
         lines = {}
-        for card in config["views"][0]["cards"]:
+        for card in view_cards(config["views"][0]):
             for sub in card.get("cards", [card]):
                 if sub.get("type") == "history-graph":
                     for entity in sub["entities"][1:]:

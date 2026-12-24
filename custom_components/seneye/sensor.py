@@ -1109,10 +1109,17 @@ class SeneyeMaintenanceEndsSensor(_SeneyeDiagnosticSensor):
     Purpose: the moment Seneye's alert suppression lifts
     on its own, so automations/dashboards can show or wait
     for it. It carries a value only while maintenance is
-    known active; with maintenance off there is no window,
-    so the state is unknown (never a stale/past end time
-    presented as a live window), and with maintenance
-    unreported the entity is unavailable like the switch.
+    known active and Seneye reports an end time still in
+    the future. While maintenance is off, unreported, or
+    already ended — or active with no end time reported —
+    there is no live window, so the state is unknown
+    (never a stale/past end time presented as one). The
+    entity stays available whenever the tank itself does:
+    Seneye payloads that never mention maintenance are
+    normal healthy operation, not a failure, so unknown
+    must not read as unavailable. Unavailable is reserved
+    for a failed poll or a missing tank, like every other
+    entity (inherited base availability).
     """
 
     _attr_name = "Maintenance ends"
@@ -1124,20 +1131,23 @@ class SeneyeMaintenanceEndsSensor(_SeneyeDiagnosticSensor):
         super().__init__(coordinator, entry, device_id, "maintenance_ends")
 
     @property
-    def available(self) -> bool:
-        device = self.device
-        return (
-            super().available
-            and device is not None
-            and device.maintenance_active is not None
-        )
-
-    @property
     def native_value(self) -> datetime | None:
         device = self.device
         if device is None or device.maintenance_active is not True:
             return None
-        return device.maintenance_ends
+        ends = device.maintenance_ends
+        if ends is None:
+            return None
+        # A reported end already in the past is a stale
+        # window (the flag lags the clock): unknown, not a
+        # live end time. Parsed ends are UTC-aware; a naive
+        # one is read as UTC rather than crashing the state
+        # write on the comparison.
+        if ends.tzinfo is None:
+            ends = ends.replace(tzinfo=timezone.utc)
+        if ends <= datetime.now(timezone.utc):
+            return None
+        return ends
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -1151,6 +1161,7 @@ class SeneyeMaintenanceEndsSensor(_SeneyeDiagnosticSensor):
             "purpose": (
                 "when Seneye maintenance alert suppression "
                 "ends on its own; unknown while maintenance "
-                "is off or Seneye reports no end time"
+                "is off, unreported, or already ended, or "
+                "Seneye reports no end time"
             ),
         }

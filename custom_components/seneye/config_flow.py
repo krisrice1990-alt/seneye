@@ -159,6 +159,16 @@ from .const import (
     validate_spectrum,
     validate_temperature_unit,
 )
+from .dashboard import (
+    CONF_DASHBOARD_COLUMNS,
+    CONF_DASHBOARD_GRAPH_STATS,
+    CONF_SHOW_UNUSED_TANKS,
+    DASHBOARD_COLUMNS_CHOICES,
+    DASHBOARD_COLUMNS_LABELS,
+    validate_dashboard_columns,
+    validate_dashboard_graph_stats,
+    validate_show_unused_tanks,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -922,11 +932,25 @@ class SeneyeOptionsFlow(OptionsFlow):
                     ) == "on"
                     for key in toggles
                 },
+                CONF_SHOW_UNUSED_TANKS: (
+                    validate_show_unused_tanks(
+                        options.get(CONF_SHOW_UNUSED_TANKS)
+                    )
+                ),
+                CONF_DASHBOARD_COLUMNS: (
+                    validate_dashboard_columns(
+                        options.get(CONF_DASHBOARD_COLUMNS)
+                    )
+                ),
             })
             errors = _invalid_option_picks(user_input, {
                 CONF_DASHBOARD_FORM: DASHBOARD_FORMS,
                 CONF_DASHBOARD_CARDS: ("list", DASHBOARD_CARD_KEYS),
                 **{key: "bool" for key in toggles},
+                CONF_SHOW_UNUSED_TANKS: "bool",
+                CONF_DASHBOARD_COLUMNS: (
+                    DASHBOARD_COLUMNS_CHOICES
+                ),
             })
             if errors:
                 self._pending_option_errors = errors
@@ -966,6 +990,16 @@ class SeneyeOptionsFlow(OptionsFlow):
                     )
                     for key in toggles
                 },
+                CONF_SHOW_UNUSED_TANKS: (
+                    validate_show_unused_tanks(
+                        user_input.get(CONF_SHOW_UNUSED_TANKS)
+                    )
+                ),
+                CONF_DASHBOARD_COLUMNS: (
+                    validate_dashboard_columns(
+                        user_input.get(CONF_DASHBOARD_COLUMNS)
+                    )
+                ),
             })
         options = self._options
         return self.async_show_form(
@@ -995,6 +1029,21 @@ class SeneyeOptionsFlow(OptionsFlow):
                     ): BooleanSelector()
                     for key in toggles
                 },
+                vol.Required(
+                    CONF_SHOW_UNUSED_TANKS,
+                    default=validate_show_unused_tanks(
+                        options.get(CONF_SHOW_UNUSED_TANKS)
+                    ),
+                ): BooleanSelector(),
+                vol.Required(
+                    CONF_DASHBOARD_COLUMNS,
+                    default=validate_dashboard_columns(
+                        options.get(CONF_DASHBOARD_COLUMNS)
+                    ),
+                ): _select(
+                    DASHBOARD_COLUMNS_CHOICES,
+                    DASHBOARD_COLUMNS_LABELS,
+                ),
             }),
         )
 
@@ -1603,12 +1652,18 @@ class SeneyeOptionsFlow(OptionsFlow):
                         options.get(CONF_DASHBOARD_RANGE_LINES)
                     )
                 ),
+                CONF_DASHBOARD_GRAPH_STATS: (
+                    validate_dashboard_graph_stats(
+                        options.get(CONF_DASHBOARD_GRAPH_STATS)
+                    )
+                ),
             })
             errors = _invalid_option_picks(user_input, {
                 CONF_DASHBOARD_GRAPH_STYLE:
                     DASHBOARD_GRAPH_STYLES,
                 CONF_DASHBOARD_RANGE_LINES:
                     DASHBOARD_RANGE_LINE_CHOICES,
+                CONF_DASHBOARD_GRAPH_STATS: "bool",
             })
             if errors:
                 self._pending_option_errors = errors
@@ -1624,6 +1679,13 @@ class SeneyeOptionsFlow(OptionsFlow):
                 CONF_DASHBOARD_RANGE_LINES: (
                     validate_dashboard_range_lines(
                         user_input.get(CONF_DASHBOARD_RANGE_LINES)
+                    )
+                ),
+                CONF_DASHBOARD_GRAPH_STATS: (
+                    validate_dashboard_graph_stats(
+                        user_input.get(
+                            CONF_DASHBOARD_GRAPH_STATS
+                        )
                     )
                 ),
             })
@@ -1650,6 +1712,12 @@ class SeneyeOptionsFlow(OptionsFlow):
                     DASHBOARD_RANGE_LINE_CHOICES,
                     DASHBOARD_RANGE_LINE_LABELS,
                 ),
+                vol.Required(
+                    CONF_DASHBOARD_GRAPH_STATS,
+                    default=validate_dashboard_graph_stats(
+                        options.get(CONF_DASHBOARD_GRAPH_STATS)
+                    ),
+                ): BooleanSelector(),
             }),
         )
 

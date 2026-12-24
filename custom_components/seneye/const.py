@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.25"
+VERSION = "0.5.26"
 
 def entry_identity(entry: object) -> str:
     """Stable identity prefix for device/entity unique ids.
@@ -935,7 +935,7 @@ DASHBOARD_ACCENT_MODES = ("auto", "theme", "custom")
 DEFAULT_DASHBOARD_ACCENT_MODE = "auto"
 DASHBOARD_ACCENT_MODE_LABELS = {
     "auto": "Preset colour (neutral teal with no preset)",
-    "theme": "HA theme (your HA theme primary + border colours)",
+    "theme": "HA theme (primary on selected buttons, HA card border)",
     "custom": "Custom colour below (wins over the preset)",
 }
 # Neutral teal: the no-preset colour and the colour picker's

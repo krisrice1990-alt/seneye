@@ -19,6 +19,8 @@ from datetime import datetime, timezone
 
 import test_ha_wiring as wiring
 
+view_cards = wiring.view_cards
+
 api = wiring.api
 const = wiring.const
 dashboard_mod = wiring.dashboard_mod
@@ -280,7 +282,7 @@ class DashboardLimitTests(unittest.TestCase):
     def test_banner_water_max_only_never_light_or_warning(self):
         config = dashboard_mod.build_dashboard_config(
             "seneye", "entry-1", self._devices())
-        banner = config["views"][0]["cards"][0]
+        banner = view_cards(config["views"][0])[0]
         conditions = banner["conditions"][0]["conditions"]
         text = str(conditions)
         self.assertIn("sensor.reef_nh4_safe_max", text)
@@ -292,7 +294,7 @@ class DashboardLimitTests(unittest.TestCase):
         config = dashboard_mod.build_dashboard_config(
             "seneye", "entry-1", self._devices())
         graphs = {}
-        for card in config["views"][0]["cards"]:
+        for card in view_cards(config["views"][0]):
             stack = card.get("cards", [card])
             for sub in stack:
                 if sub.get("type") == "history-graph":
@@ -315,12 +317,12 @@ class DashboardLimitTests(unittest.TestCase):
     def test_card_forms_carry_limit_entities(self):
         config = dashboard_mod.build_dashboard_config(
             "card", "entry-1", self._devices())
-        full = config["views"][0]["cards"][0]["entities"]
+        full = view_cards(config["views"][0])[0]["entities"]
         config = dashboard_mod.build_dashboard_config(
             "card_set", "entry-1", self._devices())
         cards = {
             card["type"]: card
-            for card in config["views"][0]["cards"]
+            for card in view_cards(config["views"][0])
             if card["type"].startswith("custom:")
         }
         for key in const.RANGE_LINE_KEYS:

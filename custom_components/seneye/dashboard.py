@@ -131,6 +131,60 @@ DASHBOARD_TITLE = "Seneye"
 DASHBOARD_ICON = "mdi:fishbowl-outline"
 _MARKER = "seneye_managed"
 
+# v0.5.26 dashboard layout picks. These live here (not
+# const.py) with their validators; config_flow imports
+# them so the option keys have one source of truth.
+# Exact stored keys: show_unused_tanks (bool, default
+# False), dashboard_columns ("auto"/"2"/"3"/"4",
+# default "auto"), dashboard_graph_stats (bool,
+# default False; generated graph cards then carry
+# show_stats: true for the card to render).
+CONF_SHOW_UNUSED_TANKS = "show_unused_tanks"
+CONF_DASHBOARD_COLUMNS = "dashboard_columns"
+CONF_DASHBOARD_GRAPH_STATS = "dashboard_graph_stats"
+DASHBOARD_COLUMNS_CHOICES = ("auto", "2", "3", "4")
+DASHBOARD_COLUMNS_LABELS = {
+    "auto": "Auto — Home Assistant fits it to the screen (default)",
+    "2": "2 columns",
+    "3": "3 columns",
+    "4": "4 columns",
+}
+
+
+def _validate_bool_option(value: object) -> bool:
+    """Stored bool pick; anything unrecognised is False.
+
+    The options toggle sends a real boolean and that is
+    what is stored. Older/hand-edited on/true strings
+    are accepted; corrupt values never turn a pick on.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("on", "true", "yes")
+    return value == 1 and not isinstance(value, bool)
+
+
+def validate_show_unused_tanks(value: object) -> bool:
+    return _validate_bool_option(value)
+
+
+def validate_dashboard_graph_stats(value: object) -> bool:
+    return _validate_bool_option(value)
+
+
+def validate_dashboard_columns(value: object) -> str:
+    """Safe dashboard_columns pick: auto/2/3/4."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        value = str(value)
+    if isinstance(value, str):
+        value = value.strip().lower()
+    return (
+        value
+        if value in DASHBOARD_COLUMNS_CHOICES
+        else "auto"
+    )
+
 # Reading key -> card title, in seneye.me order.
 READING_TITLES = {
     "temperature": "Temperature",
@@ -274,6 +328,126 @@ _KNOWN_ENTITY_KEYS = frozenset(
 )
 
 
+def _is_unused_tank(device: dict) -> bool:
+    """Clearly unused tank: no slide, no real readings.
+
+    Conservative by design; every condition must hold:
+
+    - reading evidence is present in the device dict
+      (``reading_values``, stamped by the sync path from
+      the coordinator device). A dict built without
+      evidence (direct/legacy callers) is never hidden.
+    - no slide evidence at all: no slide serial, no
+      slide expiry, and no positive slide-days-left. An
+      expired slide still has a serial/expiry, so a used
+      tank whose slide ran out is never hidden.
+    - no spectrum data for the tank.
+    - readings are either never reported (every value
+      None/empty and no last-reading time) or exactly
+      Seneye's placeholder pattern for a tank with no
+      monitor: temperature 20, pH 8, and every other
+      reported reading 0 (at least one such other
+      reading, so a real tank sitting at exactly
+      20/pH 8 with only those two readings is not
+      hidden). Any other value anywhere — one real
+      reading — means used.
+
+    Hiding is dashboard-only: entities and data stay,
+    and the tank appears by itself once it reports a
+    slide or a real reading (the sync signature carries
+    this classification, so that change rebuilds).
+    """
+    values = device.get("reading_values")
+    if not isinstance(values, dict):
+        return False
+    if device.get("has_spectrum_data"):
+        return False
+    if str(device.get("slide_serial") or "").strip():
+        return False
+    if device.get("slide_expires"):
+        return False
+    days = device.get("slide_days_left")
+    if (
+        isinstance(days, (int, float))
+        and not isinstance(days, bool)
+        and days > 0
+    ):
+        return False
+    numeric: dict[str, float | None] = {}
+    for key, value in values.items():
+        if isinstance(value, bool) or value is None:
+            numeric[key] = None
+        elif isinstance(value, (int, float)):
+            numeric[key] = float(value)
+        else:
+            # Unrecognised evidence: never hide on it.
+            return False
+    if not numeric or all(
+        value is None for value in numeric.values()
+    ):
+        return not device.get("has_last_reading")
+    if numeric.get("temperature") != 20.0:
+        return False
+    if numeric.get("ph") != 8.0:
+        return False
+    others = [
+        value
+        for key, value in numeric.items()
+        if key not in ("temperature", "ph")
+    ]
+    return bool(others) and all(
+        value is None or value == 0.0 for value in others
+    )
+
+
+def _unused_evidence(device, spectrum_reading=None) -> dict:
+    """Unused-tank evidence from a coordinator device.
+
+    The dashboard builder only ever sees device dicts,
+    so the sync path stamps this evidence into them;
+    the sync signature uses the same evidence so a tank
+    gaining a slide/real readings (or becoming unused)
+    rebuilds the dashboard.
+    """
+    readings = getattr(device, "readings", None) or {}
+    values = {}
+    for key, reading in readings.items():
+        curr = getattr(reading, "curr", None)
+        values[str(key)] = (
+            float(curr)
+            if isinstance(curr, (int, float))
+            and not isinstance(curr, bool)
+            else None
+        )
+    slide_expires = getattr(device, "slide_expires", None)
+    days_fn = getattr(device, "slide_days_left", None)
+    try:
+        days = days_fn() if callable(days_fn) else None
+    except Exception:
+        days = None
+    return {
+        "reading_values": values,
+        "slide_serial": getattr(device, "slide_serial", None),
+        "slide_expires": (
+            slide_expires.isoformat()
+            if hasattr(slide_expires, "isoformat")
+            else slide_expires
+        ),
+        "slide_days_left": days,
+        "has_last_reading": (
+            getattr(device, "last_experiment", None) is not None
+        ),
+        "has_spectrum_data": bool(
+            spectrum_reading is not None
+            and any(
+                getattr(spectrum_reading, channel, None)
+                is not None
+                for channel in ("red", "green", "blue")
+            )
+        ),
+    }
+
+
 def generic_reading_keys(device: dict) -> list[str]:
     """Generic (unknown-key) reading keys present for a tank."""
     return sorted(
@@ -384,8 +558,28 @@ class DashboardSettings:
     # Graphs section under the top card on shipped-card
     # forms: panel (one graph card per reading, default) /
     # single (one card, chips) / off. Built-in forms keep
-    # their own graphs and ignore this.
+    # their own graphs and ignore this. When a panel or
+    # single graph card is generated it replaces the old
+    # built-in extra sections (gauges, slide countdown,
+    # 30-day trends, big spectrum) on shipped-card forms,
+    # even when a stored pre-panel toggle still says on:
+    # those extras beside the panel were the duplicate
+    # "(30 days)"/"(your limits)"/RAW cards hanging on
+    # after v0.5.25. The extras still apply on the
+    # built-in forms and when the graph style is off.
+    # The warning banner is never suppressed.
     graph_style: str = "panel"
+    # Hide clearly unused tanks (no slide, never or
+    # placeholder readings only) from the generated
+    # dashboard by default; True shows them, marked
+    # unused. Entities/data are never deleted either way.
+    show_unused_tanks: bool = False
+    # Sections-view columns: auto/2/3/4 (see
+    # _sections_view). Auto lets HA fit the view to the
+    # screen (max 4) with panel graphs two across.
+    dashboard_columns: str = "auto"
+    # Graph panel/single cards carry show_stats: true.
+    graph_stats: bool = False
 
     @classmethod
     def from_options(cls, options: dict | None) -> "DashboardSettings":
@@ -529,6 +723,15 @@ class DashboardSettings:
             ),
             graph_style=validate_dashboard_graph_style(
                 options.get(CONF_DASHBOARD_GRAPH_STYLE)
+            ),
+            show_unused_tanks=validate_show_unused_tanks(
+                options.get(CONF_SHOW_UNUSED_TANKS)
+            ),
+            dashboard_columns=validate_dashboard_columns(
+                options.get(CONF_DASHBOARD_COLUMNS)
+            ),
+            graph_stats=validate_dashboard_graph_stats(
+                options.get(CONF_DASHBOARD_GRAPH_STATS)
             ),
         )
 
@@ -858,7 +1061,10 @@ def _spectrum_cards(
     forms draw the curve in-card and call this for the
     big-spectrum extra. No spectrum entities/data at all
     still returns an honest note card with the reason —
-    the section never silently vanishes while ticked.
+    the section never silently vanishes while ticked —
+    but the note never sits beside a picture/RGB
+    history that did generate (a stale point is still
+    data on screen, not "no spectrum data yet").
 
     Seneye sends only B/G/R percentages, so a curve through
     those three reported points is all that is ever drawn
@@ -933,10 +1139,12 @@ def _spectrum_cards(
             )
             if history is not None:
                 cards.append(history)
-        if not cards or (
-            device.get("spectrum_status")
-            and device.get("spectrum_status") != "ok"
-        ):
+        # Note only when nothing could be shown. A stale
+        # point still has entities/data on screen; adding
+        # "No spectrum data yet" beside the picture/RGB
+        # history was the empty card hanging on next to
+        # the real spectrum (reporter, v0.5.25 panel).
+        if not cards:
             cards.append(_spectrum_note_card(device))
         return cards
     for widget_title, picture_key, rgb_keys in widgets:
@@ -956,10 +1164,7 @@ def _spectrum_cards(
             )
             if history is not None:
                 cards.append(history)
-    if not cards or (
-        device.get("spectrum_status")
-        and device.get("spectrum_status") != "ok"
-    ):
+    if not cards:
         cards.append(_spectrum_note_card(device))
     return cards
 
@@ -2031,6 +2236,10 @@ def _graph_section_cards(
     parameters = _graph_parameters(device, settings)
     if not parameters:
         return []
+    # dashboard_graph_stats: the card renders the stats
+    # row when show_stats is true; omitted when off so
+    # the card default (and its editor toggle) applies.
+    stats = {"show_stats": True} if settings.graph_stats else {}
     if settings.graph_style == "single":
         return [
             _custom_card(
@@ -2038,7 +2247,7 @@ def _graph_section_cards(
                 settings,
                 card_type="custom:seneye-graph-card",
                 show_alert=False,
-                extra={"reading": parameters[0]},
+                extra={"reading": parameters[0], **stats},
                 include_photo=False,
             )
         ]
@@ -2053,6 +2262,7 @@ def _graph_section_cards(
                 "hide_chip_row": True,
                 "hide_header": True,
                 "hide_top_border": True,
+                **stats,
             },
             include_photo=False,
         )
@@ -2069,24 +2279,36 @@ def _card_views(
     the separate readings/light/status cards stacked, or
     the compact strip. Spectrum's one default presentation
     here is the in-card curve (full/light); the compact
-    strip and compact layout show none. Big spectrum opts
-    into the extra picture/tiles/RGB-history presentation
-    below the top cards. The graphs section below follows
-    the graph-style pick (panel of one graph card per
-    reading by default, single card with chips, or off).
-    The warning is presented exactly once: the alert strip
+    strip and compact layout show none. The graphs
+    section below follows the graph-style pick (panel of
+    one graph card per reading by default, single card
+    with chips, or off). When that section is generated
+    it replaces the old built-in extra sections —
+    gauges ("(your limits)"), slide countdown, 30-day
+    trends and the big-spectrum picture/tiles/RGB
+    history — even if a stored toggle from before the
+    panel still says on; beside the panel they were
+    duplicate black built-in cards and extra RAW
+    representations. With graph style off (or no graph
+    card to show) those toggles apply here as before,
+    and they always apply on the built-in forms. The
+    warning is presented exactly once: the alert strip
     on the first alert-bearing card, or the conditional
     banner card when no such card is present (e.g. every
     reading unticked, or a set with only light/status).
-    Gauges/countdown extras sit on top when picked and
-    their data is ticked. Card order picks graph order.
+    Card order picks graph order.
     """
     views = []
     for index, device in enumerate(devices):
         generic = generic_reading_keys(device)
         below = _graph_section_cards(device, settings)
-        extras = _gauge_cards(device, settings)
-        countdown = _slide_countdown_card(device, settings)
+        # Panel/single present = old extra sections gone.
+        extras = [] if below else _gauge_cards(device, settings)
+        countdown = (
+            None
+            if below
+            else _slide_countdown_card(device, settings)
+        )
         if countdown is not None:
             extras.append(countdown)
         top_cards = _card_set_cards(device, settings)
@@ -2110,7 +2332,7 @@ def _card_views(
                 photo_cards = [photo]
         spectrum_extra = (
             _spectrum_cards(device, settings)
-            if settings.big_spectrum
+            if settings.big_spectrum and not below
             else []
         )
         cards = (
@@ -2119,10 +2341,14 @@ def _card_views(
             + top_cards
             + spectrum_extra
             + below
-            + _long_term_stats_cards(
-                device,
-                list(READING_TITLES) + generic,
-                settings,
+            + (
+                []
+                if below
+                else _long_term_stats_cards(
+                    device,
+                    list(READING_TITLES) + generic,
+                    settings,
+                )
             )
         )
         views.append(
@@ -2150,6 +2376,145 @@ def _config_hash(config: dict) -> str:
     return hashlib.sha256(
         json.dumps(body, sort_keys=True, default=str).encode()
     ).hexdigest()
+
+
+def _unused_note_card(device: dict, only_tank: bool) -> dict:
+    """Clear unused marking on a shown unused tank."""
+    if only_tank:
+        shown = (
+            "It is shown because it is the only tank on "
+            "this dashboard; with another tank present it "
+            "would be hidden by default."
+        )
+    else:
+        shown = (
+            "It is shown here because **Show unused tanks** "
+            "is on in **Settings → Devices & services → "
+            "Seneye → Configure → Dashboard**."
+        )
+    return {
+        "type": "markdown",
+        "content": (
+            "## Unused tank\n\n"
+            "No slide and no real readings yet — only "
+            "placeholder values — so this tank is hidden "
+            "from the generated dashboard by default. "
+            + shown
+            + " No entities or data are deleted, and the "
+            "tank appears normally by itself once it "
+            "reports a slide or real readings."
+        ),
+    }
+
+
+def _grid_options(
+    card: dict, settings: DashboardSettings, form: str
+) -> dict:
+    """HA sections grid size for one generated card.
+
+    Card columns are on HA's 12-unit section grid.
+    Every panel graph card (hide_chip_row) gets exactly
+    the same columns and rows — Temperature included —
+    so the panel is equal-size instead of uneven
+    masonry. The top/full card is full width with auto
+    height (no rows), a normal header size, never the
+    huge first masonry column. dashboard_columns picks
+    how many graph cards sit across: auto/2 = two
+    across (HA fits the section to the screen), 3 =
+    three, 4 = four. Built-in forms keep their stacked
+    identity on auto (graph cards full width) and only
+    go multi-column on an explicit 2/3/4 pick.
+    """
+    columns_pick = validate_dashboard_columns(
+        settings.dashboard_columns
+    )
+    if columns_pick == "auto":
+        graph_columns = (
+            12
+            if form in ("seneye", "compact", "grouped")
+            else 6
+        )
+    else:
+        graph_columns = 12 // int(columns_pick)
+    card_type = str(card.get("type") or "")
+    if card_type == "custom:seneye-graph-card":
+        if card.get("hide_chip_row"):
+            return {"columns": graph_columns, "rows": 5}
+        # Single graph card with chips: full width.
+        return {"columns": 12, "rows": 5}
+    if card_type in (
+        "custom:seneye-card",
+        "custom:seneye-compact-card",
+        "conditional",
+        "markdown",
+        "grid",
+    ):
+        return {"columns": 12}
+    if card_type in (
+        "custom:seneye-readings-card",
+        "custom:seneye-light-card",
+        "custom:seneye-status-card",
+        "entities",
+        "gauge",
+        "tile",
+        "picture",
+    ):
+        return {"columns": min(graph_columns, 6)}
+    if card_type in (
+        "history-graph",
+        "statistics-graph",
+        "picture-entity",
+    ):
+        return {"columns": graph_columns, "rows": 5}
+    if card_type == "vertical-stack":
+        # Reading stack (tile over graph) or the
+        # big-spectrum stack: graph-sized, equal widths.
+        return {"columns": graph_columns, "rows": 6}
+    return {"columns": graph_columns}
+
+
+def _sections_view(
+    view: dict, settings: DashboardSettings, form: str
+) -> dict:
+    """One generated view as an HA sections view.
+
+    Sections (not masonry) so HA's dashboard editor
+    drags/resizes cards on the grid and the columns
+    pick has something to apply to: one full-width grid
+    section per tank view, max_columns from the pick
+    (auto = up to 4, HA fits it to the screen), every
+    card carrying grid_options (see _grid_options).
+    Editing the result in HA makes it the user's
+    dashboard as always: the marker hash stops matching
+    and the integration never overwrites it again.
+    """
+    columns_pick = validate_dashboard_columns(
+        settings.dashboard_columns
+    )
+    max_columns = (
+        4 if columns_pick == "auto" else int(columns_pick)
+    )
+    cards = []
+    for card in view.get("cards") or []:
+        sized = dict(card)
+        sized["grid_options"] = _grid_options(
+            card, settings, form
+        )
+        cards.append(sized)
+    return {
+        "title": view.get("title"),
+        "path": view.get("path"),
+        "icon": view.get("icon"),
+        "type": "sections",
+        "max_columns": max_columns,
+        "sections": [
+            {
+                "type": "grid",
+                "column_span": max_columns,
+                "cards": cards,
+            }
+        ],
+    }
 
 
 def build_dashboard_config(
@@ -2181,18 +2546,87 @@ def build_dashboard_config(
             card_set="set" if form == "card_set" else "full",
         )
     devices = _model_devices(devices)
+    # Unused tanks (no slide, never/placeholder readings
+    # only; see _is_unused_tank) are hidden by default.
+    # Shown unused tanks are renamed "(unused)" so every
+    # view/card title says so, and get an explanatory
+    # note card. Hiding never leaves an empty dashboard:
+    # if every tank is unused the first stays, marked.
+    # Compare never carries an unused tank's placeholder
+    # values, even when unused tanks are shown.
+    unused = [_is_unused_tank(device) for device in devices]
+    visible = [
+        (device, is_unused)
+        for device, is_unused in zip(devices, unused)
+        if not is_unused or settings.show_unused_tanks
+    ]
+    only_unused_kept = False
+    if not visible and devices:
+        visible = [(devices[0], True)]
+        only_unused_kept = True
+    shown_devices = []
+    for device, is_unused in visible:
+        if is_unused and not str(device["name"]).endswith(
+            "(unused)"
+        ):
+            device = {
+                **device,
+                "name": f"{device['name']} (unused)",
+            }
+        shown_devices.append((device, is_unused))
     # Tank count rides on each device dict so the
     # heater/feed/photo tank scoping knows whether an
-    # unscoped pick is unambiguous (one tank) or must
-    # stay hidden until its tank is picked (several).
+    # unscoped pick is unambiguous (one shown tank) or
+    # must stay hidden until its tank is picked (several).
     devices = [
-        {**device, "_tank_count": len(devices)}
-        for device in devices
+        {**device, "_tank_count": len(shown_devices)}
+        for device, _is_unused in shown_devices
     ]
     views = _BUILDERS[form](devices, settings)
-    compare = _compare_view(devices, settings)
+    # Unused note at the top of each shown unused tank's
+    # first view (grouped has water+light views; the
+    # "(unused)" title marks both).
+    noted: set[str] = set()
+    for (device, is_unused), shown in zip(
+        shown_devices, devices
+    ):
+        if not is_unused or shown["name"] in noted:
+            continue
+        for view in views:
+            if str(view.get("title") or "").startswith(
+                shown["name"]
+            ):
+                view["cards"] = [
+                    _unused_note_card(
+                        shown, only_unused_kept
+                    )
+                ] + list(view.get("cards") or [])
+                noted.add(shown["name"])
+                break
+    compare = _compare_view(
+        [
+            device
+            for device, (_shown, is_unused) in zip(
+                devices, shown_devices
+            )
+            if not is_unused
+        ],
+        settings,
+    )
     if compare is not None:
         views.append(compare)
+    # Every generated view is an HA sections view (see
+    # _sections_view): dashboard_columns applies, panel
+    # graphs are equal-size, HA edit drag/resize works
+    # on the grid. Compare keeps its own graph sizing.
+    views = [
+        _sections_view(
+            view,
+            settings,
+            "compare" if view.get("path") == "compare" else form,
+        )
+        for view in views
+    ]
     config: dict[str, Any] = {
         "title": DASHBOARD_TITLE,
         "views": views,
@@ -2284,8 +2718,32 @@ def _devices_with_entities(
 ) -> list[dict] | None:
     """Real devices + entity IDs, or None if entities not ready yet."""
     data = getattr(coordinator, "data", None) or {}
+    # Unused-tank evidence up front: a clearly unused
+    # tank hidden by default is skipped entirely here,
+    # so its placeholder entities registering late (or
+    # never) cannot block the real tanks' dashboard.
+    # It is never skipped when it is the only tank or
+    # show_unused_tanks is on (the builder marks it).
+    spectrum_all = getattr(coordinator, "spectrum", None) or {}
+    evidence = {
+        device_id: _unused_evidence(
+            device, spectrum_all.get(device_id)
+        )
+        for device_id, device in data.items()
+    }
+    unused_ids = {
+        device_id
+        for device_id, ev in evidence.items()
+        if _is_unused_tank(ev)
+    }
+    hide_unused = (
+        not settings.show_unused_tanks
+        and len(unused_ids) < len(data)
+    )
     devices = []
     for device_id, device in data.items():
+        if hide_unused and device_id in unused_ids:
+            continue
         entities: dict[str, str] = {}
         # Readings are the point of the dashboard: if a needed
         # reading entity is not registered yet, wait and retry
@@ -2309,6 +2767,9 @@ def _devices_with_entities(
             "model": device.model,
             "type_code": device.type_code,
             "entities": entities,
+            # Unused-tank evidence for the builder's
+            # classification/marking (see _is_unused_tank).
+            **evidence[device_id],
         }
         for key in device.readings:
             # Known and generic readings alike: a reading
@@ -3219,6 +3680,23 @@ def _device_signature(coordinator, hass=None, entry=None) -> tuple:
                 )
                 for device_id, device in data.items()
                 if hasattr(device, "slide_days_left")
+            )
+        ),
+        # Unused classification only (not raw values, so
+        # ordinary reading changes never rebuild): a tank
+        # gaining a slide/real readings appears, and one
+        # becoming clearly unused hides, by itself.
+        tuple(
+            sorted(
+                (
+                    str(device_id),
+                    _is_unused_tank(
+                        _unused_evidence(
+                            device, spectrum.get(device_id)
+                        )
+                    ),
+                )
+                for device_id, device in data.items()
             )
         ),
         entity_ids,

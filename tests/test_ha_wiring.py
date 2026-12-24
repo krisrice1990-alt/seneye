@@ -17,6 +17,22 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 COMPONENT = ROOT / "custom_components" / "seneye"
 
 
+def view_cards(view):
+    """All top-level cards in a generated view, in order.
+
+    Generated views are HA sections views
+    (sections[].cards); flatten them. A plain cards
+    view (hand-built fixture) passes through.
+    """
+    if "sections" in view:
+        return [
+            card
+            for section in view["sections"]
+            for card in section.get("cards") or []
+        ]
+    return list(view.get("cards") or [])
+
+
 def _module(name, **attrs):
     module = types.ModuleType(name)
     for key, value in attrs.items():
@@ -925,7 +941,8 @@ class WiringTests(unittest.TestCase):
                 "dashboard_alert_banner", "dashboard_gauges",
                 "dashboard_slide_countdown",
                 "dashboard_long_term_stats", "dashboard_tank_compare",
-                "dashboard_big_spectrum",
+                "dashboard_big_spectrum", "show_unused_tanks",
+                "dashboard_columns",
             },
             "card_look": {
                 "dashboard_card_set", "dashboard_accent_mode",
@@ -950,6 +967,7 @@ class WiringTests(unittest.TestCase):
             "graphs": {
                 "dashboard_graph_style",
                 "dashboard_range_lines",
+                "dashboard_graph_stats",
             },
             "safety": {"graph_ranges"},
         }
@@ -2023,7 +2041,7 @@ class DashboardTests(unittest.TestCase):
         seneye = dashboard_mod.build_dashboard_config(
             "seneye", "entry-1", devices
         )
-        cards = seneye["views"][0]["cards"]
+        cards = view_cards(seneye["views"][0])
         # 9 readings + the honest spectrum note card (no
         # spectrum entities in this device dict: the section
         # says why instead of silently vanishing).
@@ -2051,7 +2069,7 @@ class DashboardTests(unittest.TestCase):
         compact = dashboard_mod.build_dashboard_config(
             "compact", "entry-1", devices
         )
-        grid = compact["views"][0]["cards"][0]
+        grid = view_cards(compact["views"][0])[0]
         self.assertEqual(grid["type"], "grid")
         self.assertEqual(len(grid["cards"]), 9)
         self.assertTrue(all(c["type"] == "tile" for c in grid["cards"]))
@@ -2064,7 +2082,7 @@ class DashboardTests(unittest.TestCase):
             ["Reef 6 Foot water", "Reef 6 Foot light"],
         )
         types_seen = {
-            c["type"] for v in grouped["views"] for c in v["cards"]
+            c["type"] for v in grouped["views"] for c in view_cards(v)
         }
         self.assertEqual(
             types_seen,
@@ -2088,7 +2106,7 @@ class DashboardTests(unittest.TestCase):
                 "dashboard_big_spectrum": "off",
             }),
         )
-        cards = config["views"][0]["cards"]
+        cards = view_cards(config["views"][0])
         card = cards[0]
         self.assertEqual(card["type"], "custom:seneye-card")
         self.assertEqual(card["name"], "Reef 6 Foot")
@@ -2141,7 +2159,7 @@ class DashboardTests(unittest.TestCase):
         config = dashboard_mod.build_dashboard_config(
             "card", "entry-1", devices, settings
         )
-        cards = config["views"][0]["cards"]
+        cards = view_cards(config["views"][0])
         card = cards[0]
         self.assertFalse(card["show_alert"])
         self.assertEqual(
@@ -2180,7 +2198,7 @@ class DashboardTests(unittest.TestCase):
                 "dashboard_big_spectrum": "off",
             }),
         )
-        card = config["views"][0]["cards"][0]
+        card = view_cards(config["views"][0])[0]
         self.assertEqual(card["language"], "en")
         self.assertEqual(card["theme"], "dark")
         self.assertNotIn("preset", card)
@@ -2218,7 +2236,7 @@ class DashboardTests(unittest.TestCase):
                 "dashboard_big_spectrum": "off",
             }),
         )
-        card = config["views"][0]["cards"][0]
+        card = view_cards(config["views"][0])[0]
         self.assertEqual(card["accent"], "#ff0080")
         self.assertEqual(card["theme"], "light")
         self.assertEqual(card["preset"], "pond")
@@ -2244,7 +2262,7 @@ class DashboardTests(unittest.TestCase):
             }),
         )
         self.assertEqual(
-            config["views"][0]["cards"][0]["readings"], []
+            view_cards(config["views"][0])[0]["readings"], []
         )
         # Corrupt appearance options fall back to defaults.
         settings = dashboard_mod.DashboardSettings.from_options({
@@ -2278,7 +2296,7 @@ class DashboardTests(unittest.TestCase):
                 form, "entry-1", devices,
                 dashboard_mod.DashboardSettings.from_options(options),
             )
-            cards = config["views"][0]["cards"]
+            cards = view_cards(config["views"][0])
             custom = [
                 c for c in cards if c["type"].startswith("custom:")
             ]
@@ -2420,7 +2438,7 @@ class DashboardTests(unittest.TestCase):
             "Reef", "reef", "Seneye Reef", "3", all_keys)
         config = dashboard_mod.build_dashboard_config(
             "card", "entry-1", [reef], settings)
-        card = config["views"][0]["cards"][0]
+        card = view_cards(config["views"][0])[0]
         self.assertEqual(card["model"], "reef")
         self.assertNotIn("light", card["entities"])
         self.assertIn("par", card["entities"])
@@ -2429,7 +2447,7 @@ class DashboardTests(unittest.TestCase):
             ["temperature", "par", "lux", "kelvin"])
         panel = [
             c.get("reading")
-            for c in config["views"][0]["cards"][1:]
+            for c in view_cards(config["views"][0])[1:]
         ]
         self.assertNotIn("light", panel)
         self.assertIn("par", panel)
@@ -2438,7 +2456,7 @@ class DashboardTests(unittest.TestCase):
             "Home", "home", "Seneye Home", "1", all_keys)
         config = dashboard_mod.build_dashboard_config(
             "card", "entry-1", [home], settings)
-        card = config["views"][0]["cards"][0]
+        card = view_cards(config["views"][0])[0]
         self.assertEqual(card["model"], "home")
         self.assertNotIn("par", card["entities"])
         self.assertIn("light", card["entities"])
@@ -2448,7 +2466,7 @@ class DashboardTests(unittest.TestCase):
             ["temperature", "light", "lux", "kelvin"])
         panel = [
             c.get("reading")
-            for c in config["views"][0]["cards"][1:]
+            for c in view_cards(config["views"][0])[1:]
         ]
         self.assertNotIn("par", panel)
         self.assertIn("light", panel)
@@ -2470,7 +2488,7 @@ class DashboardTests(unittest.TestCase):
         )
         config = dashboard_mod.build_dashboard_config(
             "card", "entry-1", [bare_home], compact_settings)
-        card = config["views"][0]["cards"][0]
+        card = view_cards(config["views"][0])[0]
         self.assertEqual(card["type"], "custom:seneye-compact-card")
         self.assertEqual(
             card["readings"], ["temperature", "light"])
@@ -2489,8 +2507,8 @@ class DashboardTests(unittest.TestCase):
             manifest["dependencies"], ["frontend", "http"]
         )
         self.assertEqual(manifest["after_dependencies"], ["lovelace"])
-        self.assertEqual(manifest["version"], "0.5.25")
-        self.assertEqual(const.VERSION, "0.5.25")
+        self.assertEqual(manifest["version"], "0.5.26")
+        self.assertEqual(const.VERSION, "0.5.26")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -2536,7 +2554,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.25",
+            "/seneye-card/seneye-card.js?v=0.5.26",
         )
 
         registered = []
@@ -2589,13 +2607,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(registered[0].url_path, "/seneye-card")
         self.assertTrue(registered[0].path.endswith("frontend"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.25"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.26"]
         )
         # Lovelace module resource created for dashboards.
         self.assertEqual(
             resources.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.25"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.26"}],
         )
         # Second call: static path once per run, no duplicate
         # resource (extra-JS stub appends; real HA dedupes).
@@ -2621,11 +2639,11 @@ class DashboardTests(unittest.TestCase):
             {"id": "c", "res_type": "module",
              "url": "/hacsfiles/other/other.js"},
             {"id": "d", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.25"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.26"},
             {"id": "e", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.25"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.26"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.25"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.26"},
             {"id": "g", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=custom"},
         ])
@@ -2648,7 +2666,7 @@ class DashboardTests(unittest.TestCase):
             {"id": "a", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=0.5.1"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.25"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.26"},
         ])
         hass2b.data["lovelace"] = _Lovelace(different)
         self.assertTrue(
@@ -2658,7 +2676,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             different.updated,
             [("a", {"res_type": "module",
-                    "url": "/seneye-card/seneye-card.js?v=0.5.25"})],
+                    "url": "/seneye-card/seneye-card.js?v=0.5.26"})],
         )
         self.assertEqual(different.deleted, [])
 
@@ -2870,7 +2888,7 @@ class DashboardTests(unittest.TestCase):
             conditionals = [
                 card
                 for view in default["views"]
-                for card in view["cards"]
+                for card in view_cards(view)
                 if card["type"] == "conditional"
             ]
             self.assertEqual(len(conditionals), 2, form)
@@ -2890,7 +2908,7 @@ class DashboardTests(unittest.TestCase):
             graphs = [
                 card
                 for view in config["views"]
-                for card in view["cards"]
+                for card in view_cards(view)
                 for card in (
                     card["cards"]
                     if card["type"] == "vertical-stack"
@@ -2910,7 +2928,7 @@ class DashboardTests(unittest.TestCase):
         stats = [
             card
             for view in grouped["views"]
-            for card in view["cards"]
+            for card in view_cards(view)
             if card["type"] == "statistics-graph"
         ]
         self.assertTrue(all(c["days_to_show"] == 7 for c in stats))
@@ -2941,10 +2959,10 @@ class DashboardTests(unittest.TestCase):
             self._settings(dashboard_cards=[]),
         )
         self.assertEqual(
-            [len(v["cards"]) for v in config["views"]], [1, 1]
+            [len(view_cards(v)) for v in config["views"]], [1, 1]
         )
         self.assertTrue(all(
-            v["cards"][0]["type"] == "conditional"
+            view_cards(v)[0]["type"] == "conditional"
             for v in config["views"]
         ))
         config = dashboard_mod.build_dashboard_config(
@@ -2954,7 +2972,7 @@ class DashboardTests(unittest.TestCase):
             ),
         )
         self.assertEqual(
-            [len(v["cards"]) for v in config["views"]], [0, 0]
+            [len(view_cards(v)) for v in config["views"]], [0, 0]
         )
         self.assertEqual(const.validate_dashboard_cards([]), ())
         self.assertEqual(
@@ -2970,9 +2988,9 @@ class DashboardTests(unittest.TestCase):
         )
         # Banner always on top; the ordered blocks follow it.
         self.assertEqual(
-            water["views"][0]["cards"][0]["type"], "conditional"
+            view_cards(water["views"][0])[0]["type"], "conditional"
         )
-        first = water["views"][0]["cards"][1]
+        first = view_cards(water["views"][0])[1]
         self.assertIn(
             "reef_temperature", str(first)
         )
@@ -2981,10 +2999,10 @@ class DashboardTests(unittest.TestCase):
             self._settings(dashboard_card_order="light"),
         )
         self.assertEqual(
-            light["views"][0]["cards"][0]["type"], "conditional"
+            view_cards(light["views"][0])[0]["type"], "conditional"
         )
         self.assertEqual(
-            light["views"][0]["cards"][1]["type"], "picture-entity"
+            view_cards(light["views"][0])[1]["type"], "picture-entity"
         )
         grouped = dashboard_mod.build_dashboard_config(
             "grouped", "entry-1", devices,
@@ -2996,9 +3014,9 @@ class DashboardTests(unittest.TestCase):
             self._settings(dashboard_card_order="light"),
         )
         self.assertEqual(
-            compact["views"][0]["cards"][0]["type"], "conditional"
+            view_cards(compact["views"][0])[0]["type"], "conditional"
         )
-        grid = compact["views"][0]["cards"][1]
+        grid = view_cards(compact["views"][0])[1]
         self.assertEqual(grid["title"], "Light")
         self.assertTrue(
             all("lux" in c["entity"] or "par" in c["entity"]
@@ -3016,7 +3034,7 @@ class DashboardTests(unittest.TestCase):
             graphs = [
                 card
                 for view in config["views"]
-                for card in view["cards"]
+                for card in view_cards(view)
                 if card["type"] == "history-graph"
             ]
             self.assertTrue(graphs, form)
@@ -3024,7 +3042,7 @@ class DashboardTests(unittest.TestCase):
             stacks = [
                 card
                 for view in config["views"]
-                for card in view["cards"]
+                for card in view_cards(view)
                 if card["type"] == "vertical-stack"
             ]
             self.assertEqual(stacks, [], form)
@@ -3042,7 +3060,7 @@ class DashboardTests(unittest.TestCase):
         graphs = [
             card
             for view in none["views"]
-            for card in view["cards"]
+            for card in view_cards(view)
             for card in (
                 card["cards"]
                 if card["type"] == "vertical-stack"
@@ -3104,7 +3122,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(data["dashboard_range_lines"], "all")
 
     def _cards(self, config, view=0):
-        return config["views"][view]["cards"]
+        return view_cards(config["views"][view])
 
     def test_dashboard_alert_banner(self):
         devices = self._full_devices()
@@ -3391,7 +3409,7 @@ class DashboardTests(unittest.TestCase):
         stats = [
             c
             for view in grouped["views"][:2]
-            for c in view["cards"]
+            for c in view_cards(view)
             if c["type"] == "statistics-graph"
         ]
         self.assertTrue(stats)
@@ -3414,11 +3432,11 @@ class DashboardTests(unittest.TestCase):
         )
         compare = config["views"][-1]
         self.assertEqual(
-            [c["title"] for c in compare["cards"]],
+            [c["title"] for c in view_cards(compare)],
             ["Temperature compare", "pH compare"],
         )
         self.assertEqual(
-            [e["name"] for e in compare["cards"][0]["entities"]],
+            [e["name"] for e in view_cards(compare)[0]["entities"]],
             ["Reef 6 Foot", "Home"],
         )
         # Single tank: no-op. Default off: no compare view.
@@ -3445,7 +3463,7 @@ class DashboardTests(unittest.TestCase):
             stacks = [
                 c
                 for view in config["views"]
-                for c in view["cards"]
+                for c in view_cards(view)
                 if c["type"] == "vertical-stack"
                 and any(
                     sub["type"] == "horizontal-stack"
@@ -3486,7 +3504,10 @@ class DashboardTests(unittest.TestCase):
         # bars in-card; no duplicate picture or RGB history
         # below. Big spectrum opts into the extra picture +
         # RGB history presentation, one spectrum only (PAR
-        # preferred; the Lux copy is not drawn again).
+        # preferred; the Lux copy is not drawn again) — but
+        # only with the graph style off: the panel/single
+        # graph cards replace that extra on shipped-card
+        # forms (v0.5.26), even with the toggle on.
         devices = self._full_devices()[:1]
         entities = devices[0]["entities"]
         for key in dashboard_mod.LUX_SPECTRUM_KEYS:
@@ -3498,7 +3519,7 @@ class DashboardTests(unittest.TestCase):
                 form, "entry-1", devices,
                 self._settings(dashboard_form=form),
             )
-            cards = config["views"][0]["cards"]
+            cards = view_cards(config["views"][0])
             self.assertEqual(
                 [c for c in cards
                  if c["type"] == "picture-entity"], [], form)
@@ -3515,15 +3536,33 @@ class DashboardTests(unittest.TestCase):
                 "light_red" in c["entities"]
                 and "lux_light_red" in c["entities"]
                 for c in custom), form)
-            # Big spectrum: extra presentation once, for the
-            # primary spectrum only — no duplicate Lux graph.
+            # Big spectrum on beside the default panel: the
+            # panel replaces the extra, so no picture card
+            # and no RGB history title beside it.
             config = dashboard_mod.build_dashboard_config(
                 form, "entry-1", devices,
                 self._settings(
                     dashboard_form=form,
                     dashboard_big_spectrum="on"),
             )
-            cards = config["views"][0]["cards"]
+            cards = view_cards(config["views"][0])
+            self.assertEqual(
+                [c for c in cards
+                 if c["type"] == "picture-entity"], [], form)
+            self.assertNotIn(
+                "image.reef_spectrum_curve", str(cards), form)
+            self.assertNotIn("RAW Spectrum RGB", str(cards), form)
+            # Graph style off brings the extra back: extra
+            # presentation once, for the primary spectrum
+            # only — no duplicate Lux graph.
+            config = dashboard_mod.build_dashboard_config(
+                form, "entry-1", devices,
+                self._settings(
+                    dashboard_form=form,
+                    dashboard_graph_style="off",
+                    dashboard_big_spectrum="on"),
+            )
+            cards = view_cards(config["views"][0])
             text = str(cards)
             self.assertEqual(
                 text.count("image.reef_spectrum_curve"), 1)
@@ -3608,11 +3647,15 @@ class DashboardTests(unittest.TestCase):
         )
 
     def test_sync_gauges_use_tweaked_range_values(self):
+        # Graph style off: on the default card form the
+        # panel replaces the gauge extra (v0.5.26), so the
+        # gauges themselves are exercised graph-off.
         dashboards = {}
         collection = _FakeCollection(dashboards)
         hass = self._hass_with_lovelace(dashboards, collection)
         entry = FakeEntry(options={
             "dashboard_gauges": "on",
+            "dashboard_graph_style": "off",
             "graph_ranges": "reef",
             "graph_ranges_confirmed": True,
         })
@@ -3623,7 +3666,7 @@ class DashboardTests(unittest.TestCase):
         )))
         saved = dashboards["seneye-entry-1"].config
         gauges = [
-            c for c in saved["views"][0]["cards"]
+            c for c in view_cards(saved["views"][0])
             if c["type"] == "gauge"
             and "Slide countdown" not in str(c.get("name"))
         ]
@@ -3946,7 +3989,7 @@ class DashboardTests(unittest.TestCase):
                 walk(nested)
 
         for view in config["views"]:
-            for card in view["cards"]:
+            for card in view_cards(view):
                 walk(card)
         return cards
 
@@ -4106,7 +4149,7 @@ class DashboardTests(unittest.TestCase):
         ]
         self.assertEqual(len(compare), 1)
         self.assertEqual(
-            [c["title"] for c in compare[0]["cards"]],
+            [c["title"] for c in view_cards(compare[0])],
             ["pH compare"])
         config = dashboard_mod.build_dashboard_config(
             "seneye", "entry-1", devices,
@@ -4199,7 +4242,9 @@ class DashboardTests(unittest.TestCase):
         ):
             self.assertNotIn(key, compact["entities"])
         # Compact layout full card: no spectrum in-card or
-        # below by default; Big spectrum opts back in.
+        # below by default; Big spectrum opts back in only
+        # with the graph style off — the default panel
+        # replaces that extra (v0.5.26).
         config = dashboard_mod.build_dashboard_config(
             "card", "entry-1", devices,
             self._settings(
@@ -4221,6 +4266,17 @@ class DashboardTests(unittest.TestCase):
             self._settings(
                 dashboard_form="card",
                 dashboard_layout="compact",
+                dashboard_big_spectrum="on"),
+        )
+        # Panel present: big-spectrum extra suppressed.
+        self.assertNotIn(
+            "RAW Spectrum RGB", str(self._all_cards(config)))
+        config = dashboard_mod.build_dashboard_config(
+            "card", "entry-1", devices,
+            self._settings(
+                dashboard_form="card",
+                dashboard_layout="compact",
+                dashboard_graph_style="off",
                 dashboard_big_spectrum="on"),
         )
         self.assertIn(
@@ -5189,7 +5245,7 @@ class GraphRangeTests(unittest.TestCase):
             )
             graphs = []
             for view in config["views"]:
-                for card in view["cards"]:
+                for card in view_cards(view):
                     if card["type"] == "history-graph":
                         graphs.append(card)
                     elif card["type"] == "vertical-stack":
@@ -5545,19 +5601,19 @@ class SpectrumTests(unittest.TestCase):
                 {"dashboard_big_spectrum": "on"}
             ),
         )
-        types = [c["type"] for c in config["views"][0]["cards"]]
+        types = [c["type"] for c in view_cards(config["views"][0])]
         # Status, then big-spectrum stack (curve picture +
         # B/G/R tiles, opt-in since v0.5.20) near the top,
         # then the RGB history once, then reading graphs.
         self.assertEqual(
             types[:2], ["entities", "vertical-stack"]
         )
-        stack = config["views"][0]["cards"][1]
+        stack = view_cards(config["views"][0])[1]
         self.assertEqual(
             stack["cards"][0]["type"], "picture-entity"
         )
         titles = [
-            c.get("title") for c in config["views"][0]["cards"]
+            c.get("title") for c in view_cards(config["views"][0])
         ]
         self.assertEqual(titles.count("RAW Spectrum RGB"), 1)
 
@@ -5821,7 +5877,7 @@ class SpectrumTests(unittest.TestCase):
                 "spectrum_source": "lux",
             }],
         )
-        text = str(config["views"][0]["cards"])
+        text = str(view_cards(config["views"][0]))
         self.assertIn("RAW Spectrum (Lux)", text)
         self.assertNotIn("RAW Spectrum (PAR)", text)
         self.assertNotIn("lux_spectrum_curve", text)
@@ -6038,7 +6094,7 @@ class SpectrumTests(unittest.TestCase):
             [{"name": "Reef", "entities": entities,
               "spectrum_source": "par"}], big,
         )
-        cards = config["views"][0]["cards"]
+        cards = view_cards(config["views"][0])
         titles = [
             c.get("title") or c.get("name") for c in cards
         ]
@@ -6078,7 +6134,7 @@ class SpectrumTests(unittest.TestCase):
             "seneye", "entry-1",
             [{"name": "Reef", "entities": lux_only}], big,
         )
-        cards = config["views"][0]["cards"]
+        cards = view_cards(config["views"][0])
         titles = [
             c.get("title") or c.get("name") for c in cards
         ]
@@ -6100,7 +6156,7 @@ class SpectrumTests(unittest.TestCase):
             [{"name": "Reef", "entities": entities}], settings,
         )
         self.assertNotIn(
-            "lux_spectrum", str(config["views"][0]["cards"])
+            "lux_spectrum", str(view_cards(config["views"][0]))
         )
 
     def test_dashboard_spectrum_cards(self):
@@ -6127,7 +6183,7 @@ class SpectrumTests(unittest.TestCase):
             cards = [
                 card
                 for view in config["views"]
-                for card in view["cards"]
+                for card in view_cards(view)
             ]
             picture = [
                 sub
@@ -6162,10 +6218,10 @@ class SpectrumTests(unittest.TestCase):
         config = dashboard_mod.build_dashboard_config(
             "seneye", "entry-1", plain
         )
-        self.assertEqual(len(config["views"][0]["cards"]), 10)
+        self.assertEqual(len(view_cards(config["views"][0])), 10)
         self.assertIn(
             "No spectrum data yet",
-            str(config["views"][0]["cards"]),
+            str(view_cards(config["views"][0])),
         )
 
 

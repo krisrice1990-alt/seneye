@@ -330,7 +330,12 @@ class WordingAndReadmeTests(unittest.TestCase):
         self.assertIn("not per tank", README)
         self.assertIn("unknown maintenance never", README)
         self.assertIn("Stored limits are canonical", README)
+        # Maintenance ends: unknown, not unavailable, when
+        # off/unreported (v0.5.26); switch/active tell apart.
         self.assertIn(
+            "unknown (not unavailable) while it is off",
+            README)
+        self.assertNotIn(
             "unavailable while Seneye reports no "
             "maintenance state", README)
         # New show/hide documented with YAML keys.
@@ -348,16 +353,16 @@ class WordingAndReadmeTests(unittest.TestCase):
     def test_version_everywhere(self):
         manifest = json.loads(
             (COMPONENT / "manifest.json").read_text())
-        self.assertEqual(manifest["version"], "0.5.25")
+        self.assertEqual(manifest["version"], "0.5.26")
         self.assertIn(
-            'VERSION = "0.5.25"',
+            'VERSION = "0.5.26"',
             (COMPONENT / "const.py").read_text())
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.25"',
+            'SENEYE_CARD_VERSION = "0.5.26"',
             CARD_JS.read_text(encoding="utf-8"))
-        self.assertIn("Seneye cards v0.5.25", README)
-        self.assertIn("seneye/v0.5.25/blueprints", README)
-        self.assertIn("seneye%2Fv0.5.25%2Fblueprints", README)
+        self.assertIn("Seneye cards v0.5.26", README)
+        self.assertIn("seneye/v0.5.26/blueprints", README)
+        self.assertIn("seneye%2Fv0.5.26%2Fblueprints", README)
         self.assertNotIn("0.5.23", README)
 
 

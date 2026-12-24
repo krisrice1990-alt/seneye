@@ -19,6 +19,8 @@ import unittest
 
 import test_ha_wiring as wiring
 
+view_cards = wiring.view_cards
+
 config_flow = wiring.config_flow
 const = wiring.const
 dashboard_mod = wiring.dashboard_mod
@@ -867,7 +869,7 @@ class TankScopingTests(unittest.TestCase):
             "card", "entry-1", [_device("1", "reef")],
             _settings(),
         )
-        cards = config["views"][0]["cards"]
+        cards = view_cards(config["views"][0])
         custom = [c for c in cards
                   if str(c.get("type", "")).startswith("custom:")]
         self.assertTrue(custom)

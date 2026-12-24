@@ -63,6 +63,13 @@
  *                               still judge. The generated
  *                               dashboard sets it from the
  *                               range-lines pick)
+ *   show_stats: false          (Min / Max / Avg under the
+ *                               history graph for the
+ *                               displayed 24h/7d period,
+ *                               default off; RAW RGB shows
+ *                               one line per channel, the
+ *                               current-only RAW Spectrum
+ *                               curve has no period stats)
  *   Generic readings (keys Seneye reports that this card
  *   does not know) in the entity map render as plain tiles
  *   named from the key, no unit invented.
@@ -93,11 +100,13 @@
  *                                     teal, or a chosen preset
  *                                     colour; "theme" follows
  *                                     the HA theme live — its
- *                                     primary colour for the
- *                                     top border, chips and
- *                                     buttons, its border/
- *                                     divider colours for card
- *                                     and tile borders. A
+ *                                     primary colour only on
+ *                                     selected buttons/chips/
+ *                                     toggles, its card border
+ *                                     colour for the card, top
+ *                                     and graph borders and
+ *                                     dividers, neutral theme
+ *                                     surfaces elsewhere. A
  *                                     brand-new hand-made card
  *                                     starts on "theme"; saved
  *                                     cards keep their look)
@@ -356,7 +365,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.25";
+const SENEYE_CARD_VERSION = "0.5.26";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -762,7 +771,7 @@ const I18N = {
     heater_alarm: "Heater alarm",
     hide_header: "Hide header", hide_top_border: "Hide top border", hide_buttons: "Hide buttons", parameter: "Parameter",
     heat: "Heat", heat_cool: "Heat/cool", auto: "Auto", pause: "Pause", turn_heater_off: "Turn heater off?", confirm: "Confirm", cancel: "Cancel", decrease_target: "Decrease heater target", increase_target: "Increase heater target",
-    graph_buttons_shown: "Graph buttons shown", hide_chip_row: "Hide graph buttons", all_graph_hidden: "All graph readings are hidden — tick one in the card editor.", accent_theme: "Use HA theme" },
+    graph_buttons_shown: "Graph buttons shown", hide_chip_row: "Hide graph buttons", all_graph_hidden: "All graph readings are hidden — tick one in the card editor.", show_stats: "Show min, max and average", accent_theme: "Use HA theme" },
   es: { unknown: "desconocido", unavailable: "no disponible", light_spectrum: "RAW Spectrum", no_spectrum_data: "Aún no hay datos de espectro", temperature: "Temperatura", nh3: "Amoníaco NH3",
     nh4: "Amonio NH4", o2: "Oxígeno O2", light: "Luz",
     reef: "Arrecife", freshwater: "Agua dulce", pond: "Estanque",
@@ -787,7 +796,7 @@ const I18N = {
     heater_alarm: "Alarma del calentador",
     hide_header: "Ocultar encabezado", hide_top_border: "Ocultar borde superior", hide_buttons: "Ocultar botones", parameter: "Parámetro",
     heat: "Calentar", heat_cool: "Calentar/enfriar", auto: "Automático", pause: "Pausar", turn_heater_off: "¿Apagar el calentador?", confirm: "Confirmar", cancel: "Cancelar", decrease_target: "Reducir objetivo del calentador", increase_target: "Aumentar objetivo del calentador",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Botones del gráfico visibles", hide_chip_row: "Ocultar botones del gráfico", all_graph_hidden: "Todas las lecturas del gráfico están ocultas: marca una en el editor de la tarjeta.", accent_theme: "Usar tema de HA" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Botones del gráfico visibles", hide_chip_row: "Ocultar botones del gráfico", all_graph_hidden: "Todas las lecturas del gráfico están ocultas: marca una en el editor de la tarjeta.", show_stats: "Mostrar mínimo, máximo y promedio", accent_theme: "Usar tema de HA" },
   fr: { unknown: "inconnu", unavailable: "indisponible", light_spectrum: "RAW Spectrum", no_spectrum_data: "Pas encore de données de spectre", temperature: "Température", nh3: "Ammoniac NH3",
     nh4: "Ammonium NH4", o2: "Oxygène O2", light: "Lumière",
     reef: "Récifal", freshwater: "Eau douce", pond: "Bassin",
@@ -812,7 +821,7 @@ const I18N = {
     heater_alarm: "Alarme du chauffage",
     hide_header: "Masquer l'en-tête", hide_top_border: "Masquer la bordure supérieure", hide_buttons: "Masquer les boutons", parameter: "Paramètre",
     heat: "Chauffer", heat_cool: "Chauffer/refroidir", auto: "Auto", pause: "Pause", turn_heater_off: "Arrêter le chauffage ?", confirm: "Confirmer", cancel: "Annuler", decrease_target: "Diminuer la consigne du chauffage", increase_target: "Augmenter la consigne du chauffage",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Boutons du graphique affichés", hide_chip_row: "Masquer les boutons du graphique", all_graph_hidden: "Toutes les mesures du graphique sont masquées — cochez-en une dans l'éditeur de la carte.", accent_theme: "Utiliser le thème HA" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Boutons du graphique affichés", hide_chip_row: "Masquer les boutons du graphique", all_graph_hidden: "Toutes les mesures du graphique sont masquées — cochez-en une dans l'éditeur de la carte.", show_stats: "Afficher le minimum, le maximum et la moyenne", accent_theme: "Utiliser le thème HA" },
   de: { unknown: "unbekannt", unavailable: "nicht verfügbar", light_spectrum: "RAW Spectrum", no_spectrum_data: "Noch keine Spektrumdaten", temperature: "Temperatur", nh3: "Ammoniak NH3",
     nh4: "Ammonium NH4", o2: "Sauerstoff O2", light: "Licht",
     reef: "Riff", freshwater: "Süßwasser", pond: "Teich",
@@ -838,7 +847,7 @@ const I18N = {
     heater_alarm: "Heizungsalarm",
     hide_header: "Kopfzeile ausblenden", hide_top_border: "Oberer Rand ausblenden", hide_buttons: "Schaltflächen ausblenden", parameter: "Parameter",
     heat: "Heizen", heat_cool: "Heizen/Kühlen", auto: "Auto", pause: "Pausieren", turn_heater_off: "Heizung ausschalten?", confirm: "Bestätigen", cancel: "Abbrechen", decrease_target: "Heizungsziel senken", increase_target: "Heizungsziel erhöhen",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Sichtbare Diagrammschaltflächen", hide_chip_row: "Diagrammschaltflächen ausblenden", all_graph_hidden: "Alle Diagrammmesswerte sind ausgeblendet – aktivieren Sie einen im Karten-Editor.", accent_theme: "HA-Design verwenden" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Sichtbare Diagrammschaltflächen", hide_chip_row: "Diagrammschaltflächen ausblenden", all_graph_hidden: "Alle Diagrammmesswerte sind ausgeblendet – aktivieren Sie einen im Karten-Editor.", show_stats: "Minimum, Maximum und Durchschnitt anzeigen", accent_theme: "HA-Design verwenden" },
   it: { unknown: "sconosciuto", unavailable: "non disponibile", light_spectrum: "RAW Spectrum", no_spectrum_data: "Nessun dato spettrale ancora", temperature: "Temperatura", nh3: "Ammoniaca NH3",
     nh4: "Ammonio NH4", o2: "Ossigeno O2", light: "Luce",
     reef: "Barriera", freshwater: "Acqua dolce", pond: "Laghetto",
@@ -864,7 +873,7 @@ const I18N = {
     heater_alarm: "Allarme riscaldatore",
     hide_header: "Nascondi intestazione", hide_top_border: "Nascondi bordo superiore", hide_buttons: "Nascondi pulsanti", parameter: "Parametro",
     heat: "Riscalda", heat_cool: "Riscalda/raffredda", auto: "Auto", pause: "Pausa", turn_heater_off: "Spegnere il riscaldatore?", confirm: "Conferma", cancel: "Annulla", decrease_target: "Riduci obiettivo riscaldatore", increase_target: "Aumenta obiettivo riscaldatore",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Pulsanti del grafico mostrati", hide_chip_row: "Nascondi pulsanti del grafico", all_graph_hidden: "Tutte le letture del grafico sono nascoste: selezionane una nell'editor della scheda.", accent_theme: "Usa tema HA" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Pulsanti del grafico mostrati", hide_chip_row: "Nascondi pulsanti del grafico", all_graph_hidden: "Tutte le letture del grafico sono nascoste: selezionane una nell'editor della scheda.", show_stats: "Mostra minimo, massimo e media", accent_theme: "Usa tema HA" },
   pt: { unknown: "desconhecido", unavailable: "indisponível", light_spectrum: "RAW Spectrum", no_spectrum_data: "Ainda sem dados de espectro", temperature: "Temperatura", nh3: "Amônia NH3",
     nh4: "Amônio NH4", o2: "Oxigênio O2", light: "Luz",
     reef: "Recife", freshwater: "Água doce", pond: "Lago",
@@ -889,7 +898,7 @@ const I18N = {
     heater_alarm: "Alarme do aquecedor",
     hide_header: "Ocultar cabeçalho", hide_top_border: "Ocultar borda superior", hide_buttons: "Ocultar botões", parameter: "Parâmetro",
     heat: "Aquecer", heat_cool: "Aquecer/resfriar", auto: "Automático", pause: "Pausar", turn_heater_off: "Desligar o aquecedor?", confirm: "Confirmar", cancel: "Cancelar", decrease_target: "Diminuir alvo do aquecedor", increase_target: "Aumentar alvo do aquecedor",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Botões do gráfico mostrados", hide_chip_row: "Ocultar botões do gráfico", all_graph_hidden: "Todas as leituras do gráfico estão ocultas — marque uma no editor do cartão.", accent_theme: "Usar tema do HA" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Botões do gráfico mostrados", hide_chip_row: "Ocultar botões do gráfico", all_graph_hidden: "Todas as leituras do gráfico estão ocultas — marque uma no editor do cartão.", show_stats: "Mostrar mínimo, máximo e média", accent_theme: "Usar tema do HA" },
   nl: { unknown: "onbekend", unavailable: "niet beschikbaar", light_spectrum: "RAW Spectrum", no_spectrum_data: "Nog geen spectrumgegevens", temperature: "Temperatuur", nh3: "Ammoniak NH3",
     nh4: "Ammonium NH4", o2: "Zuurstof O2", light: "Licht",
     reef: "Rif", freshwater: "Zoetwater", pond: "Vijver",
@@ -914,7 +923,7 @@ const I18N = {
     heater_alarm: "Verwarmeralarm",
     hide_header: "Koptekst verbergen", hide_top_border: "Bovenrand verbergen", hide_buttons: "Knoppen verbergen", parameter: "Parameter",
     heat: "Verwarmen", heat_cool: "Verwarmen/koelen", auto: "Auto", pause: "Pauzeren", turn_heater_off: "Verwarmer uitschakelen?", confirm: "Bevestigen", cancel: "Annuleren", decrease_target: "Verwarmerdoel verlagen", increase_target: "Verwarmerdoel verhogen",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Getoonde grafiekknoppen", hide_chip_row: "Grafiekknoppen verbergen", all_graph_hidden: "Alle grafiekmetingen zijn verborgen — vink er een aan in de kaarteditor.", accent_theme: "HA-thema gebruiken" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Getoonde grafiekknoppen", hide_chip_row: "Grafiekknoppen verbergen", all_graph_hidden: "Alle grafiekmetingen zijn verborgen — vink er een aan in de kaarteditor.", show_stats: "Minimum, maximum en gemiddelde tonen", accent_theme: "HA-thema gebruiken" },
   pl: { unknown: "nieznane", unavailable: "niedostępne", light_spectrum: "RAW Spectrum", no_spectrum_data: "Brak danych widma", temperature: "Temperatura", nh3: "Amoniak NH3",
     nh4: "Amon NH4", o2: "Tlen O2", light: "Światło",
     reef: "Rafa", freshwater: "Słodkowodne", pond: "Staw",
@@ -940,7 +949,7 @@ const I18N = {
     heater_alarm: "Alarm grzałki",
     hide_header: "Ukryj nagłówek", hide_top_border: "Ukryj górną ramkę", hide_buttons: "Ukryj przyciski", parameter: "Parametr",
     heat: "Grzej", heat_cool: "Grzanie/chłodzenie", auto: "Auto", pause: "Wstrzymaj", turn_heater_off: "Wyłączyć grzałkę?", confirm: "Potwierdź", cancel: "Anuluj", decrease_target: "Zmniejsz cel grzałki", increase_target: "Zwiększ cel grzałki",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Pokazane przyciski wykresu", hide_chip_row: "Ukryj przyciski wykresu", all_graph_hidden: "Wszystkie odczyty wykresu są ukryte — zaznacz jeden w edytorze karty.", accent_theme: "Użyj motywu HA" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Pokazane przyciski wykresu", hide_chip_row: "Ukryj przyciski wykresu", all_graph_hidden: "Wszystkie odczyty wykresu są ukryte — zaznacz jeden w edytorze karty.", show_stats: "Pokaż minimum, maksimum i średnią", accent_theme: "Użyj motywu HA" },
   ja: { unknown: "不明", unavailable: "利用不可", light_spectrum: "RAW Spectrum", no_spectrum_data: "スペクトルデータはまだありません", temperature: "水温", nh3: "アンモニア NH3",
     nh4: "アンモニウム NH4", o2: "酸素 O2", light: "ライト",
     reef: "リーフ", freshwater: "淡水", pond: "池",
@@ -965,7 +974,7 @@ const I18N = {
     heater_alarm: "ヒーターアラーム",
     hide_header: "ヘッダーを隠す", hide_top_border: "上部ボーダーを隠す", hide_buttons: "ボタンを隠す", parameter: "パラメーター",
     heat: "暖房", heat_cool: "暖房/冷房", auto: "自動", pause: "一時停止", turn_heater_off: "ヒーターをオフにしますか？", confirm: "確認", cancel: "キャンセル", decrease_target: "ヒーター目標を下げる", increase_target: "ヒーター目標を上げる",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "表示するグラフボタン", hide_chip_row: "グラフボタンを隠す", all_graph_hidden: "すべてのグラフ測定値が非表示です。カードエディターで1つ選択してください。", accent_theme: "HAテーマを使う" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "表示するグラフボタン", hide_chip_row: "グラフボタンを隠す", all_graph_hidden: "すべてのグラフ測定値が非表示です。カードエディターで1つ選択してください。", show_stats: "最小・最大・平均を表示", accent_theme: "HAテーマを使う" },
   zh: { unknown: "未知", unavailable: "不可用", light_spectrum: "RAW Spectrum", no_spectrum_data: "暂无光谱数据", temperature: "温度", nh3: "氨 NH3",
     nh4: "铵 NH4", o2: "氧气 O2", light: "光照",
     reef: "珊瑚礁", freshwater: "淡水", pond: "池塘",
@@ -990,7 +999,7 @@ const I18N = {
     heater_alarm: "加热器警报",
     hide_header: "隐藏标题", hide_top_border: "隐藏顶部边框", hide_buttons: "隐藏按钮", parameter: "参数",
     heat: "加热", heat_cool: "制热/制冷", auto: "自动", pause: "暂停", turn_heater_off: "关闭加热器？", confirm: "确认", cancel: "取消", decrease_target: "降低加热器目标", increase_target: "提高加热器目标",
-    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "显示的图表按钮", hide_chip_row: "隐藏图表按钮", all_graph_hidden: "所有图表读数均已隐藏 — 请在卡片编辑器中勾选一项。", accent_theme: "使用 HA 主题" },
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "显示的图表按钮", hide_chip_row: "隐藏图表按钮", all_graph_hidden: "所有图表读数均已隐藏 — 请在卡片编辑器中勾选一项。", show_stats: "显示最小值、最大值和平均值", accent_theme: "使用 HA 主题" },
 };
 const LANGUAGES = ["auto", ...Object.keys(I18N)];
 
@@ -998,6 +1007,29 @@ function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   }[c]));
+}
+
+// Coloured R/G/B dots for the RAW/RGB chips and headers:
+// each dot carries its channel colour (never grey), in
+// the order the label beside it reads — RGB chips/headers
+// red-green-blue, RAW (curve order) blue-green-red.
+const SENEYE_RGB_COLOURS = {
+  red: "#ef5350", green: "#66bb6a", blue: "#42a5f5",
+};
+function seneyeRgbDots(order) {
+  return `<span class="rgb-dots" aria-hidden="true">` +
+    order.map((channel) =>
+      `<span class="rgb-dot" data-rgb-dot="${channel}" ` +
+      `style="background:${SENEYE_RGB_COLOURS[channel]}"></span>`
+    ).join("") + `</span>`;
+}
+// The little "i" disclaimer beside a RAW title, shared by
+// the RAW Spectrum curve and the RAW RGB header so both
+// carry the same spectrum disclaimer.
+function seneyeSpectrumInfo(disclaimer) {
+  return disclaimer
+    ? ` <span class="spectrum-info" tabindex="0" role="note" title="${esc(disclaimer)}" aria-label="${esc(disclaimer)}">i</span>`
+    : "";
 }
 
 function spectrumCaption(rgb) {
@@ -1161,11 +1193,9 @@ function spectrumCurveSvg(rgb, title, note, labels, disclaimer,
     `<line x1="${left}" y1="${py(pct)}" x2="${w - right}" y2="${py(pct)}" class="grid"/>
      <text x="${left - 4}" y="${py(pct) + 4}" class="tick" text-anchor="end">${pct}</text>`
   ).join("");
-  const info = disclaimer
-    ? ` <span class="spectrum-info" tabindex="0" role="note" title="${esc(disclaimer)}" aria-label="${esc(disclaimer)}">i</span>`
-    : "";
+  const info = seneyeSpectrumInfo(disclaimer);
   return `<figure class="spectrum-curve">
-    <figcaption>${hideTitle ? "" : esc(title)}${info}</figcaption>
+    <figcaption>${hideTitle ? "" : esc(title)}${hideTitle ? "" : seneyeRgbDots(["blue", "green", "red"])}${info}</figcaption>
     <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(title)} blue green red percentages">
       <defs><linearGradient id="seneye-spectrum-gradient" x1="${left}" y1="0" x2="${w - right}" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#7e57c2"/><stop offset="0.167" stop-color="#42a5f5"/><stop offset="0.433" stop-color="#66bb6a"/><stop offset="0.867" stop-color="#ef5350"/><stop offset="1" stop-color="#b71c1c"/></linearGradient></defs>
       ${grid}${curve}${anchors}${marks}
@@ -1271,6 +1301,7 @@ function seneyeNormalizeConfig(config) {
   }
   for (const key of ["show_alert", "show_status",
     "show_spectrum", "show_range_lines", "show_buttons",
+    "show_stats",
     "hide_header", "hide_top_border", "hide_buttons",
     "hide_chip_row"]) {
     if (key in normalized) {
@@ -1327,13 +1358,117 @@ function seneyeAxisLabel(t, windowStart, windowEnd) {
   return date.toLocaleTimeString(
     [], { hour: "2-digit", minute: "2-digit" });
 }
+// One HA history response -> [timestamp, value|null]
+// points. A reported 0 is a real reading (spectrum at 0
+// with the lights off) and stays 0; unavailable, unknown,
+// empty and non-numeric states are null gap breaks, never
+// invented zeros. Rows sharing a timestamp collapse to
+// the last one, so a same-instant pair cannot draw as a
+// vertical bar.
+function seneyeHistoryPoints(rows) {
+  const byTime = new Map();
+  for (const row of rows || []) {
+    const t = Date.parse(row?.last_changed || row?.last_updated);
+    if (!Number.isFinite(t)) continue;
+    const raw = row?.state;
+    let value = null;
+    if (typeof raw === "number" && Number.isFinite(raw)) {
+      value = raw;
+    } else if (typeof raw === "string" && raw.trim() !== "" &&
+        !["unavailable", "unknown"].includes(
+          raw.trim().toLowerCase())) {
+      const parsed = Number(raw);
+      value = Number.isFinite(parsed) ? parsed : null;
+    }
+    byTime.set(t, [t, value]);
+  }
+  return [...byTime.values()].sort((a, b) => a[0] - b[0]);
+}
+// Split history points into drawable segments. A segment
+// breaks at a null (unavailable/unknown/missing) row and
+// at a silent gap — no rows at all — longer than the gap
+// threshold, so the line never interpolates diagonally
+// across an outage as if it was measured through it. The
+// threshold follows the series' own sample spacing
+// (2.5x the median spacing, so one missed sample still
+// joins but two or more break), floored and capped by
+// the displayed period (window/96 to window/4) so a
+// chatty series does not break on a hiccup and a sparse
+// one does not join across most of the graph. Real zeros
+// are ordinary points and never break a segment.
+function seneyeHistorySegments(points, windowStart, windowEnd) {
+  const byTime = new Map();
+  for (const point of points || []) {
+    if (Number.isFinite(point?.[0])) byTime.set(point[0], point);
+  }
+  const sorted = [...byTime.values()]
+    .sort((a, b) => a[0] - b[0]);
+  const deltas = [];
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i][1] !== null && sorted[i - 1][1] !== null &&
+        sorted[i][0] > sorted[i - 1][0]) {
+      deltas.push(sorted[i][0] - sorted[i - 1][0]);
+    }
+  }
+  deltas.sort((a, b) => a - b);
+  const median = deltas.length
+    ? deltas[Math.floor((deltas.length - 1) / 2)] : null;
+  const windowMs = Number.isFinite(windowStart) &&
+      Number.isFinite(windowEnd) && windowEnd > windowStart
+    ? windowEnd - windowStart
+    : sorted.length > 1
+      ? Math.max(1, sorted[sorted.length - 1][0] - sorted[0][0])
+      : 86400000;
+  const gapMs = median === null ? windowMs / 4
+    : Math.min(windowMs / 4,
+        Math.max(windowMs / 96, median * 2.5));
+  const segments = [];
+  let segment = [];
+  for (const point of sorted) {
+    if (point[1] === null ||
+        (segment.length &&
+          point[0] - segment[segment.length - 1][0] > gapMs)) {
+      if (segment.length) segments.push(segment);
+      segment = [];
+    }
+    if (point[1] !== null) segment.push(point);
+  }
+  if (segment.length) segments.push(segment);
+  return segments;
+}
+// Min / Max / Avg of the reported points inside the
+// displayed window (nulls never count, real zeros do),
+// or null when the window holds no reported point — the
+// stats line then shows nothing rather than invented
+// values. Avg is the mean of the reported points.
+function seneyeHistoryStats(points, windowStart, windowEnd) {
+  const values = (points || [])
+    .filter(([t, v]) => v !== null && Number.isFinite(v) &&
+      (windowStart == null || t >= windowStart) &&
+      (windowEnd == null || t <= windowEnd))
+    .map(([, v]) => v);
+  if (!values.length) return null;
+  return {
+    min: Math.min(...values),
+    max: Math.max(...values),
+    avg: values.reduce((sum, v) => sum + v, 0) / values.length,
+    count: values.length,
+  };
+}
+function seneyeFormatGraphValue(v) {
+  return Math.abs(v) >= 100 ? String(Math.round(v))
+    : Math.abs(v) >= 10 ? v.toFixed(1)
+    : v.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+}
 function historySvg(points, min, max, accent,
     confirmed = true, windowStart = null, windowEnd = null,
     warning = null) {
   // Real timestamps on the axis (the actual 24h window, not
   // first/last point stretched to the edges), line segments
-  // break at unavailable/unknown gaps — never interpolated
-  // across a gap — and a single point draws as a dot.
+  // break at unavailable/unknown rows and at silent gaps
+  // past the spacing-relative threshold — never
+  // interpolated across a gap — and an isolated point
+  // draws as a dot.
   const w = 640, h = 230, left = 56, right = 14, top = 22,
     bottom = 28;
   const pw = w - left - right, ph = h - top - bottom;
@@ -1351,17 +1486,7 @@ function historySvg(points, min, max, accent,
   const px = (t) => left +
     ((t - t0) / Math.max(1, t1 - t0)) * pw;
   const py = (v) => top + ((y1 - v) / (y1 - y0)) * ph;
-  const segments = [];
-  let segment = [];
-  for (const point of points) {
-    if (point[1] === null) {
-      if (segment.length) segments.push(segment);
-      segment = [];
-    } else {
-      segment.push(point);
-    }
-  }
-  if (segment.length) segments.push(segment);
+  const segments = seneyeHistorySegments(points, t0, t1);
   // Shading is a smooth vertical gradient under the curve,
   // coloured by value against the user's limits (reporter:
   // above the limit red, below the limit dodger blue):
@@ -1404,23 +1529,27 @@ function historySvg(points, min, max, accent,
   ).join("");
   const paths = segments.map((seg) => {
     if (seg.length === 1) {
-      return `<circle cx="${px(seg[0][0])}" cy="${py(seg[0][1])}" r="5" fill="url(#seneye-history-gradient)"/>`;
+      return `<circle class="history-isolated" cx="${px(seg[0][0]).toFixed(1)}" cy="${py(seg[0][1]).toFixed(1)}" r="5" fill="url(#seneye-history-gradient)"/>`;
     }
     const line = seg.map(([t, v], i) =>
       `${i ? "L" : "M"}${px(t).toFixed(1)} ${py(v).toFixed(1)}`
     ).join(" ");
-    const shade = `${line} L${px(seg[seg.length - 1][0]).toFixed(1)} ` +
+    // Shade only a segment wide enough to read as an area:
+    // closing a near-vertical sliver to the baseline drew
+    // as a solid vertical bar (reporter screenshot).
+    const wide = px(seg[seg.length - 1][0]) - px(seg[0][0]) >= 12;
+    const shade = !wide ? "" :
+      `<path class="history-shade" d="${line} ` +
+      `L${px(seg[seg.length - 1][0]).toFixed(1)} ` +
       `${py(y0).toFixed(1)} L${px(seg[0][0]).toFixed(1)} ` +
-      `${py(y0).toFixed(1)} Z`;
-    return `<path class="history-shade" d="${shade}" ` +
-      `fill="url(#seneye-history-gradient)" opacity=".38"/>` +
-      `<path d="${line}" fill="none" ` +
+      `${py(y0).toFixed(1)} Z" ` +
+      `fill="url(#seneye-history-gradient)" opacity=".38"/>`;
+    return shade +
+      `<path class="history-line" d="${line}" fill="none" ` +
       `stroke="url(#seneye-history-gradient)" stroke-width="3.5" ` +
       `stroke-linejoin="round" stroke-linecap="round"/>`;
   }).join("");
-  const fmt = (v) => Math.abs(v) >= 100 ? Math.round(v)
-    : Math.abs(v) >= 10 ? v.toFixed(1)
-    : v.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+  const fmt = seneyeFormatGraphValue;
   const grid = [y0, (y0 + y1) / 2, y1].map((v) =>
     `<line x1="${left}" y1="${py(v)}" x2="${w - right}" y2="${py(v)}" class="grid"/>
      <text x="${left - 6}" y="${py(v) + 5}" class="tick" text-anchor="end">${fmt(v)}</text>`
@@ -1482,48 +1611,43 @@ function rgbHistorySvg(series, windowStart, windowEnd) {
   const px = (t) => left +
     ((t - windowStart) / Math.max(1, windowEnd - windowStart)) * pw;
   const py = (v) => top + ((hi - v) / (hi - lo || 1)) * ph;
-  // Break across outages: an unavailable/unknown row, or
-  // a gap with no rows at all longer than the threshold
-  // (6h, or an eighth of the window on 7d), ends the
-  // segment — the line never interpolates across an
-  // outage as if the spectrum was measured through it.
-  // Shorter sparse gaps still join, dots kept.
-  const gapMs = Math.max(6 * 3600000,
-    (windowEnd - windowStart) / 8);
+  // Break across outages, same rule as every history
+  // series: an unavailable/unknown row, or a silent gap
+  // past the spacing-relative threshold, ends the segment
+  // — the line never interpolates across an outage as if
+  // the spectrum was measured through it. Shorter sparse
+  // gaps still join, dots kept; a reported 0 (lights off)
+  // is a real point and joins like any other.
   const paths = channels.map(([channel, , colour]) => {
-    const segments = [];
-    let segment = [];
-    for (const point of series[channel] || []) {
-      if (point[1] === null ||
-          (segment.length &&
-            point[0] - segment[segment.length - 1][0] > gapMs)) {
-        if (segment.length) segments.push(segment);
-        segment = [];
-      }
-      if (point[1] !== null) segment.push(point);
-    }
-    if (segment.length) segments.push(segment);
+    const segments = seneyeHistorySegments(
+      series[channel] || [], windowStart, windowEnd);
     if (!segments.length) return "";
     return segments.map((seg) => {
       const dots = seg.map(([t, v]) =>
-        `<circle cx="${px(t).toFixed(1)}" cy="${py(v).toFixed(1)}" ` +
+        `<circle class="rgb-point" cx="${px(t).toFixed(1)}" cy="${py(v).toFixed(1)}" ` +
         `r="3.5" fill="${colour}"/>`).join("");
       if (seg.length === 1) return dots;
       const line = seg.map(([t, v], i) =>
         `${i ? "L" : "M"}${px(t).toFixed(1)} ${py(v).toFixed(1)}`
       ).join(" ");
-      const shade = `${line} L${px(seg[seg.length - 1][0]).toFixed(1)} ` +
+      // No shade on a near-vertical sliver: closing it to
+      // the baseline drew as a solid vertical bar.
+      const wide = px(seg[seg.length - 1][0]) - px(seg[0][0]) >= 12;
+      const shade = !wide ? "" :
+        `<path class="rgb-shade" d="${line} ` +
+        `L${px(seg[seg.length - 1][0]).toFixed(1)} ` +
         `${py(lo).toFixed(1)} L${px(seg[0][0]).toFixed(1)} ` +
-        `${py(lo).toFixed(1)} Z`;
-      return `<path class="rgb-shade" d="${shade}" fill="${colour}" opacity=".16"/>` +
-        `<path d="${line}" fill="none" stroke="${colour}" ` +
+        `${py(lo).toFixed(1)} Z" fill="${colour}" opacity=".16"/>`;
+      return shade +
+        `<path class="rgb-line" d="${line}" fill="none" stroke="${colour}" ` +
         `stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>` +
         dots;
     }).join("");
   }).join("");
   const legend = channels.map(([channel, label, colour], i) => {
     const has = (series[channel] || []).some(([, v]) => v !== null);
-    return `<text x="${left + i * 92}" y="14" fill="${colour}" ` +
+    return `<circle class="rgb-legend-dot" cx="${left + i * 110 + 5}" cy="10" r="5" fill="${colour}"/>` +
+      `<text x="${left + i * 110 + 15}" y="14" fill="${colour}" ` +
       `font-size="13" font-weight="700">${label} ${channel}` +
       `${has ? "" : " (no data)"}</text>`;
   }).join("");
@@ -2923,17 +3047,10 @@ class SeneyeBaseCard extends HTMLElement {
         );
         // Unavailable/unknown rows stay as gap breaks
         // ([t, null]): the line never interpolates across
-        // them. A single numeric point is real history and
-        // draws as a dot, not "no history".
-        points = (result?.[0] || [])
-          .map((row) => {
-            const t = Date.parse(
-              row.last_changed || row.last_updated);
-            const v = Number(row.state);
-            return [t, Number.isFinite(v) ? v : null];
-          })
-          .filter(([t]) => Number.isFinite(t))
-          .sort((a, b) => a[0] - b[0]);
+        // them. A reported 0 stays 0. A single numeric
+        // point is real history and draws as a dot, not
+        // "no history".
+        points = seneyeHistoryPoints(result?.[0]);
       }
       if (this._historyKey === key) {
         const numeric = points.filter(([, v]) => v !== null);
@@ -2990,15 +3107,7 @@ class SeneyeBaseCard extends HTMLElement {
           `history/period/${start}?filter_entity_id=${entityId}` +
             `&end_time=${end}&minimal_response&no_attributes`
         );
-        series[channel] = (result?.[0] || [])
-          .map((row) => {
-            const t = Date.parse(
-              row.last_changed || row.last_updated);
-            const v = Number(row.state);
-            return [t, Number.isFinite(v) ? v : null];
-          })
-          .filter(([t]) => Number.isFinite(t))
-          .sort((a, b) => a[0] - b[0]);
+        series[channel] = seneyeHistoryPoints(result?.[0]);
       }));
       if (this._historyKey === "rgb") {
         const any = channels.some((c) =>
@@ -3014,6 +3123,54 @@ class SeneyeBaseCard extends HTMLElement {
       }
     }
     this._render();
+  }
+
+  // Min / Max / Avg under the graph (show_stats, default
+  // off), from the same history the graph draws and for
+  // the displayed period — switching 24h/7d reloads the
+  // history, so the stats recompute with it and never
+  // show the other period's numbers while loading. RAW
+  // RGB gets one compact span per channel; a channel with
+  // no reported point in the window shows —, and no data
+  // at all shows no stats line. The RAW Spectrum curve is
+  // current-only, so it has no period stats.
+  _historyStatsHtml(key) {
+    if (this._config?.show_stats !== true) return "";
+    const period = (this._historyHours || 24) === 168
+      ? "7d" : "24h";
+    const { windowStart, windowEnd } = this._history || {};
+    if (this._history?.series) {
+      const channels = [["red", "R"], ["green", "G"],
+        ["blue", "B"]];
+      const stats = channels.map(([channel]) =>
+        seneyeHistoryStats(this._history.series[channel],
+          windowStart, windowEnd));
+      if (!stats.some(Boolean)) return "";
+      const spans = channels.map(([channel, label], i) => {
+        const dot = `<span class="rgb-dot" data-rgb-dot="${channel}" style="background:${SENEYE_RGB_COLOURS[channel]}"></span>`;
+        const stat = stats[i];
+        return `<span class="history-stat-channel">${dot}${label} ` +
+          (stat
+            ? `Min ${seneyeFormatGraphValue(stat.min)}% · ` +
+              `Max ${seneyeFormatGraphValue(stat.max)}% · ` +
+              `Avg ${seneyeFormatGraphValue(stat.avg)}%`
+            : "—") + `</span>`;
+      }).join("");
+      return `<p class="history-stats" data-history-stats="rgb">${spans}<span class="history-stats-period">(${period})</span></p>`;
+    }
+    if (this._history?.points) {
+      const stat = seneyeHistoryStats(this._history.points,
+        windowStart, windowEnd);
+      if (!stat) return "";
+      const unit = this._state(key)?.unit ||
+        (key === "temperature"
+          ? this._state("temperature_safe_min")?.unit || ""
+          : "");
+      const shown = (v) => `${seneyeFormatGraphValue(v)}` +
+        (unit ? ` ${esc(unit)}` : "");
+      return `<p class="history-stats" data-history-stats="${esc(key)}">Min ${shown(stat.min)} · Max ${shown(stat.max)} · Avg ${shown(stat.avg)} <span class="history-stats-period">(${period})</span></p>`;
+    }
+    return "";
   }
 
   _historyPanel() {
@@ -3041,7 +3198,10 @@ class SeneyeBaseCard extends HTMLElement {
         this._history.windowStart, this._history.windowEnd);
     } else if (this._history?.points) {
       body = historySvg(this._history.points, min, max,
-        this._accent(), !this._rangeInfo(key).unconfirmed,
+        this._config.accent === "theme"
+          ? "var(--secondary-text-color, #9e9e9e)"
+          : this._accent(),
+        !this._rangeInfo(key).unconfirmed,
         this._history.windowStart, this._history.windowEnd,
         warning);
     } else body = `<p>${esc(this._t("loading"))}</p>`;
@@ -3079,7 +3239,7 @@ class SeneyeBaseCard extends HTMLElement {
           ${this.kind === "graph" ? "" :
             `<button class="action" data-close-history aria-label="Close graph">✕</button>`}
         </span></div>
-      ${body}${rangeNote}</div>`;
+      ${body}${this._historyStatsHtml(key)}${rangeNote}</div>`;
   }
 
   // Call a service and surface failure in the card: a
@@ -4193,10 +4353,14 @@ class SeneyeBaseCard extends HTMLElement {
         ? `not a ${this._model() || ""} reading`
         : this._missingReason(key) ||
           (this._state(key)?.value === null ? "not a number" : null);
+      const dots = key === "rgb"
+        ? seneyeRgbDots(["red", "green", "blue"])
+        : key === "raw"
+          ? seneyeRgbDots(["blue", "green", "red"]) : "";
       return `<button class="chip ${key === graphKey ? "active" : ""}${reason ? " unavailable" : ""}"
           data-graph-reading="${key}"
           ${reason ? `data-missing="${esc(reason)}" title="${esc(reason)}"` : ""}
-          aria-label="${esc(this._title(key))}${reason ? ` ${esc(reason)}` : ""}">${esc(this._chipLabel(key))}${reason ? " ?" : ""}</button>`;
+          aria-label="${esc(this._title(key))}${reason ? ` ${esc(reason)}` : ""}">${dots}${esc(this._chipLabel(key))}${reason ? " ?" : ""}</button>`;
     }).join("");
     const graphState = graphKey && graphKey !== "rgb" &&
         graphKey !== "raw"
@@ -4210,19 +4374,30 @@ class SeneyeBaseCard extends HTMLElement {
               ? "not a number" : null))
       : null;
     const rgbPrefix = this._rgbPrefix();
+    const rgbValues = {};
     const rgbNow = ["red", "green", "blue"].map((c) => {
       const state = rgbPrefix
         ? this._state(`${rgbPrefix}${c}`) : null;
+      rgbValues[c] = state && state.value !== null
+        ? state.value : null;
       return `${c[0].toUpperCase()} ${state && state.value !== null
         ? `${esc(state.raw)}%` : "no data"}`;
     }).join(" · ");
+    // RAW RGB header parity with RAW Spectrum: coloured
+    // dots and the same ⓘ spectrum disclaimer (the curve
+    // carries it in its figcaption; the RGB history graph
+    // has no figcaption, so it sits in this header).
+    const rgbHeader = seneyeRgbDots(["red", "green", "blue"]) +
+      rgbNow + seneyeSpectrumInfo(spectrumCaption(rgbValues));
+    const rawHeader = seneyeRgbDots(["blue", "green", "red"]) +
+      this._rawNow();
     const graphNow = kind === "graph" && !graphKey
       ? `<div class="graph-now graph-missing" data-graph-key="">${esc(this._t("all_graph_hidden"))}</div>`
       : kind === "graph" && graphKey
       ? `<div class="graph-now" data-graph-key="${graphKey}">${esc(this._title(graphKey))}: ${graphKey === "rgb"
-          ? rgbNow
+          ? rgbHeader
           : graphKey === "raw"
-          ? this._rawNow()
+          ? rawHeader
           : graphState && graphState.value !== null
           ? `${esc(graphState.raw)}<small>${esc(graphState.unit)}</small>`
           : `<span class="graph-missing">${esc(graphReason || "no data")}</span>`}</div>`
@@ -4258,28 +4433,75 @@ class SeneyeBaseCard extends HTMLElement {
     <style>
       :host { display: block; --accent: ${accent}; }
       .card {
+        --seneye-card-border:
+          var(--divider-color, rgba(127,127,127,.25));
         --seneye-line: rgba(127,127,127,.3);
         --seneye-line-strong: rgba(127,127,127,.45);
         --seneye-on-accent: #fff;
         background: var(--ha-card-background, var(--card-background-color, #161b26));
         color: var(--primary-text-color, #e8edf5);
         border-radius: var(--ha-card-border-radius, 18px);
-        border: 1px solid var(--divider-color, rgba(127,127,127,.25));
+        border: 1px solid var(--seneye-card-border);
         border-top: 4px solid var(--accent);
         padding: 18px; font-family: var(--paper-font-body1_-_font-family, system-ui, sans-serif);
         box-shadow: var(--ha-card-box-shadow, 0 8px 28px rgba(0,0,0,.35));
       }
-      /* HA-theme accent: theme primary (via --accent) for
-         the top border, chips and buttons, theme
-         border/divider colour for card, tile, strip,
-         heater and chip borders throughout. */
+      /* HA-theme accent: the theme primary colour shows
+         only on selected states (24h/7d, reading chip,
+         selected tile/strip, active toggles, focus). The
+         card, top and graph borders use HA's card border
+         colour (divider fallback); headers, unselected
+         buttons/chips and other lines stay neutral theme
+         surfaces/text. Preset/custom modes are unchanged. */
       .card.accent-theme {
-        --seneye-line: var(--divider-color, rgba(127,127,127,.3));
-        --seneye-line-strong: var(--divider-color, rgba(127,127,127,.45));
+        --seneye-card-border: var(--ha-card-border-color,
+          var(--divider-color, rgba(127,127,127,.25)));
+        --seneye-line: var(--seneye-card-border);
+        --seneye-line-strong: var(--divider-color,
+          var(--ha-card-border-color, rgba(127,127,127,.45)));
         --seneye-on-accent: var(--text-primary-color, #fff);
+        border-color: var(--seneye-card-border);
+        border-top: 1px solid var(--seneye-card-border);
+      }
+      .card.accent-theme .preset {
+        color: var(--secondary-text-color, inherit);
+      }
+      .card.accent-theme .history {
+        border-color: var(--seneye-card-border);
+        background: var(--secondary-background-color,
+          rgba(127,127,127,.07));
+      }
+      .card.accent-theme figure.spectrum-curve {
+        border-color: var(--seneye-card-border);
+      }
+      .card.accent-theme .action,
+      .card.accent-theme .chip {
+        border-color: var(--seneye-line-strong);
+        background: var(--secondary-background-color,
+          rgba(127,127,127,.08));
+        color: var(--primary-text-color, inherit);
+      }
+      .card.accent-theme .action.active,
+      .card.accent-theme .chip.active,
+      .card.accent-theme .heater-control.active {
+        background: var(--primary-color, #26a69a);
+        border-color: var(--primary-color, #26a69a);
+        color: var(--seneye-on-accent);
+      }
+      .card.accent-theme .tile.selected,
+      .card.accent-theme .strip-item.selected {
+        outline-color: var(--primary-color, #26a69a);
+      }
+      .card.accent-theme .heater-row:focus-visible,
+      .card.accent-theme .heater-main:focus-visible,
+      .card.accent-theme .heater-control:focus-visible {
+        outline-color: var(--primary-color, #26a69a);
+      }
+      .card.accent-theme .dial-value {
+        stroke: var(--secondary-text-color, #9e9e9e);
       }
       .card.no-top-border {
-        border-top: 1px solid var(--divider-color, rgba(127,127,127,.25));
+        border-top: 1px solid var(--seneye-card-border);
       }
       .card.dark { background: #141a26; color: #e8edf5; }
       .card.light { background: #f7fafc; color: #16202e; }
@@ -4417,8 +4639,11 @@ class SeneyeBaseCard extends HTMLElement {
         overflow-wrap: anywhere; }
       .grid.small .tile-value { font-size: 1.15rem; }
       .grid.large .tile-value { font-size: 1.9rem; }
-      .tile-value small { font-size: .8rem; font-weight: 650; opacity: .72;
-        margin-left: 3px; }
+      /* Unit on the number's baseline at a readable size:
+         a tiny raised unit read as a superscript (the °C
+         beside the big temperature). */
+      .tile-value small { font-size: .95rem; font-weight: 650; opacity: .72;
+        margin-left: 3px; vertical-align: baseline; line-height: 1; }
       .tile-title { font-size: .82rem; opacity: .78; font-weight: 650; }
       .section { margin-top: 20px; font-size: .82rem; font-weight: 800;
         letter-spacing: .12em; text-transform: uppercase; opacity: .68; }
@@ -4426,16 +4651,37 @@ class SeneyeBaseCard extends HTMLElement {
         border: 1px solid var(--accent); background: rgba(127,127,127,.07); }
       .history-head { display: flex; justify-content: space-between;
         align-items: center; gap: 10px; flex-wrap: wrap; }
-      .spectrum-empty { opacity: .75; margin: 8px 0 4px; }
-      .spectrum-note { opacity: .75; margin: 2px 0 4px; font-size: 12px; }
+      /* Spectrum note/title wrap inside the card: the
+         note ran off the right edge on narrow cards. */
+      .spectrum-empty, .spectrum-note { opacity: .75;
+        box-sizing: border-box; max-width: 100%;
+        padding: 0 8px 6px; white-space: normal;
+        overflow-wrap: anywhere; line-height: 1.45; }
+      .spectrum-empty { margin: 8px 0 4px; }
+      .spectrum-note { margin: 2px 0 4px; font-size: 12px; }
       .spectrum-info { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 6px; border: 1px solid currentColor; border-radius: 50%; font-size: 11px; font-style: italic; font-weight: 700; opacity: .75; vertical-align: middle; cursor: help; }
       .spectrum-graphs { display: grid; gap: 12px; margin-top: 10px;
-        grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+        grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); }
       figure.spectrum-curve { margin: 0; padding: 10px 8px 2px; border-radius: 16px;
+        box-sizing: border-box; max-width: 100%; min-width: 0;
         background: rgba(8,12,22,.55); border: 1px solid rgba(255,255,255,.08);
         color: #e8edf5; }
       .card.light figure.spectrum-curve { background: #101826; }
-      figcaption { font-weight: 750; padding: 0 8px 2px; }
+      figcaption { font-weight: 750; padding: 0 8px 2px;
+        overflow-wrap: anywhere; line-height: 1.4; }
+      .rgb-dots { display: inline-flex; gap: 3px;
+        align-items: center; vertical-align: middle;
+        margin: 0 6px 2px 0; }
+      .rgb-dot { display: inline-block; width: 9px; height: 9px;
+        border-radius: 50%; flex: none;
+        box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
+      .history-stats { display: flex; flex-wrap: wrap;
+        gap: 4px 14px; align-items: center;
+        margin: 8px 0 2px; font-size: .9rem; font-weight: 650;
+        overflow-wrap: anywhere; }
+      .history-stat-channel { display: inline-flex;
+        align-items: center; gap: 5px; }
+      .history-stats-period { opacity: .72; }
       svg { width: 100%; height: auto; display: block; }
       svg .grid { stroke: rgba(127,127,127,.35); stroke-width: 1; }
       svg .tick { fill: #c3cad6; font-size: 13px; }
@@ -4483,7 +4729,8 @@ class SeneyeBaseCard extends HTMLElement {
       .strip-title { font-size: .72rem; font-weight: 700; opacity: .72;
         text-transform: uppercase; letter-spacing: .06em; }
       .strip-value { font-size: 1.15rem; font-weight: 800; }
-      .strip-value small { font-size: .72rem; opacity: .72; margin-left: 2px; }
+      .strip-value small { font-size: .82rem; opacity: .72; margin-left: 2px;
+        vertical-align: baseline; line-height: 1; }
       .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
       .chip { appearance: none; cursor: pointer; color: inherit;
         border: 1px solid var(--seneye-line-strong); background: transparent;
@@ -4491,8 +4738,10 @@ class SeneyeBaseCard extends HTMLElement {
         font-weight: 700; font-size: .9rem; }
       .chip.active { background: var(--accent); border-color: var(--accent);
         color: var(--seneye-on-accent); }
-      .graph-now { font-size: 1.6rem; font-weight: 800; }
-      .graph-now small { font-size: .85rem; opacity: .72; margin-left: 3px; }
+      .graph-now { font-size: 1.6rem; font-weight: 800;
+        line-height: 1.25; overflow-wrap: anywhere; }
+      .graph-now small { font-size: 1rem; opacity: .72; margin-left: 3px;
+        vertical-align: baseline; line-height: 1; }
       .tile.dial { position: relative; border: none;
         background: transparent; box-shadow: none;
         min-height: 128px; padding: 6px; }
@@ -5138,6 +5387,8 @@ class SeneyeCardEditor extends HTMLElement {
       show_alert: ["full", "readings", "compact"],
       show_range_lines: ["full", "readings", "light",
         "compact", "graph"],
+      show_stats: ["full", "readings", "light",
+        "compact", "graph"],
       show_spectrum: ["full", "light", "graph"],
       show_status: ["full", "status", "compact"],
     };
@@ -5156,7 +5407,7 @@ class SeneyeCardEditor extends HTMLElement {
       layout: "full", show_alert: true, show_buttons: true,
       hide_header: false, hide_top_border: false,
       hide_buttons: false, hide_chip_row: false,
-      show_range_lines: true,
+      show_range_lines: true, show_stats: false,
       show_spectrum: true, show_status: true,
       language: "en", reading: "temperature",
     };
@@ -5376,7 +5627,8 @@ class SeneyeCardEditor extends HTMLElement {
         label { display: block; margin: 14px 0 6px; font-weight: 650; }
         input[type="text"], select { width: 100%; box-sizing: border-box;
           padding: 12px; border-radius: 10px; font-size: 1rem;
-          border: 1px solid var(--divider-color, #444);
+          border: 1px solid var(--ha-card-border-color,
+            var(--divider-color, #444));
           background: var(--card-background-color, #1c1c1c); color: inherit; }
         input[type="color"] { width: 64px; height: 44px; border: none;
           background: none; padding: 0; }
@@ -5384,7 +5636,8 @@ class SeneyeCardEditor extends HTMLElement {
         .row label { margin: 6px 0; }
         .grow { flex: 1; }
         .row button { min-width: 44px; min-height: 44px; border-radius: 10px;
-          border: 1px solid var(--divider-color, #444);
+          border: 1px solid var(--ha-card-border-color,
+            var(--divider-color, #444));
           background: transparent; color: inherit; font-size: 1.05rem; }
         p { opacity: .75; line-height: 1.5; }
         ha-entity-picker { display: block; margin: 10px 0; }
@@ -5500,7 +5753,7 @@ class SeneyeCardEditor extends HTMLElement {
         ${esc(this._t("hide_chip_row"))} (one-reading panel; the Parameter selector above picks the reading)</label>` : ""}
       ${select("accent_source", "Accent colour source", [
         ["preset", "Preset colour (neutral teal with no preset)"],
-        ["theme", `${this._t("accent_theme")} (HA theme primary + border colours)`],
+        ["theme", `${this._t("accent_theme")} (primary on selected buttons, HA card border)`],
         ["custom", "Custom colour below"],
       ], c.accent === "theme" ? "theme"
         : /^#[0-9a-f]{6}$/i.test(c.accent || "")
@@ -5512,8 +5765,8 @@ class SeneyeCardEditor extends HTMLElement {
             ? c.accent : PRESETS[c.preset]?.accent || NO_PRESET.accent)}">
       </div>
       ${c.accent === "theme"
-        ? `<p>Accent follows your Home Assistant theme: its primary colour for the top border, chips and buttons, and its border/divider colours throughout. Set Theme to Auto above for the full Home Assistant look. Picking a colour above switches to a custom accent.</p>`
-        : `<p>Preset colour uses your preset's colour (neutral teal with no preset). HA theme uses your Home Assistant theme's primary and border colours instead. Picking a colour above switches to a custom accent.</p>`}
+        ? `<p>Accent follows your Home Assistant theme: its primary colour only on selected buttons and chips, its card border colour for the card, top and graph borders, and neutral theme colours elsewhere. Set Theme to Auto above for the full Home Assistant look. Picking a colour above switches to a custom accent.</p>`
+        : `<p>Preset colour uses your preset's colour (neutral teal with no preset). HA theme uses your Home Assistant theme's primary colour only on selected buttons and chips, with its card border colour elsewhere. Picking a colour above switches to a custom accent.</p>`}
       ${showReadings ? `<label>Readings shown (tick + arrows set order; unticking every reading shows no tiles)</label>
       ${picked.map((key, i) => readingRow(key, i, true)).join("")}
       ${rest.map((key) => readingRow(key, -1, false)).join("")}` : ""}
@@ -5573,7 +5826,11 @@ class SeneyeCardEditor extends HTMLElement {
         ${c.show_range_lines !== false ? "checked" : ""}>
         User-limit lines on the in-card graph (off hides the
         lines only; the alert strip and tile colours still
-        judge)</label>` : ""}
+        judge)</label>
+      <label><input id="show_stats" type="checkbox"
+        ${c.show_stats === true ? "checked" : ""}>
+        ${esc(this._t("show_stats"))} (under the graph, for
+        the displayed 24h/7d period; RAW RGB per channel)</label>` : ""}
       ${showStatus ? `<label><input id="show_status" type="checkbox"
         ${c.show_status !== false ? "checked" : ""}>
         ${kind === "compact" ? "Status pill"
@@ -5665,6 +5922,8 @@ class SeneyeCardEditor extends HTMLElement {
       this._changed({ show_alert: e.target.checked }));
     on("show_range_lines", "change", (e) =>
       this._changed({ show_range_lines: e.target.checked }));
+    on("show_stats", "change", (e) =>
+      this._changed({ show_stats: e.target.checked }));
     on("show_status", "change", (e) =>
       this._changed({ show_status: e.target.checked }));
     on("hide_header", "change", (e) =>
@@ -5812,7 +6071,8 @@ function seneyeCardClass(kind, editorTag, stubExtra) {
     kind = kind;
     static getStubConfig() {
       // Brand-new hand-made cards follow the HA theme
-      // accent (primary + border colours) until the user
+      // accent (selected-state primary + card border)
+      // until the user
       // picks a preset/custom accent in the editor.
       // Existing saved cards keep their saved look: no
       // accent key there still means the preset colour.

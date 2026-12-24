@@ -20,6 +20,8 @@ import unittest
 
 import test_ha_wiring as wiring
 
+view_cards = wiring.view_cards
+
 const = wiring.const
 dashboard_mod = wiring.dashboard_mod
 
@@ -309,14 +311,14 @@ class HeaterDashboardTests(unittest.TestCase):
             "dashboard_slide_countdown": "off",
             "dashboard_big_spectrum": "off",
         })
-        card = config["views"][0]["cards"][0]
+        card = view_cards(config["views"][0])[0]
         self.assertEqual(card["heater_entity"], "climate.heater")
         config = self._config("card", {
             "dashboard_gauges": "off",
             "dashboard_slide_countdown": "off",
             "dashboard_big_spectrum": "off",
         })
-        card = config["views"][0]["cards"][0]
+        card = view_cards(config["views"][0])[0]
         self.assertNotIn("heater_entity", card)
 
     def test_builtin_form_heater_tile_under_temperature(self):
@@ -324,7 +326,7 @@ class HeaterDashboardTests(unittest.TestCase):
             config = self._config(form, {
                 "dashboard_heater_entity": "climate.heater",
             })
-            cards = config["views"][0]["cards"]
+            cards = view_cards(config["views"][0])
             tiles = [c for c in cards
                      if c.get("type") == "tile"
                      and c.get("entity") == "climate.heater"]
@@ -349,7 +351,7 @@ class HeaterDashboardTests(unittest.TestCase):
             "dashboard_big_spectrum": "off",
         }
         config = self._config("card", options)
-        card = config["views"][0]["cards"][0]
+        card = view_cards(config["views"][0])[0]
         self.assertEqual(card["heater_switch_entity"],
                          "switch.heater")
         self.assertEqual(card["heater_probe_entity"],
@@ -363,7 +365,7 @@ class HeaterDashboardTests(unittest.TestCase):
         # have no single entity to tile.
         for form in ("seneye", "grouped", "compact"):
             config = self._config(form, options)
-            tiles = [c for c in config["views"][0]["cards"]
+            tiles = [c for c in view_cards(config["views"][0])
                      if c.get("type") == "tile"
                      and c.get("entity") == "switch.heater"]
             self.assertEqual(tiles, [], form)

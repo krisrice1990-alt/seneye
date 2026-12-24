@@ -15,6 +15,8 @@ import unittest
 
 import test_ha_wiring as wiring
 
+view_cards = wiring.view_cards
+
 const = wiring.const
 dashboard_mod = wiring.dashboard_mod
 
@@ -298,7 +300,7 @@ class RawChipDashboardTests(unittest.TestCase):
             "card_set", "entry-1", devices,
             dashboard_mod.DashboardSettings.from_options(options),
         )
-        cards = config["views"][0]["cards"]
+        cards = view_cards(config["views"][0])
         return next(
             c for c in cards
             if c["type"] == "custom:seneye-graph-card")
