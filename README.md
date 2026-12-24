@@ -356,10 +356,15 @@ hand. There are six, all sharing the same look settings:
 - **Seneye compact card** — one-line strip: name, status and
   the key readings, good for a wall tablet.
 - **Seneye graph card** — graph with short reading chips
-  (°C, pH, NH3, NH4, O2, PAR, Lux, Kelvin, RGB, Light; the
-  full name shows in the header), a **24h / 7d** picker, a
-  **RAW RGB** chip graphing the red/green/blue history as
-  joined lines with dots, and limit colours: dodger blue
+  (°C, pH, NH3, NH4, O2, PAR, Lux, Kelvin, RGB, RAW, Light;
+  the full name shows in the header), a **24h / 7d** picker,
+  a **RAW RGB** chip graphing the red/green/blue history as
+  joined lines with dots, a **RAW** chip showing the RAW
+  Spectrum curve itself in the card (current point, so no
+  24h/7d picker on that view; it follows the RAW Spectrum
+  tick — untick RAW Spectrum under Dashboard cards, or the
+  card's own RAW Spectrum tick, and the chip goes with it),
+  and limit colours: dodger blue
   below your limit min, green inside your limits, amber in
   the NH3/NH4 warning zone, red above your limit max, with
   the dashed limit lines (warning line included).
@@ -403,7 +408,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.20**) so a stale cached card file
+version (**Seneye cards v0.5.21**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -497,12 +502,12 @@ covers the same options for hand-made cards:
 Tiles is the default look; Rings/Gauges are opt-in.
 
 **Card shows Configuration error / "Custom element doesn't
-exist"?** Update to v0.5.20 or newer, restart Home Assistant,
+exist"?** Update to v0.5.21 or newer, restart Home Assistant,
 then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.20` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.21` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -765,7 +770,9 @@ posts your login anywhere except Seneye's own hosts. You get:
   with the reason instead of hiding the section. Hand-made
   cards can turn the in-card curve off with the editor's
   **RAW Spectrum graph** tick (or `show_spectrum: false`
-  in YAML).
+  in YAML); on the graph card that same tick hides the
+  **RAW** chip, which otherwise shows this curve in the
+  graphs card beside the RGB history chip.
 - When the seneye.me board exposes **both** PAR and Lux
   widgets, only **one** spectrum graph is shown — the PAR
   one on a Reef, since both widgets report the same B/G/R
@@ -846,17 +853,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.20 release** — use
+import links below are pinned to the **v0.5.21 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.20%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.21%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.20/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.21/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp

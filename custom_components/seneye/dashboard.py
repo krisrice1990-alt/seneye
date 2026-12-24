@@ -1489,10 +1489,13 @@ def _custom_card(
         # no slide/problem entities, so no slide section.
         if "status" in entities:
             card_entities["status"] = entities["status"]
-    if (
-        settings.shows("spectrum")
-        and kind in ("full", "light")
-        and effective_layout != "compact"
+    if settings.shows("spectrum") and (
+        (kind in ("full", "light")
+         and effective_layout != "compact")
+        # The graph card's RAW/RGB chips read the same
+        # spectrum entities; unticking RAW Spectrum in
+        # Dashboard cards hides both chips with it.
+        or kind == "graph"
     ):
         for key in SPECTRUM_KEYS + LUX_SPECTRUM_KEYS:
             if key in entities and _supported_key(device, key):
@@ -1567,10 +1570,13 @@ def _custom_card(
         "status"
     ):
         card["show_status"] = False
-    if kind in ("full", "light") and (
-        not settings.shows("spectrum")
-        or effective_layout == "compact"
-    ):
+    if (
+        kind in ("full", "light")
+        and (
+            not settings.shows("spectrum")
+            or effective_layout == "compact"
+        )
+    ) or (kind == "graph" and not settings.shows("spectrum")):
         card["show_spectrum"] = False
     # Readings pick + order: omitted only at the true
     # default (every supported reading shown, seneye.me

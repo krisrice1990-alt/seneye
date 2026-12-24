@@ -50,7 +50,8 @@
  *                               so hidden stays hidden instead
  *                               of a not-set-up placeholder)
  *   show_spectrum: true        (spectrum curve, default on;
- *                               full + light cards)
+ *                               full + light cards, and the
+ *                               RAW chip on the graph card)
  *   show_range_lines: true     (user-limit lines on the
  *                               in-card graph, default on;
  *                               false hides the lines only,
@@ -265,7 +266,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.20";
+const SENEYE_CARD_VERSION = "0.5.21";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -803,7 +804,8 @@ function spectrumCaption(rgb) {
   return `${base}no reported points to show${tail}`;
 }
 
-function spectrumCurveSvg(rgb, title, note, labels, disclaimer) {
+function spectrumCurveSvg(rgb, title, note, labels, disclaimer,
+    hideTitle = false) {
   // Curve through Seneye's reported percentages, ordered
   // blue, green, red: each point sits at exactly its
   // reported % (label and point always agree, no rounding,
@@ -925,7 +927,7 @@ function spectrumCurveSvg(rgb, title, note, labels, disclaimer) {
     ? ` <span class="spectrum-info" tabindex="0" role="note" title="${esc(disclaimer)}" aria-label="${esc(disclaimer)}">i</span>`
     : "";
   return `<figure class="spectrum-curve">
-    <figcaption>${esc(title)}${info}</figcaption>
+    <figcaption>${hideTitle ? "" : esc(title)}${info}</figcaption>
     <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(title)} blue green red percentages">
       <defs><linearGradient id="seneye-spectrum-gradient" x1="${left}" y1="0" x2="${w - right}" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#7e57c2"/><stop offset="0.167" stop-color="#42a5f5"/><stop offset="0.433" stop-color="#66bb6a"/><stop offset="0.867" stop-color="#ef5350"/><stop offset="1" stop-color="#b71c1c"/></linearGradient></defs>
       ${grid}${curve}${anchors}${marks}
@@ -1341,12 +1343,17 @@ class SeneyeBaseCard extends HTMLElement {
     // configured reading (then temperature) apply.
     if (this._graphPick &&
         (this._graphPick === "rgb" ||
+         this._graphPick === "raw" ||
          Object.hasOwn(TITLES, this._graphPick) ||
          seneyeIsGenericKey(this._graphPick))) {
       return this._graphPick;
     }
     const picked = this._config?.reading;
-    if (picked === "rgb" ||
+    if (picked === "raw" &&
+        this._config?.show_spectrum === false) {
+      // The spectrum tick is off: the RAW view stays off
+      // with it, the default reading shows instead.
+    } else if (picked === "rgb" || picked === "raw" ||
         (typeof picked === "string" &&
         Object.hasOwn(TITLES, picked)) ||
         seneyeIsGenericKey(picked)) {
@@ -1850,7 +1857,7 @@ class SeneyeBaseCard extends HTMLElement {
     return note;
   }
 
-  _spectrum(prefix) {
+  _spectrum(prefix, hideTitle = false) {
     const configured =
       ["red", "green", "blue"].some(
         (channel) => this._entities()[`${prefix}${channel}`]);
@@ -1868,7 +1875,7 @@ class SeneyeBaseCard extends HTMLElement {
         (channel) => cleared.has(`${prefix}${channel}`));
       if (prefix !== "light_" || allCleared) return "";
       const title = this._spectrumTitle([]);
-      return `<figure class="spectrum-curve"><figcaption>${esc(title)}</figcaption>
+      return `<figure class="spectrum-curve"><figcaption>${hideTitle ? "" : esc(title)}</figcaption>
              <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))} — spectrum entities are not set up for this tank yet. Check RAW Spectrum is on in Configure → Readings and the spectrum sensors on the device page; diagnostics show why.</p>
              </figure>`;
     }
@@ -1899,7 +1906,7 @@ class SeneyeBaseCard extends HTMLElement {
       const reason = states
         .map((state) => state?.attributes?.spectrum_status)
         .find((value) => value && value !== "ok");
-      return `<figure class="spectrum-curve"><figcaption>${esc(title)}</figcaption>
+      return `<figure class="spectrum-curve"><figcaption>${hideTitle ? "" : esc(title)}</figcaption>
              <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}${reason ? ` — ${esc(reason)}` : ""}</p>
              </figure>`;
     }
@@ -1911,7 +1918,7 @@ class SeneyeBaseCard extends HTMLElement {
     const note = [this._spectrumAgeNote(presentStates, rgb),
       mixed].filter(Boolean).join(" · ");
     return spectrumCurveSvg(rgb, title, note, labels,
-      spectrumCaption(rgb));
+      spectrumCaption(rgb), hideTitle);
   }
 
   // Which spectrum graph this tank gets, titled by source
@@ -1924,7 +1931,10 @@ class SeneyeBaseCard extends HTMLElement {
   // graph; an unknown/mixed primary keeps the neutral title.
   // Home/Pond: Lux only — a PAR-widget point is never shown
   // for them.
-  _spectrumGraphs() {
+  // Which spectrum set this tank draws: { prefix } or
+  // { parOnly: true } for a Lux-only model whose only
+  // spectrum data came from the PAR widget.
+  _spectrumPrefix() {
     const model = this._model();
     const presentStates = (prefix) => ["red", "green", "blue"]
       .map((channel) => this._state(`${prefix}${channel}`))
@@ -1942,26 +1952,73 @@ class SeneyeBaseCard extends HTMLElement {
         ? "lux_light_" : "light_";
       const widgets = widgetsOf(prefix);
       if (widgets.length === 1 && widgets[0] === "par") {
-        // Only PAR data exists for a Lux-only model: no
-        // spectrum graph, and never a PAR curve relabelled
-        // Lux. (Mixed PAR+Lux hand-config falls through to
-        // the neutral mixed-widget title in _spectrum.)
-        return `<figure class="spectrum-curve"><figcaption>${esc(this._t("lux_spectrum"))}</figcaption>
-             <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}</p>
-             </figure>`;
+        return { parOnly: true };
       }
-      return this._spectrum(prefix);
+      return { prefix };
     }
     // Primary (PAR on a Reef) wins when it has data; the
     // distinct Lux graph only shows when the primary has
     // none, so the same B/G/R values never draw twice.
     if (presentStates("light_").length) {
-      return this._spectrum("light_");
+      return { prefix: "light_" };
     }
     if (presentStates("lux_light_").length) {
-      return this._spectrum("lux_light_");
+      return { prefix: "lux_light_" };
     }
-    return this._spectrum("light_");
+    return { prefix: "light_" };
+  }
+
+  _spectrumGraphs(hideTitle = false) {
+    const { prefix, parOnly } = this._spectrumPrefix();
+    if (parOnly) {
+      // Only PAR data exists for a Lux-only model: no
+      // spectrum graph, and never a PAR curve relabelled
+      // Lux. (Mixed PAR+Lux hand-config falls through to
+      // the neutral mixed-widget title in _spectrum.)
+      return `<figure class="spectrum-curve"><figcaption>${hideTitle ? "" : esc(this._t("lux_spectrum"))}</figcaption>
+             <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}</p>
+             </figure>`;
+    }
+    return this._spectrum(prefix, hideTitle);
+  }
+
+  // RAW chip on the graph card: the spectrum curve as a
+  // chart type beside the readings. Only with spectrum
+  // entities picked and the spectrum tick on — never a
+  // dead chip on a hand-made card without them.
+  _hasSpectrumEntities() {
+    const entities = this._entities();
+    return ["light_", "lux_light_"].some((prefix) =>
+      ["red", "green", "blue"].some((channel) =>
+        entities[`${prefix}${channel}`]));
+  }
+
+  _showRawChip() {
+    return this._config?.show_spectrum !== false &&
+      this._hasSpectrumEntities();
+  }
+
+  // Full RAW name for the graph header / chip label, from
+  // the same source logic that titles the curve itself.
+  _rawTitle() {
+    const { prefix, parOnly } = this._spectrumPrefix();
+    if (parOnly) return this._t("lux_spectrum");
+    const states = ["red", "green", "blue"]
+      .map((channel) => this._state(`${prefix}${channel}`));
+    const present = states.filter(
+      (state) => state && state.value !== null);
+    return this._spectrumTitle(present.length ? present : states);
+  }
+
+  _rawNow() {
+    const { prefix } = this._spectrumPrefix();
+    return ["blue", "green", "red"].map((channel) => {
+      const state = prefix
+        ? this._state(`${prefix}${channel}`) : null;
+      return `${channel[0].toUpperCase()} ${state &&
+          state.value !== null
+        ? `${esc(state.raw)}%` : "no data"}`;
+    }).join(" · ");
   }
 
 
@@ -2185,6 +2242,7 @@ class SeneyeBaseCard extends HTMLElement {
 
   _title(key) {
     if (key === "rgb") return "RAW RGB";
+    if (key === "raw") return this._rawTitle();
     return this._t(key) !== key ? this._t(key)
       : (TITLES[key] || seneyeGenericTitle(key));
   }
@@ -2197,7 +2255,7 @@ class SeneyeBaseCard extends HTMLElement {
     }
     return { ph: "pH", nh3: "NH3", nh4: "NH4", o2: "O2",
       par: "PAR", lux: "Lux", kelvin: "Kelvin",
-      rgb: "RGB", light: "Light" }[key] || this._title(key);
+      rgb: "RGB", raw: "RAW", light: "Light" }[key] || this._title(key);
   }
 
   _presetKey() {
@@ -2229,6 +2287,15 @@ class SeneyeBaseCard extends HTMLElement {
 
   async _loadHistory(key) {
     this._historyKey = key;
+    if (key === "raw") {
+      // Current spectrum only, no history fetch: the
+      // curve re-renders from live states on every hass
+      // update, and there is no range picker to offer.
+      this._history = { raw: true };
+      this._historyLoadedAt = Date.now();
+      this._render();
+      return;
+    }
     if (key === "rgb") return this._loadRgbHistory();
     if (!this._supported(key)) {
       this._history = { error:
@@ -2367,6 +2434,12 @@ class SeneyeBaseCard extends HTMLElement {
   _historyPanel() {
     const key = this._historyKey;
     if (!key) return "";
+    if (key === "raw") {
+      // The spectrum curve itself, title carried by the
+      // graph header above it; no 24h/7d picker (the
+      // curve is the current point, not a history).
+      return `<div class="history raw-history">${this._spectrumGraphs(true)}</div>`;
+    }
     const showLines = this._config?.show_range_lines !== false;
     const def = RANGES[key] || {};
     const min = showLines && def.min
@@ -2677,12 +2750,14 @@ class SeneyeBaseCard extends HTMLElement {
       ? [...ALL_READINGS.map(([key]) => key),
           ...(["red", "green", "blue"].some((c) =>
             this._entities()[`light_${c}`]) ? ["rgb"] : []),
+          ...(this._showRawChip() ? ["raw"] : []),
           ...this._genericKeys()].filter((key) =>
-          key === graphKey || key === "rgb" ||
+          key === "raw" ? this._showRawChip()
+          : key === graphKey || key === "rgb" ||
           (this._supported(key) && this._entities()[key]))
       : [];
     const graphChips = graphChipKeys.map((key) => {
-      const reason = key === "rgb" ? null
+      const reason = key === "rgb" || key === "raw" ? null
         : !this._supported(key)
         ? `not a ${this._model() || ""} reading`
         : this._missingReason(key) ||
@@ -2692,9 +2767,11 @@ class SeneyeBaseCard extends HTMLElement {
           ${reason ? `data-missing="${esc(reason)}" title="${esc(reason)}"` : ""}
           aria-label="${esc(this._title(key))}${reason ? ` ${esc(reason)}` : ""}">${esc(this._chipLabel(key))}${reason ? " ?" : ""}</button>`;
     }).join("");
-    const graphState = graphKey && graphKey !== "rgb"
+    const graphState = graphKey && graphKey !== "rgb" &&
+        graphKey !== "raw"
       ? this._state(graphKey) : null;
-    const graphReason = graphKey && graphKey !== "rgb"
+    const graphReason = graphKey && graphKey !== "rgb" &&
+        graphKey !== "raw"
       ? (!this._supported(graphKey)
           ? `not a ${this._model() || ""} reading on this tank`
           : this._missingReason(graphKey) ||
@@ -2709,6 +2786,8 @@ class SeneyeBaseCard extends HTMLElement {
     const graphNow = kind === "graph" && graphKey
       ? `<div class="graph-now" data-graph-key="${graphKey}">${esc(this._title(graphKey))}: ${graphKey === "rgb"
           ? rgbNow
+          : graphKey === "raw"
+          ? this._rawNow()
           : graphState && graphState.value !== null
           ? `${esc(graphState.raw)}<small>${esc(graphState.unit)}</small>`
           : `<span class="graph-missing">${esc(graphReason || "no data")}</span>`}</div>`
@@ -3377,7 +3456,7 @@ class SeneyeCardEditor extends HTMLElement {
       show_alert: ["full", "readings", "compact"],
       show_range_lines: ["full", "readings", "light",
         "compact", "graph"],
-      show_spectrum: ["full", "light"],
+      show_spectrum: ["full", "light", "graph"],
       show_status: ["full", "status", "compact"],
     };
     for (const [key, kinds] of Object.entries(kindOptions)) {
@@ -3477,7 +3556,7 @@ class SeneyeCardEditor extends HTMLElement {
       .includes(kind);
     const showStatus = ["full", "status", "compact"]
       .includes(kind);
-    const showSpectrum = ["full", "light"].includes(kind);
+    const showSpectrum = ["full", "light", "graph"].includes(kind);
     const select = (id, label, options, value) => `
       <label for="${id}">${label}</label>
       <select id="${id}">${options.map(([v, text]) =>
@@ -3638,13 +3717,17 @@ class SeneyeCardEditor extends HTMLElement {
       ${kind === "graph" ? select("reading", "Reading to graph",
         [...ALL_READINGS.filter(([key]) => this._supported(key))
           .map(([key]) => [key, TITLES[key]]),
+         ["rgb", "RAW RGB (history lines)"],
+         ["raw", "RAW Spectrum (curve)"],
          ...seneyeGenericKeys(c.entities)
            .map((key) => [key, seneyeGenericTitle(key)]),
          ...(TITLES[c.reading] && !this._supported(c.reading)
            ? [[c.reading,
                `${TITLES[c.reading]} (not on this model)`]]
            : [])],
-        TITLES[c.reading] || seneyeIsGenericKey(c.reading)
+        TITLES[c.reading] || c.reading === "rgb" ||
+          c.reading === "raw" ||
+          seneyeIsGenericKey(c.reading)
           ? c.reading : "temperature") : ""}
       <label for="accent">Accent colour</label>
       <div class="row">
@@ -3687,7 +3770,7 @@ class SeneyeCardEditor extends HTMLElement {
       ${showSpectrum ? `<label><input id="show_spectrum" type="checkbox"
         ${c.show_spectrum !== false ? "checked" : ""}>
         RAW Spectrum graph (${this._model() === "home" ||
-          this._model() === "pond" ? "Lux" : "PAR / Lux"} curve)</label>` : ""}
+          this._model() === "pond" ? "Lux" : "PAR / Lux"} curve${kind === "graph" ? ", RAW chip" : ""})</label>` : ""}
       ${showFeed ? `<label><input id="show_buttons" type="checkbox"
         ${c.show_buttons !== false ? "checked" : ""}>
         Maintenance / activate slide / feed buttons</label>` : ""}
@@ -3861,8 +3944,8 @@ const SENEYE_CARDS = [
   ["seneye-compact-card", "compact", "Seneye compact card",
     "One-line strip: tank name, status and the key readings."],
   ["seneye-graph-card", "graph", "Seneye graph card",
-    "24h/7d graph with short reading chips, a RAW RGB " +
-    "chip, limit colours and user-limit lines.",
+    "24h/7d graph with short reading chips, RAW RGB and " +
+    "RAW Spectrum chips, limit colours and user-limit lines.",
     { reading: "temperature" }],
 ];
 

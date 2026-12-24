@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.20"
+VERSION = "0.5.21"
 
 def entry_identity(entry: object) -> str:
     """Stable identity prefix for device/entity unique ids.
