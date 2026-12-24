@@ -249,22 +249,29 @@ const ENTITY_FIELDS = {
     ["lux_light_green", "RAW Spectrum (Lux) green entity", ["sensor"], ["lux_light_green"]],
     ["lux_light_blue", "RAW Spectrum (Lux) blue entity", ["sensor"], ["lux_light_blue"]],
   ],
+  // Limit suffixes include the real entity names: the
+  // entities are named e.g. "PAR min limit", so their ids
+  // end _par_min_limit (or _par_min_limit_unconfirmed when
+  // created while unconfirmed), never _par_safe_min. The
+  // *_safe_* forms stay for hand-renamed entities. Without
+  // the name forms, limit entities added in a later version
+  // never auto-filled on cards saved before they existed.
   ranges: [
-    ["temperature_safe_min", "Temp min limit entity", ["sensor", "number"], ["temperature_safe_min", "temperature_safe_min_setting"]],
-    ["temperature_safe_max", "Temp max limit entity", ["sensor", "number"], ["temperature_safe_max", "temperature_safe_max_setting"]],
-    ["ph_safe_min", "pH min limit entity", ["sensor", "number"], ["ph_safe_min", "ph_safe_min_setting"]],
-    ["ph_safe_max", "pH max limit entity", ["sensor", "number"], ["ph_safe_max", "ph_safe_max_setting"]],
-    ["nh3_warning", "NH3 warning entity", ["sensor", "number"], ["nh3_warning", "nh3_warning_setting"]],
-    ["nh3_safe_max", "NH3 max limit entity", ["sensor", "number"], ["nh3_safe_max", "nh3_safe_max_setting"]],
-    ["nh4_warning", "NH4 warning entity", ["sensor", "number"], ["nh4_warning", "nh4_warning_setting"]],
-    ["nh4_safe_max", "NH4 max limit entity", ["sensor", "number"], ["nh4_safe_max", "nh4_safe_max_setting"]],
-    ["o2_safe_min", "O2 min limit entity", ["sensor", "number"], ["o2_safe_min", "o2_safe_min_setting"]],
-    ["par_safe_min", "PAR min limit entity", ["sensor", "number"], ["par_safe_min", "par_safe_min_setting"]],
-    ["par_safe_max", "PAR max limit entity", ["sensor", "number"], ["par_safe_max", "par_safe_max_setting"]],
-    ["lux_safe_min", "Lux min limit entity", ["sensor", "number"], ["lux_safe_min", "lux_safe_min_setting"]],
-    ["lux_safe_max", "Lux max limit entity", ["sensor", "number"], ["lux_safe_max", "lux_safe_max_setting"]],
-    ["kelvin_safe_min", "Kelvin min limit entity", ["sensor", "number"], ["kelvin_safe_min", "kelvin_safe_min_setting"]],
-    ["kelvin_safe_max", "Kelvin max limit entity", ["sensor", "number"], ["kelvin_safe_max", "kelvin_safe_max_setting"]],
+    ["temperature_safe_min", "Temp min limit entity", ["sensor", "number"], ["temperature_safe_min", "temperature_safe_min_setting", "temp_min_limit", "temp_min_limit_unconfirmed", "temperature_min_limit", "temperature_min_limit_unconfirmed"]],
+    ["temperature_safe_max", "Temp max limit entity", ["sensor", "number"], ["temperature_safe_max", "temperature_safe_max_setting", "temp_max_limit", "temp_max_limit_unconfirmed", "temperature_max_limit", "temperature_max_limit_unconfirmed"]],
+    ["ph_safe_min", "pH min limit entity", ["sensor", "number"], ["ph_safe_min", "ph_safe_min_setting", "ph_min_limit", "ph_min_limit_unconfirmed"]],
+    ["ph_safe_max", "pH max limit entity", ["sensor", "number"], ["ph_safe_max", "ph_safe_max_setting", "ph_max_limit", "ph_max_limit_unconfirmed"]],
+    ["nh3_warning", "NH3 warning entity", ["sensor", "number"], ["nh3_warning", "nh3_warning_setting", "nh3_warning_unconfirmed"]],
+    ["nh3_safe_max", "NH3 max limit entity", ["sensor", "number"], ["nh3_safe_max", "nh3_safe_max_setting", "nh3_max_limit", "nh3_max_limit_unconfirmed"]],
+    ["nh4_warning", "NH4 warning entity", ["sensor", "number"], ["nh4_warning", "nh4_warning_setting", "nh4_warning_unconfirmed"]],
+    ["nh4_safe_max", "NH4 max limit entity", ["sensor", "number"], ["nh4_safe_max", "nh4_safe_max_setting", "nh4_max_limit", "nh4_max_limit_unconfirmed"]],
+    ["o2_safe_min", "O2 min limit entity", ["sensor", "number"], ["o2_safe_min", "o2_safe_min_setting", "o2_min_limit", "o2_min_limit_unconfirmed"]],
+    ["par_safe_min", "PAR min limit entity", ["sensor", "number"], ["par_safe_min", "par_safe_min_setting", "par_min_limit", "par_min_limit_unconfirmed"]],
+    ["par_safe_max", "PAR max limit entity", ["sensor", "number"], ["par_safe_max", "par_safe_max_setting", "par_max_limit", "par_max_limit_unconfirmed"]],
+    ["lux_safe_min", "Lux min limit entity", ["sensor", "number"], ["lux_safe_min", "lux_safe_min_setting", "lux_min_limit", "lux_min_limit_unconfirmed"]],
+    ["lux_safe_max", "Lux max limit entity", ["sensor", "number"], ["lux_safe_max", "lux_safe_max_setting", "lux_max_limit", "lux_max_limit_unconfirmed"]],
+    ["kelvin_safe_min", "Kelvin min limit entity", ["sensor", "number"], ["kelvin_safe_min", "kelvin_safe_min_setting", "kelvin_min_limit", "kelvin_min_limit_unconfirmed"]],
+    ["kelvin_safe_max", "Kelvin max limit entity", ["sensor", "number"], ["kelvin_safe_max", "kelvin_safe_max_setting", "kelvin_max_limit", "kelvin_max_limit_unconfirmed"]],
   ],
   status: [
     ["status", "Status entity", ["sensor"], ["status"]],
@@ -1463,28 +1470,33 @@ class SeneyeBaseCard extends HTMLElement {
         if (cleared.has(key)) continue;
         if (!exists(configured[key])) entities[key] = entityId;
       }
-    } else if (this._config?.show_spectrum !== false) {
-      // Older/copied card configs predate the RAW chip:
+    } else {
+      // Older/copied card configs predate newer entities:
       // they carry the reading entities but no spectrum
-      // entities and no device_id, so RAW/RGB never
-      // showed until the card was rebuilt in the editor.
-      // Fill ONLY the missing spectrum keys, from the one
-      // Seneye device the configured entities belong to;
-      // failing that (no registry), from sibling entity
-      // ids sharing the configured entities' prefix
-      // (sensor.reef_temperature -> sensor.reef_light_red)
-      // when those siblings actually exist. An explicit
-      // show_spectrum: false, or a spectrum picker the
-      // user cleared, stays off; no spectrum entities
-      // anywhere fills nothing (no dead chip).
-      const spectrumKeys = ["light_red", "light_green",
+      // entities (RAW chip) and/or no newer limit entities,
+      // and no device_id, so those never showed until the
+      // card was rebuilt in the editor. Fill ONLY the
+      // missing spectrum/limit keys, from the one Seneye
+      // device the configured entities belong to; failing
+      // that (no registry), from sibling entity ids sharing
+      // the configured entities' prefix
+      // (sensor.reef_temperature -> sensor.reef_light_red,
+      // sensor.reef_par_min_limit) when those siblings
+      // actually exist. An explicit show_spectrum: false
+      // blocks only the spectrum keys; a picker the user
+      // cleared stays cleared; entities that exist nowhere
+      // fill nothing (no dead chip, no invented line).
+      const spectrumKeys = this._config?.show_spectrum ===
+          false ? [] : ["light_red", "light_green",
         "light_blue", "lux_light_red", "lux_light_green",
         "lux_light_blue"];
+      const limitKeys = Object.values(RANGES).flatMap(
+        (range) => Object.values(range));
       const anchor = seneyeAnchorDeviceId(
         this._hass, configured);
       const found = anchor
         ? seneyeEntitiesForDevice(this._hass, anchor) : {};
-      for (const key of spectrumKeys) {
+      for (const key of [...spectrumKeys, ...limitKeys]) {
         if (cleared.has(key) || exists(configured[key])) {
           continue;
         }
@@ -1509,10 +1521,18 @@ class SeneyeBaseCard extends HTMLElement {
                 objectId.endsWith(`_${suffix}`)) {
               const prefix = objectId.slice(
                 0, objectId.length - suffix.length);
-              const candidate =
-                `${domain}.${prefix}${key}`;
-              if (this._hass.states?.[candidate]) {
-                candidates.add(candidate);
+              // Candidate ids use the field's known name
+              // suffixes (par_min_limit, not just the config
+              // key par_safe_min), sensor domain: the line
+              // sensor is what graphs/judging read.
+              const wanted = ENTITY_FIELD_BY_KEY[key]?.[3] ||
+                [key];
+              for (const want of wanted) {
+                const candidate =
+                  `sensor.${prefix}${want}`;
+                if (this._hass.states?.[candidate]) {
+                  candidates.add(candidate);
+                }
               }
             }
           }
