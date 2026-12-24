@@ -2051,7 +2051,9 @@ def _custom_card(
 
 
 def _card_set_cards(
-    device: dict, settings: DashboardSettings
+    device: dict,
+    settings: DashboardSettings,
+    spectrum_bars: bool = False,
 ) -> list[dict]:
     """Top cards per tank for the card-set pick.
 
@@ -2063,7 +2065,12 @@ def _card_set_cards(
     caller still adds the warning banner, extras and
     graphs their own picks call for. History graphs below
     are added by the caller either way. The photo rides
-    the first card only.
+    the first card only. ``spectrum_bars``: the graphs
+    section below already carries the RAW graph, so the
+    top card's spectrum area is compact horizontal B/G/R
+    bars instead of a second RAW curve (reporter ask:
+    the top card straight across the top, RAW graph not
+    in it).
     """
     entities = device["entities"]
     generic = (
@@ -2105,7 +2112,16 @@ def _card_set_cards(
         )
         if has_content:
             cards.append(
-                _custom_card(device, settings, include_photo=False)
+                _custom_card(
+                    device,
+                    settings,
+                    include_photo=False,
+                    extra=(
+                        {"spectrum_style": "bars"}
+                        if spectrum_bars
+                        else None
+                    ),
+                )
             )
     else:
         water = tuple(key for key in picked if key in WATER_KEYS)
@@ -2142,6 +2158,11 @@ def _card_set_cards(
                     readings=light,
                     show_alert=False,
                     include_photo=False,
+                    extra=(
+                        {"spectrum_style": "bars"}
+                        if spectrum_bars
+                        else None
+                    ),
                 )
             )
         # Status unticked + buttons on keeps the status card
@@ -2311,7 +2332,11 @@ def _card_views(
         )
         if countdown is not None:
             extras.append(countdown)
-        top_cards = _card_set_cards(device, settings)
+        # Panel/single below carries RAW/RGB graphs, so
+        # the top card gets B/G/R bars, not a second curve.
+        top_cards = _card_set_cards(
+            device, settings, spectrum_bars=bool(below)
+        )
         # Warning exactly once per tank.
         if settings.banner and not any(
             card.get("show_alert") for card in top_cards

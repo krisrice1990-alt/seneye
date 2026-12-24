@@ -303,20 +303,22 @@ class GraphFixTests(unittest.TestCase):
 
     # 1. History gaps.
     def test_silent_gap_breaks_no_diagonal(self):
+        # v0.5.29: silent gaps step-hold however long (a
+        # stable overnight reading writes no rows); only
+        # unavailable rows break. One line, flat hold, no
+        # diagonal across the silent stretch.
         lines = _lines(self.out["silentGap"])
-        self.assertEqual(len(lines), 2)
-        for line in lines:
-            span, _ = _x_span(line)
-            # Each cluster spans 2h of the 24h window.
-            self.assertLess(span, 60)
+        self.assertEqual(len(lines), 1)
 
     def test_unavailable_row_breaks(self):
         self.assertEqual(len(_lines(self.out["nullBreak"])), 2)
 
     def test_isolated_point_is_a_dot(self):
+        # Silent stretches around the point step-hold, so
+        # it joins the line instead of sitting as a dot.
         html = self.out["isolated"]
-        self.assertEqual(html.count('class="history-isolated"'), 1)
-        self.assertEqual(len(_lines(html)), 2)
+        self.assertEqual(html.count('class="history-isolated"'), 0)
+        self.assertEqual(len(_lines(html)), 1)
 
     def test_real_zeros_do_not_break(self):
         html = self.out["zeros"]
@@ -332,13 +334,11 @@ class GraphFixTests(unittest.TestCase):
 
     def test_no_vertical_shade_bars(self):
         html = self.out["sliver"]
-        self.assertEqual(len(_lines(html)), 2)
-        # Only the wide cluster shades; the sliver does not.
+        self.assertEqual(len(_lines(html)), 1)
         self.assertEqual(html.count('class="history-shade"'), 1)
         rgb = self.out["rgb"]
-        self.assertEqual(len(_lines(rgb, "rgb-line")), 7)
-        # 3 channels x 2 wide segments; red sliver unshaded.
-        self.assertEqual(rgb.count('class="rgb-shade"'), 6)
+        self.assertEqual(len(_lines(rgb, "rgb-line")), 3)
+        self.assertEqual(rgb.count('class="rgb-shade"'), 3)
 
     def test_duplicate_timestamps_collapse(self):
         for line in _lines(self.out["duplicate"]):
@@ -346,12 +346,10 @@ class GraphFixTests(unittest.TestCase):
             self.assertEqual(len(xs), len(set(xs)))
 
     def test_rgb_gap_breaks_per_channel(self):
-        # 3 channels x 2 clusters + red sliver segment.
+        # Silent stretches step-hold per channel: one line
+        # per channel, holding flat to the window end.
         self.assertEqual(
-            len(_lines(self.out["rgb"], "rgb-line")), 7)
-        for line in _lines(self.out["rgb"], "rgb-line"):
-            span, _ = _x_span(line)
-            self.assertLess(span, 60)
+            len(_lines(self.out["rgb"], "rgb-line")), 3)
 
     def test_loader_zero_vs_missing(self):
         self.assertEqual(
@@ -435,19 +433,24 @@ class GraphFixTests(unittest.TestCase):
         html = self.out["statsOn"]
         self.assertIn('data-history-stats="temperature"', html)
         self.assertIn(
-            "Min 24.0 °C · Avg 25.0 °C · Max 26.0 °C", html)
-        self.assertIn("(24h)", html)
+            "history-stat-min\">Min 24.0 °C</span>", html)
+        self.assertIn(
+            "history-stat-avg\">Avg 25.0 °C</span>", html)
+        self.assertIn(
+            "history-stat-max\">Max 26.0 °C</span>", html)
+        self.assertNotIn("(24h)", html)
         # Hand-written YAML string boolean honoured.
         self.assertIn("data-history-stats", self.out["statsString"])
 
     def test_stats_rgb_per_channel(self):
         html = self.out["statsRgb"]
         self.assertIn('data-history-stats="rgb"', html)
-        self.assertIn("R Min 10.0% · Avg 25.0% · Max 40.0%",
-                      html)
+        self.assertIn("R Min 10.0%</span>", html)
+        self.assertIn("Avg 25.0%</span>", html)
+        self.assertIn("Max 40.0%</span>", html)
         self.assertIn("G —", html)
-        self.assertIn("B Min 80.0% · Avg 90.0% · Max 100%",
-                      html)
+        self.assertIn("B Min 80.0%</span>", html)
+        self.assertIn("Max 100%</span>", html)
 
     def test_stats_no_data_no_line(self):
         self.assertNotIn("data-history-stats", self.out["statsError"])
@@ -458,13 +461,12 @@ class GraphFixTests(unittest.TestCase):
 
     def test_stats_period_switch_recomputes(self):
         self.assertIn(
-            "Min 24.0 °C · Avg 25.0 °C · Max 26.0 °C",
-            self.out["stats24h"])
-        self.assertIn("(24h)", self.out["stats24h"])
+            "Min 24.0 °C</span>", self.out["stats24h"])
+        self.assertNotIn("(24h)", self.out["stats24h"])
         self.assertIn(
-            "Min 20.0 °C · Avg 23.3 °C · Max 26.0 °C",
-            self.out["stats7d"])
-        self.assertIn("(7d)", self.out["stats7d"])
+            "Min 20.0 °C</span>", self.out["stats7d"])
+        self.assertIn("Avg 23.3 °C</span>", self.out["stats7d"])
+        self.assertNotIn("(7d)", self.out["stats7d"])
 
     def test_stats_editor_toggle_and_persistence(self):
         for html in (self.out["graphEditorHtml"],

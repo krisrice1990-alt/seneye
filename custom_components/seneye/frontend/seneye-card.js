@@ -56,6 +56,12 @@
  *   show_spectrum: true        (spectrum curve, default on;
  *                               full + light cards, and the
  *                               RAW chip on the graph card)
+ *   spectrum_style: curve|bars (full/light spectrum area:
+ *                               curve default; bars = compact
+ *                               horizontal B/G/R bars — the
+ *                               generated dashboard top card
+ *                               uses bars when its graph panel
+ *                               below already carries RAW)
  *   show_range_lines: true     (user-limit lines on the
  *                               in-card graph, default on;
  *                               false hides the lines only,
@@ -365,7 +371,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.28";
+const SENEYE_CARD_VERSION = "0.5.29";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -1309,7 +1315,8 @@ function seneyeNormalizeConfig(config) {
     }
   }
   for (const key of ["theme", "preset", "tile_size",
-    "layout", "look", "model", "reading"]) {
+    "layout", "look", "model", "reading",
+    "spectrum_style"]) {
     if (typeof normalized[key] === "string") {
       normalized[key] = normalized[key].trim().toLowerCase();
     }
@@ -1396,10 +1403,14 @@ function seneyeHistoryPoints(rows) {
 // threshold step-holds instead: the last reported value
 // runs flat to the next reported point, then steps to it
 // — the state Home Assistant actually held, no diagonal
-// ramp and no invented intermediate values. Only a silent
-// gap longer than the hard threshold (window/6, at least
-// the soft one) breaks, so a genuinely missing stretch
-// (recorder down, entity gone) still shows as missing.
+// ramp and no invented intermediate values. Silent gaps
+// hold however long they are (v0.5.29): a temperature
+// holding steady overnight writes no rows for hours, and
+// the old window/6 hard break punched that hole back in
+// on the dashboard card. Only unavailable/unknown rows
+// break — a real outage writes those. The last reported
+// value also holds flat to the window end (the state HA
+// still holds now), instead of the line stopping short.
 // The soft threshold follows the series' own sample
 // spacing (2.5x the median spacing), floored and capped
 // by the displayed period (window/96 to window/4). Real
@@ -1433,7 +1444,6 @@ function seneyeHistorySegments(points, windowStart, windowEnd) {
   const softGapMs = median === null ? windowMs / 4
     : Math.min(windowMs / 4,
         Math.max(windowMs / 96, median * 2.5));
-  const hardGapMs = Math.max(windowMs / 6, softGapMs);
   const segments = [];
   let segment = [];
   for (const point of sorted) {
@@ -1445,17 +1455,22 @@ function seneyeHistorySegments(points, windowStart, windowEnd) {
     if (segment.length) {
       const prev = segment[segment.length - 1];
       const gap = point[0] - prev[0];
-      if (gap > hardGapMs) {
-        segments.push(segment);
-        segment = [];
-      } else if (gap > softGapMs) {
+      if (gap > softGapMs) {
         // Step-hold the held state flat to this point.
         segment.push([point[0], prev[1], "hold"]);
       }
     }
     segment.push(point);
   }
-  if (segment.length) segments.push(segment);
+  if (segment.length) {
+    const lastPoint = segment[segment.length - 1];
+    if (Number.isFinite(windowEnd) &&
+        windowEnd > lastPoint[0] &&
+        windowEnd - lastPoint[0] > softGapMs) {
+      segment.push([windowEnd, lastPoint[1], "hold"]);
+    }
+    segments.push(segment);
+  }
   return segments;
 }
 // Min / Avg / Max of the reported points inside the
@@ -1619,8 +1634,8 @@ function rgbHistorySvg(series, windowStart, windowEnd) {
   // as three lines (red/green/blue), each with a faint
   // fill of its own colour. Spectrum points are sparse, so
   // short gaps join (dots kept on the reported points); an
-  // outage (unavailable rows, or a very long silent gap)
-  // breaks the line. A channel with no points is named in
+  // outage (unavailable rows) breaks the line; silent
+  // stretches step-hold however long. A channel with no points is named in
   // the legend as no data, never drawn as zero.
   const w = 640, h = 230, left = 56, right = 14, top = 22,
     bottom = 28;
@@ -1635,8 +1650,8 @@ function rgbHistorySvg(series, windowStart, windowEnd) {
     ((t - windowStart) / Math.max(1, windowEnd - windowStart)) * pw;
   const py = (v) => top + ((hi - v) / (hi - lo || 1)) * ph;
   // Break across outages, same rule as every history
-  // series: an unavailable/unknown row, or a very long
-  // silent gap, ends the segment — the line never
+  // series: an unavailable/unknown row ends the
+  // segment — the line never
   // interpolates across an outage as if the spectrum was
   // measured through it. Shorter silent gaps step-hold
   // the held value flat; a reported 0 (lights off)
@@ -2671,6 +2686,52 @@ class SeneyeBaseCard extends HTMLElement {
     return { prefix: "light_" };
   }
 
+  // Compact horizontal B/G/R bars instead of the curve
+  // (spectrum_style: bars). The generated dashboard top
+  // card uses these when the graph panel below already
+  // carries the RAW graph, so the curve is not duplicated
+  // in the top card (reporter ask); a hand full/light card
+  // can pick bars in the editor too. Same data, same
+  // disclaimer, missing channel named, never invented.
+  _spectrumBars() {
+    const { prefix, parOnly } = this._spectrumPrefix();
+    if (parOnly) {
+      return `<figure class="spectrum-curve spectrum-bars"><figcaption>${esc(this._t("lux_spectrum"))}</figcaption>
+             <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}</p></figure>`;
+    }
+    const configured = ["red", "green", "blue"].some(
+      (channel) => this._entities()[`${prefix}${channel}`]);
+    if (!configured) return this._spectrum(prefix);
+    const rows = [["blue", "Blue", "#42a5f5"],
+      ["green", "Green", "#66bb6a"],
+      ["red", "Red", "#ef5350"]].map(([channel, label, colour]) => {
+      const state = this._state(`${prefix}${channel}`);
+      const value = state && state.value !== null
+        ? state.value : null;
+      const pct = value === null ? 0
+        : Math.max(0, Math.min(100, value));
+      return `<div class="spectrum-bar-row" data-spectrum-bar="${channel}">
+        <span class="spectrum-bar-label" style="color:${colour}">${label}</span>
+        <span class="spectrum-bar-track"><span class="spectrum-bar-fill" style="width:${pct}%;background:${colour}"></span></span>
+        <span class="spectrum-bar-value">${value === null ? "no data" : `${esc(state.raw)}%`}</span>
+      </div>`;
+    }).join("");
+    const states = ["red", "green", "blue"]
+      .map((channel) => this._state(`${prefix}${channel}`));
+    const present = states.filter(
+      (state) => state && state.value !== null);
+    const rgb = {};
+    for (const channel of ["red", "green", "blue"]) {
+      const state = this._state(`${prefix}${channel}`);
+      rgb[channel] = state && state.value !== null
+        ? state.value : null;
+    }
+    const note = present.length
+      ? this._spectrumAgeNote(present, rgb) : "";
+    return `<figure class="spectrum-curve spectrum-bars"><figcaption>${esc(this._spectrumTitle(present.length ? present : states))}${seneyeSpectrumInfo(spectrumCaption(rgb))}</figcaption>
+      ${rows}${note ? `<p class="spectrum-note">${esc(note)}</p>` : ""}</figure>`;
+  }
+
   _spectrumGraphs(hideTitle = false) {
     const { prefix, parOnly } = this._spectrumPrefix();
     if (parOnly) {
@@ -3163,9 +3224,12 @@ class SeneyeBaseCard extends HTMLElement {
   // current-only, so it has no period stats.
   _historyStatsHtml(key) {
     if (this._config?.show_stats !== true) return "";
-    const period = (this._historyHours || 24) === 168
-      ? "7d" : "24h";
     const { windowStart, windowEnd } = this._history || {};
+    // Min left, Avg centre, Max right (reporter ask); no
+    // period text in the footer — the selected 24h/7d
+    // button already says which period these are for.
+    const row = (stat, shown, prefix = "") =>
+      `<p class="history-stats"><span class="history-stat history-stat-min">${prefix}Min ${shown(stat.min)}</span><span class="history-stat history-stat-avg">Avg ${shown(stat.avg)}</span><span class="history-stat history-stat-max">Max ${shown(stat.max)}</span></p>`;
     if (this._history?.series) {
       const channels = [["red", "R"], ["green", "G"],
         ["blue", "B"]];
@@ -3173,17 +3237,17 @@ class SeneyeBaseCard extends HTMLElement {
         seneyeHistoryStats(this._history.series[channel],
           windowStart, windowEnd));
       if (!stats.some(Boolean)) return "";
-      const spans = channels.map(([channel, label], i) => {
+      const rows = channels.map(([channel, label], i) => {
         const dot = `<span class="rgb-dot" data-rgb-dot="${channel}" style="background:${SENEYE_RGB_COLOURS[channel]}"></span>`;
         const stat = stats[i];
-        return `<span class="history-stat-channel">${dot}${label} ` +
-          (stat
-            ? `Min ${seneyeFormatGraphValue(stat.min)}% · ` +
-              `Avg ${seneyeFormatGraphValue(stat.avg)}% · ` +
-              `Max ${seneyeFormatGraphValue(stat.max)}%`
-            : "—") + `</span>`;
+        if (!stat) {
+          return `<p class="history-stats"><span class="history-stat history-stat-min">${dot}${label} —</span><span class="history-stat history-stat-avg"></span><span class="history-stat history-stat-max"></span></p>`;
+        }
+        return row(stat,
+          (v) => `${seneyeFormatGraphValue(v)}%`,
+          `${dot}${label} `);
       }).join("");
-      return `<p class="history-stats" data-history-stats="rgb">${spans}<span class="history-stats-period">(${period})</span></p>`;
+      return `<div data-history-stats="rgb">${rows}</div>`;
     }
     if (this._history?.points) {
       const stat = seneyeHistoryStats(this._history.points,
@@ -3195,7 +3259,7 @@ class SeneyeBaseCard extends HTMLElement {
           : "");
       const shown = (v) => `${seneyeFormatGraphValue(v)}` +
         (unit ? ` ${esc(unit)}` : "");
-      return `<p class="history-stats" data-history-stats="${esc(key)}">Min ${shown(stat.min)} · Avg ${shown(stat.avg)} · Max ${shown(stat.max)} <span class="history-stats-period">(${period})</span></p>`;
+      return `<div data-history-stats="${esc(key)}">${row(stat, shown)}</div>`;
     }
     return "";
   }
@@ -4315,7 +4379,8 @@ class SeneyeBaseCard extends HTMLElement {
     const spectrumCurve = config.show_spectrum !== false &&
         (kind === "light" ||
         (kind === "full" && layout !== "compact"))
-      ? this._spectrumGraphs()
+      ? (config.spectrum_style === "bars"
+          ? this._spectrumBars() : this._spectrumGraphs())
       : "";
     const last = this._state("last_reading");
     // Photo header on every card kind (the generated
@@ -4418,16 +4483,39 @@ class SeneyeBaseCard extends HTMLElement {
       rgbNow + seneyeSpectrumInfo(spectrumCaption(rgbValues));
     const rawHeader = seneyeRgbDots(["blue", "green", "red"]) +
       this._rawNow();
+    // Two-line graph header on every graph card (reporter
+    // ask): "Temperature:" on line one, the value on line
+    // two coloured by its current warning level — blue
+    // below the limit min, green in range, orange in the
+    // warning zone, red above the limit max, neutral when
+    // limits are unconfirmed/unchecked or the reading is
+    // stale. Fixed two-line height keeps panel cards in
+    // step whatever the reading name length.
+    const graphValueClass = (() => {
+      if (!graphKey || graphKey === "rgb" ||
+          graphKey === "raw" || !graphState ||
+          graphState.value === null ||
+          graphState.live === false) return "unknown";
+      const { min, max, warning } = this._rangeInfo(graphKey);
+      const value = graphState.value;
+      if (min.confirmed && min.value !== null &&
+          value < min.value) return "below";
+      if (max.confirmed && max.value !== null &&
+          value > max.value) return "bad";
+      if (warning.confirmed && warning.value !== null &&
+          value >= warning.value) return "warn";
+      return this._judge(graphKey, value) || "unknown";
+    })();
     const graphNow = kind === "graph" && !graphKey
-      ? `<div class="graph-now graph-missing" data-graph-key="">${esc(this._t("all_graph_hidden"))}</div>`
+      ? `<div class="graph-now graph-missing" data-graph-key=""><span class="graph-now-title">${esc(this._t("all_graph_hidden"))}</span><span class="graph-now-value unknown">—</span></div>`
       : kind === "graph" && graphKey
-      ? `<div class="graph-now" data-graph-key="${graphKey}">${esc(this._title(graphKey))}: ${graphKey === "rgb"
+      ? `<div class="graph-now" data-graph-key="${graphKey}"><span class="graph-now-title">${esc(this._title(graphKey))}:</span><span class="graph-now-value ${graphValueClass}">${graphKey === "rgb"
           ? rgbHeader
           : graphKey === "raw"
           ? rawHeader
           : graphState && graphState.value !== null
           ? `${esc(graphState.raw)}<small>${esc(graphState.unit)}</small>`
-          : `<span class="graph-missing">${esc(graphReason || "no data")}</span>`}</div>`
+          : `<span class="graph-missing">${esc(graphReason || "no data")}</span>`}</span></div>`
       : "";
     const lastReason = this._showStatus() &&
         ["full", "status"].includes(kind)
@@ -4702,13 +4790,28 @@ class SeneyeBaseCard extends HTMLElement {
       .rgb-dot { display: inline-block; width: 9px; height: 9px;
         border-radius: 50%; flex: none;
         box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
-      .history-stats { display: flex; flex-wrap: wrap;
-        gap: 4px 14px; align-items: center;
+      .history-stats { display: flex; align-items: center;
         margin: 8px 0 2px; font-size: .9rem; font-weight: 650;
         overflow-wrap: anywhere; }
-      .history-stat-channel { display: inline-flex;
+      .history-stat { flex: 1 1 0; display: inline-flex;
         align-items: center; gap: 5px; }
-      .history-stats-period { opacity: .72; }
+      .history-stat-min { justify-content: flex-start;
+        text-align: left; }
+      .history-stat-avg { justify-content: center;
+        text-align: center; }
+      .history-stat-max { justify-content: flex-end;
+        text-align: right; }
+      .spectrum-bars { padding-bottom: 8px; }
+      .spectrum-bar-row { display: flex; align-items: center;
+        gap: 10px; padding: 3px 8px; }
+      .spectrum-bar-label { flex: 0 0 3.2rem; font-weight: 750; }
+      .spectrum-bar-track { flex: 1 1 auto; height: 12px;
+        border-radius: 999px; overflow: hidden;
+        background: rgba(127,127,127,.25); }
+      .spectrum-bar-fill { display: block; height: 100%;
+        border-radius: inherit; }
+      .spectrum-bar-value { flex: 0 0 4.5rem; text-align: right;
+        font-weight: 750; }
       svg { width: 100%; height: auto; display: block; }
       svg .grid { stroke: rgba(127,127,127,.35); stroke-width: 1; }
       svg .tick { fill: #c3cad6; font-size: 13px; }
@@ -4765,8 +4868,22 @@ class SeneyeBaseCard extends HTMLElement {
         font-weight: 700; font-size: .9rem; }
       .chip.active { background: var(--accent); border-color: var(--accent);
         color: var(--seneye-on-accent); }
-      .graph-now { font-size: 1.6rem; font-weight: 800;
-        line-height: 1.25; overflow-wrap: anywhere; }
+      .graph-now { display: flex; flex-direction: column;
+        justify-content: center; min-height: 4.4rem;
+        margin-top: 10px; overflow-wrap: anywhere; }
+      .graph-now-title { font-size: 1.05rem; font-weight: 750;
+        line-height: 1.3; opacity: .85; }
+      .graph-now-value { font-size: 1.6rem; font-weight: 800;
+        line-height: 1.25; }
+      .graph-now-value.good { color: #66bb6a; }
+      .card.light .graph-now-value.good { color: #2e7d32; }
+      .graph-now-value.warn { color: #fb8c00; }
+      .card.light .graph-now-value.warn { color: #e65100; }
+      .graph-now-value.bad { color: #ef5350; }
+      .card.light .graph-now-value.bad { color: #c62828; }
+      .graph-now-value.below { color: #42a5f5; }
+      .card.light .graph-now-value.below { color: #1565c0; }
+      .graph-now-value.unknown { color: inherit; }
       .graph-now small { font-size: 1rem; opacity: .72; margin-left: 3px;
         vertical-align: baseline; line-height: 1; }
       .tile.dial { position: relative; border: none;
@@ -5865,7 +5982,12 @@ class SeneyeCardEditor extends HTMLElement {
       ${showSpectrum ? `<label><input id="show_spectrum" type="checkbox"
         ${c.show_spectrum !== false ? "checked" : ""}>
         RAW Spectrum graph (${this._model() === "home" ||
-          this._model() === "pond" ? "Lux" : "PAR / Lux"} curve${kind === "graph" ? ", RAW chip" : ""})</label>` : ""}
+          this._model() === "pond" ? "Lux" : "PAR / Lux"} curve${kind === "graph" ? ", RAW chip" : ""})</label>
+      ${["full", "light"].includes(kind) ? `<label>Spectrum style
+        <select id="spectrum_style">
+          <option value="curve" ${c.spectrum_style !== "bars" ? "selected" : ""}>Curve</option>
+          <option value="bars" ${c.spectrum_style === "bars" ? "selected" : ""}>Horizontal B/G/R bars</option>
+        </select> (bars keep the top card compact when a graph panel below carries RAW)</label>` : ""}` : ""}
       <label><input id="hide_header" type="checkbox"
         ${c.hide_header === true ? "checked" : ""}>
         ${esc(this._t("hide_header"))} (tank name / photo / status pill)</label>
@@ -5951,6 +6073,8 @@ class SeneyeCardEditor extends HTMLElement {
       this._changed({ show_range_lines: e.target.checked }));
     on("show_stats", "change", (e) =>
       this._changed({ show_stats: e.target.checked }));
+    on("spectrum_style", "change", (e) =>
+      this._changed({ spectrum_style: e.target.value }));
     on("show_status", "change", (e) =>
       this._changed({ show_status: e.target.checked }));
     on("hide_header", "change", (e) =>

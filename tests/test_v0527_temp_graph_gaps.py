@@ -267,8 +267,11 @@ class TempGraphGapTests(unittest.TestCase):
             self.assertEqual(
                 len(_lines(html)), 1, key)
             stats = re.search(
-                r'data-history-stats="[^"]+">Min .*? · '
-                r'Avg .*? · Max ', html)
+                r'history-stat-min">Min .*?</span>'
+                r'<span class="history-stat history-stat-avg">'
+                r'Avg .*?</span>'
+                r'<span class="history-stat history-stat-max">'
+                r'Max ', html)
             self.assertIsNotNone(stats, key)
 
     def test_auth_outage_still_breaks(self):
@@ -276,8 +279,10 @@ class TempGraphGapTests(unittest.TestCase):
             len(_lines(self.out["authOutage"])), 2)
 
     def test_very_long_silent_gap_breaks(self):
+        # v0.5.29: silent holds however long; only
+        # unavailable rows break.
         self.assertEqual(
-            len(_lines(self.out["longSilent"])), 2)
+            len(_lines(self.out["longSilent"])), 1)
 
     def test_rgb_silent_gap_holds_without_hold_dots(self):
         html = self.out["rgb"]
@@ -293,19 +298,19 @@ class TempGraphGapTests(unittest.TestCase):
 
     def test_week_window_thresholds(self):
         self.assertEqual(len(_lines(self.out["weekHold"])), 1)
-        self.assertEqual(len(_lines(self.out["weekBreak"])), 2)
+        self.assertEqual(len(_lines(self.out["weekBreak"])), 1)
 
     def test_version_bumped(self):
         import json as _json
         manifest = _json.loads(
             (ROOT / "custom_components" / "seneye"
              / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.5.28")
+        self.assertEqual(manifest["version"], "0.5.29")
         const = (ROOT / "custom_components" / "seneye"
                  / "const.py").read_text(encoding="utf-8")
-        self.assertIn('VERSION = "0.5.28"', const)
+        self.assertIn('VERSION = "0.5.29"', const)
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.28"',
+            'SENEYE_CARD_VERSION = "0.5.29"',
             CARD_JS.read_text(encoding="utf-8"))
 
 
