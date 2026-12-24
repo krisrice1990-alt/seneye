@@ -493,7 +493,8 @@ covers the same options for hand-made cards:
   the reason, never toggled. A button whose entity is
   missing or unavailable is disabled with the reason, and a
   failed service call shows its error on the card.
-- **Heater controller** — optional `climate` entity (pick it in
+- **Heater controller (new, not yet tested on a real heater
+  controller)** — optional `climate` entity (pick it in
   Configure → Card look, or in the card editor) shown as a row
   under the temperature on the full/readings/compact cards and
   the generated dashboard: Heating / Idle / Off / Paused, the
@@ -501,18 +502,26 @@ covers the same options for hand-made cards:
   with the difference, and its target (low–high range or
   single setpoint). **Heat / Pause / Off** buttons (Pause only
   when the entity supports it) and target **−/+** steppers
-  control it right from the row; a range target steps both
+  in the row; a range target steps both
   ends together, keeping its width. Turning off asks first,
-  so an accidental tap cannot leave the tank cold. Controls
-  go through your existing heater setup — Seneye never talks
-  to the heater directly — and the controller's own safeties
-  (overheat cut-off, high/low alarms and the rest) stay in
-  the controller. If the climate entity itself reports an
+  so an accidental tap cannot leave the tank cold. The
+  buttons send standard Home Assistant commands to the entity
+  you picked, through your existing heater setup — Seneye
+  never talks to the heater directly — so whether they take
+  effect depends on that entity accepting them, which has
+  not been tested on a real heater controller yet. Test
+  carefully and watch the tank the first times you use them;
+  if something misbehaves, open an issue with a debug log
+  and diagnostics. The controller's own safeties (overheat
+  cut-off, high/low alarms and the rest) stay in the
+  controller. If the climate entity itself reports an
   alarm or fault, the row shows a plain **Heater alarm**
   warning beside the Seneye readings. The row is hidden until
   a heater entity is picked, and tapping it outside the
-  controls opens the heater entity's own page. Works with any
-  integration that exposes the heater as a `climate` entity.
+  controls opens the heater entity's own page. It is meant
+  for any integration that exposes the heater as a `climate`
+  entity, but that is unproven until someone tests it on
+  real hardware.
   If your heater has no `climate` entity and is set up as
   separate hand-mapped pieces instead, leave the climate pick
   empty and use the hand-mapped picks beside it (Configure →

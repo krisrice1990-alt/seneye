@@ -4841,8 +4841,10 @@ class SeneyeCardEditor extends HTMLElement {
       temperatures, plus an alarm warning if the entity
       itself exposes one. Heat/Pause/Off and target steppers
       forward to that entity through your existing heater
-      setup; the controller's own safeties stay in the
-      controller. Turning off asks first. Tapping the row
+      setup. New and not yet tested on a real heater
+      controller — test carefully and watch the tank. The
+      controller's own safeties stay in the controller.
+      Turning off asks first. Tapping the row
       outside the controls opens its more-info. Only
       climate entities; any
       other domain is shown disabled on the card with the
