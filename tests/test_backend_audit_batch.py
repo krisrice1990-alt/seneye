@@ -510,7 +510,7 @@ class RegistryRepairBatchTests(unittest.TestCase):
             identifiers={
                 ("seneye", const.device_identifier(identity, "1"))
             },
-            config_entries={"entry-1"},
+            config_entry_id="entry-1",
         )
         old = types.SimpleNamespace(
             id="dev-old",
@@ -519,7 +519,7 @@ class RegistryRepairBatchTests(unittest.TestCase):
                     "old-identity", "1"
                 ))
             },
-            config_entries={"gone-entry"},
+            config_entry_id="gone-entry",
         )
         items = [
             _RegistryItem(
@@ -554,7 +554,7 @@ class RegistryRepairBatchTests(unittest.TestCase):
             identifiers={
                 ("seneye", const.device_identifier(identity, "1"))
             },
-            config_entries={"entry-1"},
+            config_entry_id="entry-1",
             name="Tank",
             model=device.model,
             name_by_user="My Tank",

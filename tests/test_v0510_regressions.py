@@ -427,7 +427,7 @@ class MissingTankTests(unittest.TestCase):
             identifiers={
                 ("seneye", const.device_identifier(identity, "1"))
             },
-            config_entries={entry.entry_id},
+            config_entry_id=entry.entry_id,
         )
         removed = []
         registry = types.SimpleNamespace(

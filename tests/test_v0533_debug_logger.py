@@ -123,7 +123,7 @@ class RedactionTests(unittest.TestCase):
 class DiagnosticsTests(unittest.TestCase):
     def test_debug_logger_and_current_spectrum_included(self):
         payload = diagnostics.build_diagnostics_payload(
-            integration_version="0.5.33",
+            integration_version="0.5.34",
             home_assistant_version=None,
             config_data={
                 "email": "a@b.example", "password": "hunter2",
@@ -223,14 +223,14 @@ class WiringTests(unittest.TestCase):
         self.assertIn("Wait two polls", README)
         self.assertIn("Download\n   diagnostics", README)
         manifest = json.loads(_text("manifest.json"))
-        self.assertEqual(manifest["version"], "0.5.33")
-        self.assertEqual(const.VERSION, "0.5.33")
+        self.assertEqual(manifest["version"], "0.5.34")
+        self.assertEqual(const.VERSION, "0.5.34")
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.33"',
+            'SENEYE_CARD_VERSION = "0.5.34"',
             (COMPONENT / "frontend" / "seneye-card.js")
             .read_text(encoding="utf-8"),
         )
-        self.assertIn("Seneye cards v0.5.33", README)
+        self.assertIn("Seneye cards v0.5.34", README)
 
 
 if __name__ == "__main__":

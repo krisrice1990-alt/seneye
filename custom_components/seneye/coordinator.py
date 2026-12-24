@@ -45,6 +45,7 @@ from .const import (
     CONF_PASSWORD,
     DOMAIN,
     entry_identity,
+    device_owner_entry_ids,
     parse_device_identifier,
 )
 from .web import (
@@ -515,11 +516,9 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                 ]
                 if not seneye_ids:
                     continue
-                config_entries = getattr(
-                    device_entry, "config_entries", set()
-                ) or set()
-                if config_entries and (
-                    self.entry.entry_id not in config_entries
+                owners = device_owner_entry_ids(device_entry)
+                if owners and (
+                    self.entry.entry_id not in owners
                 ):
                     continue
                 for seneye_id in seneye_ids:

@@ -16,6 +16,7 @@ from .const import (
     RANGE_LINE_KEYS,
     RANGE_LINES,
     device_identifier,
+    device_owner_entry_ids,
     entity_unique_id,
     entry_identity,
     parse_device_identifier_any,
@@ -239,13 +240,8 @@ class SeneyeEntity(CoordinatorEntity[SeneyeCoordinator]):
                         break
             if device_entry is None:
                 return
-            config_entries = (
-                getattr(device_entry, "config_entries", set())
-                or set()
-            )
-            if config_entries and (
-                self._entry_id not in config_entries
-            ):
+            owners = device_owner_entry_ids(device_entry)
+            if owners and self._entry_id not in owners:
                 return
             if (
                 getattr(device_entry, "name", None) == wanted[0]
@@ -668,14 +664,11 @@ def async_repair_registry_entities(
                 for _item_identity, tank in seneye_idents
             ):
                 continue
-            config_entries = (
-                getattr(device_entry, "config_entries", set())
-                or set()
-            )
+            owners = device_owner_entry_ids(device_entry)
             if any(
                 owner != entry_id
                 and not _other_entry_gone(owner)
-                for owner in config_entries
+                for owner in owners
             ):
                 continue
             try:

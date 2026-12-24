@@ -371,7 +371,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.33";
+const SENEYE_CARD_VERSION = "0.5.34";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -1103,7 +1103,8 @@ function spectrumCurveSvg(rgb, title, note, labels, disclaimer,
   // (no anchor on a side whose channel was not
   // reported), and the area under
   // the curve is shaded with the same blue-green-red
-  // gradient. A channel Seneye did not report gets no
+  // gradient (violet-blue-green-yellow at 580 nm-red-
+  // deep red). A channel Seneye did not report gets no
   // point, a "not reported" label, and no curve segment
   // across it.
   const w = 320, h = 160, left = 30, right = 8, top = 26, bottom = 36;
@@ -1211,7 +1212,7 @@ function spectrumCurveSvg(rgb, title, note, labels, disclaimer,
   return `<figure class="spectrum-curve">
     <figcaption>${hideTitle ? "" : esc(title)}${hideTitle ? "" : seneyeRgbDots(["blue", "green", "red"])}${info}</figcaption>
     <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(title)} blue green red percentages">
-      <defs><linearGradient id="seneye-spectrum-gradient" x1="${left}" y1="0" x2="${w - right}" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#7e57c2"/><stop offset="0.167" stop-color="#42a5f5"/><stop offset="0.433" stop-color="#66bb6a"/><stop offset="0.867" stop-color="#ef5350"/><stop offset="1" stop-color="#b71c1c"/></linearGradient></defs>
+      <defs><linearGradient id="seneye-spectrum-gradient" x1="${left}" y1="0" x2="${w - right}" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#7e57c2"/><stop offset="0.167" stop-color="#42a5f5"/><stop offset="0.433" stop-color="#66bb6a"/><stop offset="0.6" stop-color="#fdd835"/><stop offset="0.867" stop-color="#ef5350"/><stop offset="1" stop-color="#b71c1c"/></linearGradient></defs>
       ${grid}${curve}${anchors}${marks}
     </svg>
     ${note ? `<p class="spectrum-note">${esc(note)}</p>` : ""}

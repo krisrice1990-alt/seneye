@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.33"
+VERSION = "0.5.34"
 
 def entry_identity(entry: object) -> str:
     """Stable identity prefix for device/entity unique ids.
@@ -96,6 +96,24 @@ def device_identifier(identity: str, device_id: str) -> str:
         f"{_UNIQUE_ID_V2_PREFIX}{len(identity)}:{identity}"
         f":{len(device_id)}:{device_id}"
     )
+
+
+def device_owner_entry_ids(device_entry: object) -> set[str]:
+    """Config-entry ids owning a device-registry entry.
+
+    HA 2026.12 deprecates ``DeviceEntry.config_entries``
+    (reading it logs a warning); the owner is the single
+    ``config_entry_id`` now that devices are per-entry.
+    Older entries/fakes may only carry the old set in
+    their ``__dict__`` -- read that directly, never the
+    deprecated property.
+    """
+    owner = getattr(device_entry, "config_entry_id", None)
+    if owner:
+        return {str(owner)}
+    stored = getattr(device_entry, "__dict__", {}) or {}
+    owners = stored.get("config_entries") or set()
+    return {str(item) for item in owners if item}
 
 
 def entity_unique_id(

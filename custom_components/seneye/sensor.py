@@ -82,7 +82,12 @@ READING_DESCRIPTIONS: tuple[SeneyeReadingDescription, ...] = (
         name="pH",
         device_class=SensorDeviceClass.PH,
         state_class=SensorStateClass.MEASUREMENT,
-        native_unit_of_measurement="pH",
+        # pH is unitless in HA: a "pH" unit is invalid for
+        # the PH device class and logs a warning. The card
+        # still labels the tile pH. Existing statistics
+        # recorded under the old unit may need HA's
+        # Settings -> Tools -> Statistics fix.
+        native_unit_of_measurement=None,
         precision=2,
     ),
     SeneyeReadingDescription(

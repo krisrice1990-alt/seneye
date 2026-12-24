@@ -175,7 +175,8 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
                 else UnitOfTemperature.CELSIUS
             )
         elif line_key.startswith("ph_"):
-            self._attr_native_unit_of_measurement = "pH"
+            # pH is unitless (see sensor.py).
+            self._attr_native_unit_of_measurement = None
         elif line_key.startswith("nh4_"):
             self._attr_native_unit_of_measurement = nh4_unit
         elif line_key.startswith("par_"):
