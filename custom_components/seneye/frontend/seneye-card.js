@@ -371,7 +371,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.29";
+const SENEYE_CARD_VERSION = "0.5.30";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -1391,33 +1391,36 @@ function seneyeHistoryPoints(rows) {
   }
   return [...byTime.values()].sort((a, b) => a[0] - b[0]);
 }
-// Split history points into drawable segments. A segment
-// breaks at a null (unavailable/unknown/missing) row —
-// that is a real outage, and the line never interpolates
-// across it. A silent gap — no rows at all — is different:
-// Home Assistant history is change-only, so a stable
-// reading (a temperature holding 26.3 for an hour) writes
-// no rows while the entity stays available with that
-// value. Breaking there punched holes in flat graphs
-// (reporter, v0.5.26), so a silent gap past the soft
-// threshold step-holds instead: the last reported value
-// runs flat to the next reported point, then steps to it
-// — the state Home Assistant actually held, no diagonal
-// ramp and no invented intermediate values. Silent gaps
-// hold however long they are (v0.5.29): a temperature
-// holding steady overnight writes no rows for hours, and
-// the old window/6 hard break punched that hole back in
-// on the dashboard card. Only unavailable/unknown rows
-// break — a real outage writes those. The last reported
-// value also holds flat to the window end (the state HA
-// still holds now), instead of the line stopping short.
-// The soft threshold follows the series' own sample
-// spacing (2.5x the median spacing), floored and capped
-// by the displayed period (window/96 to window/4). Real
-// zeros are ordinary points and never break a segment.
-// Hold points carry a third "hold" element so dot
-// rendering can skip them; they are not reported points
-// and never enter the Min/Avg/Max stats.
+// Split history points into drawable segments. A silent
+// gap — no rows at all — is not missing data: Home
+// Assistant history is change-only, so a stable reading
+// writes no rows while the entity stays available, and
+// silent gaps step-hold however long (v0.5.27/v0.5.29).
+// An unavailable/unknown row is different, but a brief
+// one is usually a Home Assistant restart, an integration
+// reload, or expired login being re-authenticated — every
+// graph then breaks at the same spot, each gap a different
+// width because the next change-only row lands at a
+// different time per reading (reporter, v0.5.30: hairline
+// on temperature/pH, ~2.5h on NH3). So an unavailable
+// stretch of up to 6 hours between reported points also
+// step-holds the last reported value flat to the next
+// reported point, like Node-RED/HA statistics do. A
+// longer unavailable stretch still breaks — that is a
+// real outage and the line never pretends through it —
+// and if the entity is still unavailable/unknown at the
+// window end the line stops at the last reported point
+// instead of holding to now (Kelvin unknown in darkness
+// ends at the last lit reading, then resumes when the
+// lights report again). The soft threshold for adding a
+// hold point follows the series' own sample spacing
+// (2.5x the median spacing), floored and capped by the
+// displayed period (window/96 to window/4). Real zeros
+// are ordinary points and never break a segment. Hold
+// points carry a third "hold" element so dot rendering
+// can skip them; they are not reported points and never
+// enter the Min/Avg/Max stats.
+const SENEYE_UNAVAILABLE_BRIDGE_MS = 6 * 3600000;
 function seneyeHistorySegments(points, windowStart, windowEnd) {
   const byTime = new Map();
   for (const point of points || []) {
@@ -1446,25 +1449,33 @@ function seneyeHistorySegments(points, windowStart, windowEnd) {
         Math.max(windowMs / 96, median * 2.5));
   const segments = [];
   let segment = [];
+  let sawNull = false;
   for (const point of sorted) {
     if (point[1] === null) {
-      if (segment.length) segments.push(segment);
-      segment = [];
+      if (segment.length) sawNull = true;
       continue;
     }
     if (segment.length) {
       const prev = segment[segment.length - 1];
       const gap = point[0] - prev[0];
-      if (gap > softGapMs) {
+      if (sawNull && gap > SENEYE_UNAVAILABLE_BRIDGE_MS) {
+        segments.push(segment);
+        segment = [];
+      } else if (gap > softGapMs) {
         // Step-hold the held state flat to this point.
         segment.push([point[0], prev[1], "hold"]);
       }
     }
+    sawNull = false;
     segment.push(point);
   }
   if (segment.length) {
     const lastPoint = segment[segment.length - 1];
-    if (Number.isFinite(windowEnd) &&
+    // Hold to the window end only while the entity is
+    // still reporting that state; trailing unavailable/
+    // unknown rows mean it is not, so the line stops at
+    // the last reported point.
+    if (!sawNull && Number.isFinite(windowEnd) &&
         windowEnd > lastPoint[0] &&
         windowEnd - lastPoint[0] > softGapMs) {
       segment.push([windowEnd, lastPoint[1], "hold"]);
@@ -1502,10 +1513,9 @@ function historySvg(points, min, max, accent,
     warning = null) {
   // Real timestamps on the axis (the actual 24h window, not
   // first/last point stretched to the edges), line segments
-  // break at unavailable/unknown rows and at very long
-  // silent gaps; a shorter silent gap (unchanged value,
-  // change-only history) step-holds flat — never a
-  // diagonal ramp — and an isolated point
+  // silent gaps and unavailable stretches up to 6h
+  // step-hold flat — never a diagonal ramp — a longer
+  // outage breaks, and an isolated point
   // draws as a dot.
   const w = 640, h = 230, left = 56, right = 14, top = 22,
     bottom = 28;
@@ -1633,9 +1643,9 @@ function rgbHistorySvg(series, windowStart, windowEnd) {
   // RAW RGB history: the three reported spectrum sensors
   // as three lines (red/green/blue), each with a faint
   // fill of its own colour. Spectrum points are sparse, so
-  // short gaps join (dots kept on the reported points); an
-  // outage (unavailable rows) breaks the line; silent
-  // stretches step-hold however long. A channel with no points is named in
+  // short gaps join (dots kept on the reported points);
+  // silent stretches and unavailable stretches up to 6h
+  // step-hold; a longer outage breaks the line. A channel with no points is named in
   // the legend as no data, never drawn as zero.
   const w = 640, h = 230, left = 56, right = 14, top = 22,
     bottom = 28;
@@ -1649,12 +1659,10 @@ function rgbHistorySvg(series, windowStart, windowEnd) {
   const px = (t) => left +
     ((t - windowStart) / Math.max(1, windowEnd - windowStart)) * pw;
   const py = (v) => top + ((hi - v) / (hi - lo || 1)) * ph;
-  // Break across outages, same rule as every history
-  // series: an unavailable/unknown row ends the
-  // segment — the line never
-  // interpolates across an outage as if the spectrum was
-  // measured through it. Shorter silent gaps step-hold
-  // the held value flat; a reported 0 (lights off)
+  // Same rule as every history series: silent gaps and
+  // unavailable stretches up to 6h step-hold the held
+  // value flat, a longer outage breaks; a reported 0
+  // (lights off)
   // is a real point and joins like any other.
   const paths = channels.map(([channel, , colour]) => {
     const segments = seneyeHistorySegments(
@@ -3131,11 +3139,17 @@ class SeneyeBaseCard extends HTMLElement {
         const result = await this._hass.callApi(
           "GET",
           `history/period/${start}?filter_entity_id=${entityId}` +
-            `&end_time=${end}&minimal_response&no_attributes`
+            `&end_time=${end}&minimal_response&no_attributes` +
+            `&significant_changes_only=0`
         );
-        // Unavailable/unknown rows stay as gap breaks
-        // ([t, null]): the line never interpolates across
-        // them. A reported 0 stays 0. A single numeric
+        // significant_changes_only=0: Home Assistant's
+        // history API defaults to significant changes
+        // only, which silently drops small reported
+        // changes (RAW RGB sat as sparse dots, small
+        // temperature swings vanished). Every reported
+        // change is fetched. Unavailable/unknown rows
+        // stay as [t, null] for the segment rule. A
+        // reported 0 stays 0. A single numeric
         // point is real history and draws as a dot, not
         // "no history".
         points = seneyeHistoryPoints(result?.[0]);
@@ -3157,8 +3171,10 @@ class SeneyeBaseCard extends HTMLElement {
 
   async _loadRgbHistory() {
     // RAW RGB graph: history of the three RAW Spectrum
-    // sensors, one request each (end_time sent, as the
-    // single-reading graph does). A channel with no entity
+    // sensors, one request each (end_time and
+    // significant_changes_only=0 sent, as the
+    // single-reading graph does — the API default drops
+    // small channel changes and left sparse dots). A channel with no entity
     // or no points stays empty and is named no data in
     // the legend; only all three empty is an error.
     const entities = this._entities();
@@ -3193,7 +3209,8 @@ class SeneyeBaseCard extends HTMLElement {
         const result = await this._hass.callApi(
           "GET",
           `history/period/${start}?filter_entity_id=${entityId}` +
-            `&end_time=${end}&minimal_response&no_attributes`
+            `&end_time=${end}&minimal_response&no_attributes` +
+            `&significant_changes_only=0`
         );
         series[channel] = seneyeHistoryPoints(result?.[0]);
       }));

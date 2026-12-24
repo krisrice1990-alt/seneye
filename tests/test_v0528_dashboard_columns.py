@@ -121,18 +121,18 @@ class ColumnSizingTests(unittest.TestCase):
         manifest = json.loads(
             (COMPONENT / "manifest.json").read_text()
         )
-        self.assertEqual(manifest["version"], "0.5.29")
+        self.assertEqual(manifest["version"], "0.5.30")
         self.assertIn(
-            'VERSION = "0.5.29"',
+            'VERSION = "0.5.30"',
             (COMPONENT / "const.py").read_text(),
         )
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.29"',
+            'SENEYE_CARD_VERSION = "0.5.30"',
             (COMPONENT / "frontend"
              / "seneye-card.js").read_text(),
         )
         readme = (ROOT / "README.md").read_text()
-        self.assertIn("Seneye cards v0.5.29", readme)
+        self.assertIn("Seneye cards v0.5.30", readme)
         self.assertIn("up to **3** across", readme)
         self.assertIn("pencil icon at the top right", readme)
 

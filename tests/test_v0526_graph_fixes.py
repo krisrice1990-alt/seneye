@@ -305,13 +305,15 @@ class GraphFixTests(unittest.TestCase):
     def test_silent_gap_breaks_no_diagonal(self):
         # v0.5.29: silent gaps step-hold however long (a
         # stable overnight reading writes no rows); only
-        # unavailable rows break. One line, flat hold, no
+        # unavailable stretches over 6h break. One line,
         # diagonal across the silent stretch.
         lines = _lines(self.out["silentGap"])
         self.assertEqual(len(lines), 1)
 
     def test_unavailable_row_breaks(self):
-        self.assertEqual(len(_lines(self.out["nullBreak"])), 2)
+        # v0.5.30: a brief unavailable stretch (restart /
+        # re-auth) bridges step-hold; only >6h breaks.
+        self.assertEqual(len(_lines(self.out["nullBreak"])), 1)
 
     def test_isolated_point_is_a_dot(self):
         # Silent stretches around the point step-hold, so

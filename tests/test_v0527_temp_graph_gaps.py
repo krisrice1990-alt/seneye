@@ -275,12 +275,15 @@ class TempGraphGapTests(unittest.TestCase):
             self.assertIsNotNone(stats, key)
 
     def test_auth_outage_still_breaks(self):
+        # v0.5.30: the ~1h auth outage bridges step-hold
+        # (every graph broke at the same restart/auth
+        # spot); only unavailable over 6h breaks.
         self.assertEqual(
-            len(_lines(self.out["authOutage"])), 2)
+            len(_lines(self.out["authOutage"])), 1)
 
     def test_very_long_silent_gap_breaks(self):
-        # v0.5.29: silent holds however long; only
-        # unavailable rows break.
+        # v0.5.29: silent holds however long; v0.5.30:
+        # unavailable over 6h breaks.
         self.assertEqual(
             len(_lines(self.out["longSilent"])), 1)
 
@@ -305,12 +308,12 @@ class TempGraphGapTests(unittest.TestCase):
         manifest = _json.loads(
             (ROOT / "custom_components" / "seneye"
              / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.5.29")
+        self.assertEqual(manifest["version"], "0.5.30")
         const = (ROOT / "custom_components" / "seneye"
                  / "const.py").read_text(encoding="utf-8")
-        self.assertIn('VERSION = "0.5.29"', const)
+        self.assertIn('VERSION = "0.5.30"', const)
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.29"',
+            'SENEYE_CARD_VERSION = "0.5.30"',
             CARD_JS.read_text(encoding="utf-8"))
 
 

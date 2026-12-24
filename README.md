@@ -128,7 +128,17 @@ Good to know:
   (52.12 ppb; ppm mode adds three places, 0.05212 ppm) —
   display only, the sensor state and history keep Seneye's
   exact reported number, and Home Assistant's per-entity
-  display precision can change it. Temperature: °C
+  display precision can change it. Changing a unit pick
+  changes that sensor's unit, and Home Assistant stops
+  compiling its long-term statistics until the stored
+  unit is fixed — if a reading's detail dialog says "No
+  statistics found", go to **Settings → Tools →
+  Statistics**, find the sensor, and use **Fix issue** to
+  update the stored unit (or delete the old statistics to
+  start over; deleted statistics cannot be restored and
+  old history is not backfilled). Every reading sensor
+  carries the measurement state class Home Assistant
+  needs for statistics. Temperature: °C
   (default) or °F in the options. pH, light %, lux, PAR
   and Kelvin only come in one unit. If option names show
   as raw keys (like `nh4_unit`) after an update, restart
@@ -504,7 +514,15 @@ placeholder — it never substitutes a different reading.
 **Tap a tile** for its graph in the card (24h / 7d picker,
 limit colours, user-limit lines grey while unconfirmed;
 the range-lines pick below can hide the lines). The same
-gap breaks and reported-0 handling apply there, and **Show
+gap handling and reported-0 handling apply there: a
+stable reading holds flat across silent stretches, a
+brief unavailable stretch (a restart or re-authentication,
+up to 6 hours between reported points) holds flat too
+instead of breaking every graph at the same spot, and a
+longer outage still shows as a break. History is fetched
+with every reported change, not Home Assistant's
+significant-changes-only default, so small swings and RAW
+RGB points are not dropped, and **Show
 min, average and max** adds the Min/Avg/Max line under that
 graph too when it is on. The Dashboard form pick above and
 **Configure → Card look → Card set** are the same pick —
@@ -531,7 +549,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.29**) so a stale cached card file
+version (**Seneye cards v0.5.30**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -748,12 +766,12 @@ cards:
 Tiles is the default look; Rings/Gauges are opt-in.
 
 **Card shows Configuration error / "Custom element doesn't
-exist"?** Update to v0.5.29 or newer, restart Home Assistant,
+exist"?** Update to v0.5.30 or newer, restart Home Assistant,
 then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.29` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.30` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -1197,17 +1215,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.29 release** — use
+import links below are pinned to the **v0.5.30 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.29%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.30%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.29/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.30/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp
