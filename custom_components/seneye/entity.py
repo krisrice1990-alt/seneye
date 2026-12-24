@@ -17,6 +17,8 @@ from .const import (
     RANGE_LINES,
     device_identifier,
     device_owner_entry_ids,
+    device_registry_entries,
+    entity_registry_entries,
     entity_unique_id,
     entry_identity,
     parse_device_identifier_any,
@@ -220,17 +222,24 @@ class SeneyeEntity(CoordinatorEntity[SeneyeCoordinator]):
                 DOMAIN,
                 device_identifier(self._identity, self._device_id),
             )
+            # async_get_device (unscoped) is deprecated in
+            # HA 2026.12: identifiers are only unique per
+            # config entry. Look up scoped to this entry,
+            # falling back to scanning this entry's devices
+            # (older HA / fakes without the scoped helper).
             get_device = getattr(
-                registry, "async_get_device", None
+                registry,
+                "async_get_device_by_identifier",
+                None,
             )
             device_entry = (
-                get_device(identifiers={identifier})
+                get_device(identifier, self._entry_id)
                 if callable(get_device)
                 else None
             )
             if device_entry is None:
-                for candidate in list(
-                    registry.devices.values()
+                for candidate in device_registry_entries(
+                    dr, registry, self._entry_id
                 ):
                     if identifier in (
                         getattr(candidate, "identifiers", set())
@@ -334,7 +343,7 @@ def async_repair_registry_entities(
         from homeassistant.helpers import entity_registry as er
 
         registry = er.async_get(hass)
-        entries = list(registry.entities.values())
+        entries = entity_registry_entries(er, registry)
     except Exception:
         _LOGGER.debug(
             "Seneye registry repair skipped", exc_info=True
@@ -566,7 +575,9 @@ def async_repair_registry_entities(
                 "temperature_safe_min_setting",
                 "temperature_safe_max_setting",
             }
-            for item in list(registry.entities.values()):
+            for item in entity_registry_entries(
+                er, registry, entry_id
+            ):
                 if getattr(item, "platform", None) != DOMAIN:
                     continue
                 if getattr(item, "config_entry_id", None) != entry_id:
@@ -622,10 +633,12 @@ def async_repair_registry_entities(
         from homeassistant.helpers import device_registry as dr
 
         device_registry = dr.async_get(hass)
-        device_entries = list(device_registry.devices.values())
+        device_entries = device_registry_entries(
+            dr, device_registry
+        )
         entity_device_ids = {
             getattr(item, "device_id", None)
-            for item in registry.entities.values()
+            for item in entity_registry_entries(er, registry)
         }
         current_device_tanks = set()
         for device_entry in device_entries:

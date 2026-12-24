@@ -46,6 +46,7 @@ from .const import (
     DOMAIN,
     entry_identity,
     device_owner_entry_ids,
+    device_registry_entries,
     parse_device_identifier,
 )
 from .web import (
@@ -494,7 +495,9 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
 
             registry = dr.async_get(self.hass)
             identity = entry_identity(self.entry)
-            for device_entry in list(registry.devices.values()):
+            for device_entry in device_registry_entries(
+                dr, registry, self.entry.entry_id
+            ):
                 identifiers = getattr(
                     device_entry, "identifiers", set()
                 ) or set()

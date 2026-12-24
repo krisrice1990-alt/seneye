@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.34"
+VERSION = "0.5.35"
 
 def entry_identity(entry: object) -> str:
     """Stable identity prefix for device/entity unique ids.
@@ -114,6 +114,66 @@ def device_owner_entry_ids(device_entry: object) -> set[str]:
     stored = getattr(device_entry, "__dict__", {}) or {}
     owners = stored.get("config_entries") or set()
     return {str(item) for item in owners if item}
+
+
+def iter_registry_entries(container: object) -> list:
+    """Registry entries without deprecated mapping access.
+
+    HA 2026.12 deprecates using ``device_registry.devices``
+    / ``entity_registry.entities`` as a mapping (``.values()``,
+    ``.get()``, ``[id]`` lookup) and warns at runtime;
+    iterating the container yields the entries directly.
+    Older HA / test fakes use a plain dict, where iteration
+    yields keys -- resolve those through the dict (no
+    warning exists there). On new HA the mapping branch
+    is never taken.
+    """
+    entries = []
+    for item in container or []:
+        if isinstance(item, str):
+            try:
+                item = container[item]  # type: ignore[index]
+            except Exception:
+                continue
+        if item is not None:
+            entries.append(item)
+    return entries
+
+
+def device_registry_entries(
+    dr: object, registry: object,
+    config_entry_id: str | None = None,
+) -> list:
+    """Devices for one config entry, or all when unscoped.
+
+    Scoped lookups use ``async_entries_for_config_entry``
+    (the HA 2026.12 replacement); cross-entry scans
+    (empty old-identity device cleanup) iterate the
+    container, which HA explicitly sanctions.
+    """
+    scoped = getattr(
+        dr, "async_entries_for_config_entry", None
+    )
+    if config_entry_id and callable(scoped):
+        return list(scoped(registry, config_entry_id))
+    return iter_registry_entries(
+        getattr(registry, "devices", None)
+    )
+
+
+def entity_registry_entries(
+    er: object, registry: object,
+    config_entry_id: str | None = None,
+) -> list:
+    """Entity entries for one config entry, or all."""
+    scoped = getattr(
+        er, "async_entries_for_config_entry", None
+    )
+    if config_entry_id and callable(scoped):
+        return list(scoped(registry, config_entry_id))
+    return iter_registry_entries(
+        getattr(registry, "entities", None)
+    )
 
 
 def entity_unique_id(

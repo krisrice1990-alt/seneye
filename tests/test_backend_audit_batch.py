@@ -562,7 +562,7 @@ class RegistryRepairBatchTests(unittest.TestCase):
         updates = []
         registry = types.SimpleNamespace(
             devices={"dev-1": device_entry},
-            async_get_device=lambda identifiers: device_entry,
+            async_get_device_by_identifier=lambda identifier, entry_id: device_entry,
             async_update_device=lambda device_id, **kw: (
                 updates.append((device_id, kw))
             ),
