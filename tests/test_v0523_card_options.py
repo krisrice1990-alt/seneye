@@ -262,7 +262,10 @@ class RawDiscoveryTests(unittest.TestCase):
         html = self.out["rawHtml"]
         self.assertIn('data-graph-key="raw"', html)
         self.assertIn("RAW Spectrum (PAR):", html)
-        self.assertIn("B 83.0% · G 100.0% · R 62.0%", html)
+        self.assertIn(
+            '<span class="rgb-value" data-rgb-value="blue">B 83.0%</span> · '
+            '<span class="rgb-value" data-rgb-value="green">G 100.0%</span> · '
+            '<span class="rgb-value" data-rgb-value="red">R 62.0%</span>', html)
 
 
 class HideOptionTests(unittest.TestCase):

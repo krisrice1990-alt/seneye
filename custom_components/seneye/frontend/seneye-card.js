@@ -371,7 +371,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.31";
+const SENEYE_CARD_VERSION = "0.5.32";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -1028,6 +1028,14 @@ function seneyeRgbDots(order) {
       `<span class="rgb-dot" data-rgb-dot="${channel}" ` +
       `style="background:${SENEYE_RGB_COLOURS[channel]}"></span>`
     ).join("") + `</span>`;
+}
+// One channel value in the RGB/RAW graph header second
+// line, coloured by its channel (reporter ask v0.5.32):
+// R value red, G green, B blue, in whichever order the
+// header reads. CSS carries dark/light shades.
+function seneyeRgbValue(channel, text) {
+  return `<span class="rgb-value" ` +
+    `data-rgb-value="${channel}">${text}</span>`;
 }
 // The little "i" disclaimer beside a RAW title, shared by
 // the RAW Spectrum curve and the RAW RGB header so both
@@ -2820,9 +2828,10 @@ class SeneyeBaseCard extends HTMLElement {
     return ["blue", "green", "red"].map((channel) => {
       const state = prefix
         ? this._state(`${prefix}${channel}`) : null;
-      return `${channel[0].toUpperCase()} ${state &&
+      return seneyeRgbValue(channel,
+        `${channel[0].toUpperCase()} ${state &&
           state.value !== null
-        ? `${esc(state.raw)}%` : "no data"}`;
+          ? `${esc(state.raw)}%` : "no data"}`);
     }).join(" · ");
   }
 
@@ -4503,8 +4512,10 @@ class SeneyeBaseCard extends HTMLElement {
         ? this._state(`${rgbPrefix}${c}`) : null;
       rgbValues[c] = state && state.value !== null
         ? state.value : null;
-      return `${c[0].toUpperCase()} ${state && state.value !== null
-        ? `${esc(state.raw)}%` : "no data"}`;
+      return seneyeRgbValue(c,
+        `${c[0].toUpperCase()} ${state &&
+          state.value !== null
+          ? `${esc(state.raw)}%` : "no data"}`);
     }).join(" · ");
     // RAW RGB header parity with RAW Spectrum: coloured
     // dots and the same ⓘ spectrum disclaimer (the curve
@@ -4921,6 +4932,15 @@ class SeneyeBaseCard extends HTMLElement {
       .graph-now-value.below { color: #42a5f5; }
       .card.light .graph-now-value.below { color: #1565c0; }
       .graph-now-value.unknown { color: inherit; }
+      .rgb-value[data-rgb-value="red"] { color: #ef5350; }
+      .rgb-value[data-rgb-value="green"] { color: #66bb6a; }
+      .rgb-value[data-rgb-value="blue"] { color: #42a5f5; }
+      .card.light .rgb-value[data-rgb-value="red"] {
+        color: #c62828; }
+      .card.light .rgb-value[data-rgb-value="green"] {
+        color: #2e7d32; }
+      .card.light .rgb-value[data-rgb-value="blue"] {
+        color: #1565c0; }
       .graph-now small { font-size: 1rem; opacity: .72; margin-left: 3px;
         vertical-align: baseline; line-height: 1; }
       .tile.dial { position: relative; border: none;

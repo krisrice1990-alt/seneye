@@ -58,6 +58,7 @@ from .const import (
     CONF_DASHBOARD_GAUGES,
     CONF_DASHBOARD_LONG_TERM_STATS,
     CONF_DASHBOARD_SLIDE_COUNTDOWN,
+    CONF_DASHBOARD_SPECTRUM_CURVE,
     CONF_DASHBOARD_TANK_COMPARE,
     CONF_DASHBOARD_THEME,
     CONF_DASHBOARD_CARD_LOOK,
@@ -914,6 +915,7 @@ class SeneyeOptionsFlow(OptionsFlow):
             CONF_DASHBOARD_LONG_TERM_STATS,
             CONF_DASHBOARD_TANK_COMPARE,
             CONF_DASHBOARD_BIG_SPECTRUM,
+            CONF_DASHBOARD_SPECTRUM_CURVE,
         )
         if user_input is not None:
             options = self._options

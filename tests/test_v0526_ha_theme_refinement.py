@@ -257,12 +257,12 @@ class HaThemeRefinementTests(unittest.TestCase):
     def test_version_and_readme(self):
         manifest = json.loads(
             (COMPONENT / "manifest.json").read_text())
-        self.assertEqual(manifest["version"], "0.5.31")
-        self.assertEqual(const.VERSION, "0.5.31")
+        self.assertEqual(manifest["version"], "0.5.32")
+        self.assertEqual(const.VERSION, "0.5.32")
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.31"', self.js)
-        self.assertIn("Seneye cards v0.5.31", README)
-        self.assertIn("seneye/v0.5.31/blueprints", README)
+            'SENEYE_CARD_VERSION = "0.5.32"', self.js)
+        self.assertIn("Seneye cards v0.5.32", README)
+        self.assertIn("seneye/v0.5.32/blueprints", README)
         self.assertIn(
             "primary colour\n  only on selected buttons and "
             "chips", README)

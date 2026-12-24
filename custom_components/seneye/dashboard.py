@@ -62,6 +62,7 @@ from .const import (
     CONF_DASHBOARD_READINGS,
     CONF_DASHBOARD_RANGE_LINES,
     CONF_DASHBOARD_SLIDE_COUNTDOWN,
+    CONF_DASHBOARD_SPECTRUM_CURVE,
     CONF_DASHBOARD_TANK_COMPARE,
     CONF_DASHBOARD_THEME,
     CONF_DASHBOARD_CARD_LOOK,
@@ -511,6 +512,10 @@ class DashboardSettings:
     long_term_stats: bool = False
     tank_compare: bool = False
     big_spectrum: bool = False
+    # In-card RAW Spectrum curve/bars on generated
+    # top/light cards: off by default (v0.5.32); the
+    # panel RAW RGB/RAW graphs are unaffected.
+    spectrum_curve: bool = False
     # Card appearance picks (v0.5.0): every card editor option
     # is also an integration setting, so the generated
     # dashboard can be changed without editing the card.
@@ -633,6 +638,11 @@ class DashboardSettings:
             big_spectrum=validate_dashboard_toggle(
                 CONF_DASHBOARD_BIG_SPECTRUM,
                 options.get(CONF_DASHBOARD_BIG_SPECTRUM),
+            )
+            == "on",
+            spectrum_curve=validate_dashboard_toggle(
+                CONF_DASHBOARD_SPECTRUM_CURVE,
+                options.get(CONF_DASHBOARD_SPECTRUM_CURVE),
             )
             == "on",
             accent=(
@@ -1948,6 +1958,13 @@ def _custom_card(
         kind in ("full", "light")
         and (
             not settings.shows("spectrum")
+            # Generated top/light card: no RAW Spectrum
+            # curve/bars unless the Dashboard spectrum
+            # curve pick is on (off by default, v0.5.32).
+            # Spectrum entities stay in the map so the
+            # card editor tick can turn it back on, and
+            # graph cards keep their RAW/RGB chips.
+            or not settings.spectrum_curve
             or effective_layout == "compact"
         )
     ) or (kind == "graph" and not settings.shows("spectrum")):
@@ -2103,6 +2120,7 @@ def _card_set_cards(
             or settings.shows("status")
             or (
                 settings.shows("spectrum")
+                and settings.spectrum_curve
                 and settings.layout != "compact"
             )
             or (
@@ -2149,7 +2167,10 @@ def _card_set_cards(
         # Spectrum ticked keeps the light card even before
         # spectrum data lands: it says "No spectrum data
         # yet" in place of the curve instead of hiding it.
-        if light_shown or settings.shows("spectrum"):
+        if light_shown or (
+            settings.shows("spectrum")
+            and settings.spectrum_curve
+        ):
             cards.append(
                 _custom_card(
                     device,
@@ -2335,7 +2356,10 @@ def _card_views(
         # Panel/single below carries RAW/RGB graphs, so
         # the top card gets B/G/R bars, not a second curve.
         top_cards = _card_set_cards(
-            device, settings, spectrum_bars=bool(below)
+            device,
+            settings,
+            spectrum_bars=bool(below)
+            and settings.spectrum_curve,
         )
         # Warning exactly once per tank.
         if settings.banner and not any(

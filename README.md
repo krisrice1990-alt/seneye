@@ -356,9 +356,11 @@ Configure → Dashboard**:
   card per ticked reading (temperature, pH, NH3, NH4, O2, PAR,
   Lux, Kelvin, Light, plus RAW RGB and RAW when RAW Spectrum
   is ticked), each showing just that reading with no buttons
-  row. The top card runs straight across the top and shows
-  compact horizontal B/G/R bars instead of a second RAW
-  curve — the panel below already carries the RAW graph.
+  row. The top card runs straight across the top with no
+  RAW Spectrum curve in it by default — the panel below
+  already carries the RAW graph. **Configure → Dashboard →
+  Dashboard RAW Spectrum curve** (off by default) brings
+  compact horizontal B/G/R bars back into the top card.
   One tab per tank.
 - **Card set** — the separate Seneye readings, light and status
   cards stacked, the same graphs panel under them.
@@ -465,7 +467,10 @@ hand. There are six, all sharing the same look settings:
   value coloured by its warning level (blue below your
   limit min, green in range, orange in the warning zone,
   red above your limit max, neutral while limits are
-  unconfirmed). History lines break across
+  unconfirmed). On the RGB and RAW graphs the second line
+  is coloured per channel instead: the R value red, G
+  green and B blue (RAW reads B, G, R), in dark and light
+  themes. History lines break across
   outages (unavailable/unknown) instead of drawing a
   diagonal through them; a silent stretch — Home
   Assistant history is change-only, so a stable reading
@@ -555,7 +560,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.31**) so a stale cached card file
+version (**Seneye cards v0.5.32**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -752,9 +757,12 @@ cards:
   Configure stay unticked until you change something.
 - **Spectrum style** (full/light cards) — **Curve** (default)
   or **Horizontal B/G/R bars**, compact labelled bars instead
-  of the curve (`spectrum_style: bars` in YAML). The
-  generated dashboard top card uses bars when its graph
-  panel below already carries RAW.
+  of the curve (`spectrum_style: bars` in YAML). On the
+  generated dashboard the top/light card spectrum area is
+  off by default (**Configure → Dashboard → Dashboard RAW
+  Spectrum curve**); turning that on uses bars when its
+  graph panel below already carries RAW, the curve
+  otherwise. Hand-made cards keep their own tick.
 - **Show min, average and max** — off by default
   (`show_stats: true` in YAML), on the full, readings,
   light, compact and graph cards: a Min/Avg/Max line under
@@ -777,7 +785,7 @@ then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.31` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.32` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -800,7 +808,7 @@ touched.
 
 | Section | Settings |
 | --- | --- |
-| **Dashboard** | Layout form, cards shown (status, spectrum, each reading), extra cards: out-of-limits warning, gauges, slide countdown, 30-day trends, tank compare, big spectrum, show unused tanks, dashboard columns (auto / 2 / 3 / 4) |
+| **Dashboard** | Layout form, cards shown (status, spectrum, each reading), extra cards: out-of-limits warning, gauges, slide countdown, 30-day trends, tank compare, big spectrum, RAW Spectrum curve (off by default), show unused tanks, dashboard columns (auto / 2 / 3 / 4) |
 | **Card look** | Card set (full card / card set / compact strip), accent source + colour picker, theme, preset, language, tile size, look (tiles / rings / gauges), layout, tank photo + which tank it belongs to, buttons, feed shortcut entity + which tank it belongs to, heater controller entity (or hand-mapped heater pieces) + which tank the heater belongs to — shipped-card forms only, except the photo (built-in forms show it as a picture card) and the heater climate entity (built-in forms tile it under the temperature; hand-mapped pieces show on shipped cards only) |
 | **Readings** | Temperature unit, NH4 unit, light spectrum fetch, card reading tiles shown and their order |
 | **Graphs** | Dashboard graph style (panel / single / off), user-limit line overlay, dashboard graph statistics (Min/Avg/Max under the generated panel/single graphs) |
@@ -823,9 +831,12 @@ built-in Seneye style, compact and grouped forms use
 Home Assistant's own cards and ignore Card look, except the
 tank photo (picture card) and the heater climate entity
 (tile under the temperature).
-The spectrum curve on/off is the RAW Spectrum card tick in
-**Dashboard** (the website fetch itself is the RAW Spectrum
-toggle in **Readings**).
+The generated top/light card RAW Spectrum curve is off by
+default (**Dashboard RAW Spectrum curve** in **Dashboard**;
+the panel RAW RGB/RAW graphs stay). The RAW Spectrum card
+tick in **Dashboard** hides every spectrum presentation;
+the website fetch itself is the RAW Spectrum toggle in
+**Readings**.
 
 More detail on the Dashboard and Graphs picks.
 
@@ -959,8 +970,17 @@ part of that replacement — the warning is never removed.
   graphs (an unused tank never appears in Compare). Only
   appears when you have more than one used tank, and only for
   readings ticked under Dashboard cards shown.
-- **Dashboard big spectrum** — off by default: the in-card
-  curve is the one spectrum graph. Turn it on for the extra
+- **Dashboard RAW Spectrum curve** — off by default: no
+  RAW Spectrum curve (PAR / Lux curve) or B/G/R bars inside
+  the generated top card / light card, because the graph
+  panel below already carries RAW RGB and RAW. Turn it on
+  to bring the curve/bars back in the top card. It never
+  hides the RAW RGB / RAW graph cards or chips — unticking
+  RAW Spectrum under Dashboard cards shown does that.
+  Hand-made cards keep their own RAW Spectrum tick, a
+  stored pick is honoured, and a dashboard you edited
+  yourself is never overwritten.
+- **Dashboard big spectrum** — off by default. Turn it on for the extra
   presentation beside it — the curve as a picture with the
   blue/green/red numbers as tiles under it, plus the B/G/R
   history graphs. On the shipped-card forms it only shows
@@ -1221,17 +1241,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.31 release** — use
+import links below are pinned to the **v0.5.32 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.31%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.32%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.31/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.32/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp

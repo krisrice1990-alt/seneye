@@ -221,7 +221,11 @@ class RawChipCardTests(unittest.TestCase):
         html = self.out["rawHtml"]
         self.assertIn('data-graph-key="raw"', html)
         self.assertIn("RAW Spectrum (PAR):", html)
-        self.assertIn("B 83.0% · G 100.0% · R 62.0%", html)
+        # v0.5.32: each value coloured per channel.
+        self.assertIn(
+            '<span class="rgb-value" data-rgb-value="blue">B 83.0%</span> · '
+            '<span class="rgb-value" data-rgb-value="green">G 100.0%</span> · '
+            '<span class="rgb-value" data-rgb-value="red">R 62.0%</span>', html)
         self.assertIn('class="history raw-history"', html)
         self.assertIn("spectrum-curve", html)
         for marker in ("Blue", "450 nm", "Green", "530 nm",

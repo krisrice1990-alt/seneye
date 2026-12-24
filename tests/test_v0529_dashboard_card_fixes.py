@@ -297,7 +297,9 @@ def _build(**options):
 
 class DashboardBarsTests(unittest.TestCase):
     def test_panel_top_card_bars_full_width(self):
-        config = _build()
+        # v0.5.32: top-card spectrum area off by default;
+        # bars return when the curve pick is on.
+        config = _build(dashboard_spectrum_curve="on")
         cards = view_cards(config["views"][0])
         top = cards[0]
         self.assertEqual(top["type"], "custom:seneye-card")
@@ -312,7 +314,10 @@ class DashboardBarsTests(unittest.TestCase):
         self.assertIn("raw", [c["reading"] for c in panel])
 
     def test_graphs_off_top_card_keeps_curve(self):
-        config = _build(dashboard_graph_style="off")
+        config = _build(
+            dashboard_graph_style="off",
+            dashboard_spectrum_curve="on",
+        )
         cards = view_cards(config["views"][0])
         top = [
             c for c in cards
@@ -325,16 +330,16 @@ class DashboardBarsTests(unittest.TestCase):
             (ROOT / "custom_components" / "seneye"
              / "manifest.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(manifest["version"], "0.5.31")
+        self.assertEqual(manifest["version"], "0.5.32")
         const = (
             ROOT / "custom_components" / "seneye" / "const.py"
         ).read_text(encoding="utf-8")
-        self.assertIn('VERSION = "0.5.31"', const)
+        self.assertIn('VERSION = "0.5.32"', const)
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.31"',
+            'SENEYE_CARD_VERSION = "0.5.32"',
             CARD_JS.read_text(encoding="utf-8"),
         )
-        self.assertIn("Seneye cards v0.5.31", README)
+        self.assertIn("Seneye cards v0.5.32", README)
         self.assertIn("spectrum_style: bars", README)
 
 

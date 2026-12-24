@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.31"
+VERSION = "0.5.32"
 
 def entry_identity(entry: object) -> str:
     """Stable identity prefix for device/entity unique ids.
@@ -883,6 +883,12 @@ CONF_DASHBOARD_SLIDE_COUNTDOWN = "dashboard_slide_countdown"
 CONF_DASHBOARD_LONG_TERM_STATS = "dashboard_long_term_stats"
 CONF_DASHBOARD_TANK_COMPARE = "dashboard_tank_compare"
 CONF_DASHBOARD_BIG_SPECTRUM = "dashboard_big_spectrum"
+# In-card RAW Spectrum curve/bars on the generated
+# dashboard top/light card: off by default (reporter ask
+# v0.5.32) — the graph panel already carries RAW RGB and
+# RAW. A stored explicit pick wins; hand-made cards keep
+# their own RAW Spectrum tick (show_spectrum).
+CONF_DASHBOARD_SPECTRUM_CURVE = "dashboard_spectrum_curve"
 DASHBOARD_TOGGLE_CHOICES = ("on", "off")
 # Toggle key -> default. Only the warning banner is on;
 # every extra presentation is opt-in.
@@ -893,6 +899,7 @@ DASHBOARD_TOGGLE_DEFAULTS = {
     CONF_DASHBOARD_LONG_TERM_STATS: "off",
     CONF_DASHBOARD_TANK_COMPARE: "off",
     CONF_DASHBOARD_BIG_SPECTRUM: "off",
+    CONF_DASHBOARD_SPECTRUM_CURVE: "off",
 }
 
 
