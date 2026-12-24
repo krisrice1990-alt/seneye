@@ -22,8 +22,16 @@ blueprint:
 
     Fail safe: a reading that is unavailable or unknown never
     triggers an alert and never cuts the heater, and neither
-    does an unconfirmed limit. Maintenance mode
-    pauses the normal alerts but never the heater cutoff, and
+    does an unconfirmed limit. A stale or disconnected
+    reading (its live attribute is false) is never judged
+    as live either: no limit alert, no cutoff, no fan
+    action from old values -- the stale/disconnected
+    problem alert itself still fires when that problem
+    sensor is picked. Temperature user limits are converted
+    into the temperature sensor's unit before comparing.
+    Maintenance mode
+    pauses the normal alerts (their text is left out of any
+    urgent message too) but never the heater cutoff, and
     never a safety-not-checked alert: a cutoff or fan/chiller
     condition met with its switch unknown/unavailable or no
     switch picked, or a temperature threshold unit that
@@ -539,10 +547,16 @@ variables:
       ('Oxygen (O2)', o2_sensor, o2_safe_min, none),
     ] %}
     {% for label, sensor, low_entity, high_entity in checks %}
-      {% set value = states(sensor) | float(none) %}
+      {# Stale/disconnected readings are never judged as live: the live attribute is the gate (absent on an older sensor = judge as before). #}
+      {% set value = (states(sensor) | float(none)) if state_attr(sensor, 'live') != false else none %}
       {% set low = (states(low_entity) | float(none)) if low_entity and state_attr(low_entity, 'confirmed') == true else none %}
       {% set high = (states(high_entity) | float(none)) if high_entity and state_attr(high_entity, 'confirmed') == true else none %}
       {% set unit = state_attr(sensor, 'unit_of_measurement') or '' %}
+      {# Temperature limits convert into the sensor unit before comparing, so a limit in the other unit is never compared raw. #}
+      {% set low_unit = (state_attr(low_entity, 'unit_of_measurement') or '') if low_entity else '' %}
+      {% set high_unit = (state_attr(high_entity, 'unit_of_measurement') or '') if high_entity else '' %}
+      {% if low is not none and low_unit == '°C' and unit == '°F' %}{% set low = low * 9 / 5 + 32 %}{% elif low is not none and low_unit == '°F' and unit == '°C' %}{% set low = (low - 32) * 5 / 9 %}{% endif %}
+      {% if high is not none and high_unit == '°C' and unit == '°F' %}{% set high = high * 9 / 5 + 32 %}{% elif high is not none and high_unit == '°F' and unit == '°C' %}{% set high = (high - 32) * 5 / 9 %}{% endif %}
       {% if value is not none and low is not none and value < low %}
         {% set ns.items = ns.items + [label ~ ' ' ~ value ~ ' ' ~ unit ~ ' (your limit min ' ~ low ~ ' ' ~ unit ~ ')'] %}
       {% elif value is not none and high is not none and value > high %}
@@ -564,7 +578,7 @@ variables:
     {% if temperature_unit_warning | trim %}
       {% set ns.items = ns.items + [temperature_unit_warning | trim] %}
     {% endif %}
-    {% set temp_now = states(temperature_sensor) | float(none) %}
+    {% set temp_now = (states(temperature_sensor) | float(none)) if state_attr(temperature_sensor, 'live') != false else none %}
     {% set cutoff_now = heater_cutoff_value | float(none) %}
     {% if heater_switch | length == 0 and temp_now is not none
          and cutoff_now is not none and temp_now > cutoff_now %}
@@ -578,7 +592,7 @@ variables:
         {% endif %}
       {% endfor %}
     {% endif %}
-    {% set ph_now = states(ph_sensor) | float(none) %}
+    {% set ph_now = (states(ph_sensor) | float(none)) if state_attr(ph_sensor, 'live') != false else none %}
     {% set ph_min_now = (states(ph_safe_min) | float(none)) if state_attr(ph_safe_min, 'confirmed') == true else none %}
     {% if enable_co2_cutoff and co2_switch | length == 0
          and ph_now is not none and ph_min_now is not none
@@ -594,7 +608,7 @@ variables:
         {% endif %}
       {% endfor %}
     {% endif %}
-    {% set nh3_now = states(nh3_sensor) | float(none) %}
+    {% set nh3_now = (states(nh3_sensor) | float(none)) if state_attr(nh3_sensor, 'live') != false else none %}
     {% set nh3_max_now = (states(nh3_safe_max) | float(none)) if state_attr(nh3_safe_max, 'confirmed') == true else none %}
     {% if enable_dosing_pause and dosing_switch | length == 0
          and nh3_now is not none and nh3_max_now is not none
@@ -629,9 +643,9 @@ variables:
       {% endfor %}
     {% endif %}
     {{ ns.items | join('; ') }}
-  temperature_value: "{{ states(temperature_sensor) | float(none) }}"
-  ph_value: "{{ states(ph_sensor) | float(none) }}"
-  nh3_value: "{{ states(nh3_sensor) | float(none) }}"
+  temperature_value: "{{ (states(temperature_sensor) | float(none)) if state_attr(temperature_sensor, 'live') != false else none }}"
+  ph_value: "{{ (states(ph_sensor) | float(none)) if state_attr(ph_sensor, 'live') != false else none }}"
+  nh3_value: "{{ (states(nh3_sensor) | float(none)) if state_attr(nh3_sensor, 'live') != false else none }}"
   # Unconfirmed limits read as none: no alert, no cutoff.
   ph_safe_min_value: "{{ (states(ph_safe_min) | float(none)) if state_attr(ph_safe_min, 'confirmed') == true else none }}"
   nh3_safe_max_value: "{{ (states(nh3_safe_max) | float(none)) if state_attr(nh3_safe_max, 'confirmed') == true else none }}"
@@ -691,7 +705,7 @@ variables:
   title: >
     {% if safety_problems_text | trim %}URGENT: {{ tank_name }} safety cutoff{% else %}{{ tank_name }} alert{% endif %}
   message: >
-    {% set parts = [problems_text | trim, safety_problems_text | trim] | reject('equalto', '') | list %}{{ parts | join('; ') }}.
+    {% set parts = ['' if maintenance_on else problems_text | trim, safety_problems_text | trim] | reject('equalto', '') | list %}{{ parts | join('; ') }}.
 
 triggers:
   # Any reading change re-checks everything; the cooldown wait
@@ -709,6 +723,12 @@ triggers:
     entity_id: !input problem_sensors
     to: "on"
     id: problem
+  # Maintenance ending re-checks at once instead of waiting
+  # for the next reading change or repeat check: normal
+  # alerts are suppressed while it is on.
+  - trigger: state
+    entity_id: !input maintenance_sensor
+    id: maintenance_changed
   # Tweaking a user-limit setting re-checks against the new limit.
   - trigger: state
     entity_id:
@@ -772,10 +792,16 @@ actions:
                 ('Oxygen (O2)', o2_sensor, o2_safe_min, none),
               ] %}
               {% for label, sensor, low_entity, high_entity in checks %}
-                {% set value = states(sensor) | float(none) %}
+                {# Stale/disconnected readings are never judged as live: the live attribute is the gate (absent on an older sensor = judge as before). #}
+                {% set value = (states(sensor) | float(none)) if state_attr(sensor, 'live') != false else none %}
                 {% set low = (states(low_entity) | float(none)) if low_entity and state_attr(low_entity, 'confirmed') == true else none %}
                 {% set high = (states(high_entity) | float(none)) if high_entity and state_attr(high_entity, 'confirmed') == true else none %}
                 {% set unit = state_attr(sensor, 'unit_of_measurement') or '' %}
+                {# Temperature limits convert into the sensor unit before comparing, so a limit in the other unit is never compared raw. #}
+                {% set low_unit = (state_attr(low_entity, 'unit_of_measurement') or '') if low_entity else '' %}
+                {% set high_unit = (state_attr(high_entity, 'unit_of_measurement') or '') if high_entity else '' %}
+                {% if low is not none and low_unit == '°C' and unit == '°F' %}{% set low = low * 9 / 5 + 32 %}{% elif low is not none and low_unit == '°F' and unit == '°C' %}{% set low = (low - 32) * 5 / 9 %}{% endif %}
+                {% if high is not none and high_unit == '°C' and unit == '°F' %}{% set high = high * 9 / 5 + 32 %}{% elif high is not none and high_unit == '°F' and unit == '°C' %}{% set high = (high - 32) * 5 / 9 %}{% endif %}
                 {% if value is not none and low is not none and value < low %}
                   {% set ns.items = ns.items + [label ~ ' ' ~ value ~ ' ' ~ unit ~ ' (your limit min ' ~ low ~ ' ' ~ unit ~ ')'] %}
                 {% elif value is not none and high is not none and value > high %}
@@ -797,7 +823,7 @@ actions:
               {% if temperature_unit_warning | trim %}
                 {% set ns.items = ns.items + [temperature_unit_warning | trim] %}
               {% endif %}
-              {% set temp_now = states(temperature_sensor) | float(none) %}
+              {% set temp_now = (states(temperature_sensor) | float(none)) if state_attr(temperature_sensor, 'live') != false else none %}
               {% set cutoff_now = heater_cutoff_value | float(none) %}
               {% if heater_switch | length == 0 and temp_now is not none
                    and cutoff_now is not none and temp_now > cutoff_now %}
@@ -811,7 +837,7 @@ actions:
                   {% endif %}
                 {% endfor %}
               {% endif %}
-              {% set ph_now = states(ph_sensor) | float(none) %}
+              {% set ph_now = (states(ph_sensor) | float(none)) if state_attr(ph_sensor, 'live') != false else none %}
               {% set ph_min_now = (states(ph_safe_min) | float(none)) if state_attr(ph_safe_min, 'confirmed') == true else none %}
               {% if enable_co2_cutoff and co2_switch | length == 0
                    and ph_now is not none and ph_min_now is not none
@@ -827,7 +853,7 @@ actions:
                   {% endif %}
                 {% endfor %}
               {% endif %}
-              {% set nh3_now = states(nh3_sensor) | float(none) %}
+              {% set nh3_now = (states(nh3_sensor) | float(none)) if state_attr(nh3_sensor, 'live') != false else none %}
               {% set nh3_max_now = (states(nh3_safe_max) | float(none)) if state_attr(nh3_safe_max, 'confirmed') == true else none %}
               {% if enable_dosing_pause and dosing_switch | length == 0
                    and nh3_now is not none and nh3_max_now is not none
@@ -862,9 +888,9 @@ actions:
                 {% endfor %}
               {% endif %}
               {{ ns.items | join('; ') }}
-            temperature_value: "{{ states(temperature_sensor) | float(none) }}"
-            ph_value: "{{ states(ph_sensor) | float(none) }}"
-            nh3_value: "{{ states(nh3_sensor) | float(none) }}"
+            temperature_value: "{{ (states(temperature_sensor) | float(none)) if state_attr(temperature_sensor, 'live') != false else none }}"
+            ph_value: "{{ (states(ph_sensor) | float(none)) if state_attr(ph_sensor, 'live') != false else none }}"
+            nh3_value: "{{ (states(nh3_sensor) | float(none)) if state_attr(nh3_sensor, 'live') != false else none }}"
             ph_safe_min_value: "{{ (states(ph_safe_min) | float(none)) if state_attr(ph_safe_min, 'confirmed') == true else none }}"
             nh3_safe_max_value: "{{ (states(nh3_safe_max) | float(none)) if state_attr(nh3_safe_max, 'confirmed') == true else none }}"
             maintenance_on: >
@@ -1033,9 +1059,9 @@ actions:
                    or dosing_pause_needed or fan_action_needed }}
           then:
             - wait_template: >
-                {% set temp = states(temperature_sensor) | float(none) %}
-                {% set ph = states(ph_sensor) | float(none) %}
-                {% set nh3 = states(nh3_sensor) | float(none) %}
+                {% set temp = (states(temperature_sensor) | float(none)) if state_attr(temperature_sensor, 'live') != false else none %}
+                {% set ph = (states(ph_sensor) | float(none)) if state_attr(ph_sensor, 'live') != false else none %}
+                {% set nh3 = (states(nh3_sensor) | float(none)) if state_attr(nh3_sensor, 'live') != false else none %}
                 {% set ph_min = (states(ph_safe_min) | float(none)) if state_attr(ph_safe_min, 'confirmed') == true else none %}
                 {% set nh3_max = (states(nh3_safe_max) | float(none)) if state_attr(nh3_safe_max, 'confirmed') == true else none %}
                 {{ (not heater_cutoff_needed or temp is none
@@ -1249,7 +1275,7 @@ actions:
               {% if enable_voice_announce and voice_action | length == 0 %}
                 {% set ns.items = ns.items + ['Voice announce is on but no voice action is set'] %}
               {% endif %}
-              {% if problems_text | trim %}
+              {% if problems_text | trim and not maintenance_on %}
                 {% set ns.items = ns.items + [problems_text | trim] %}
               {% endif %}
               {% if safety_problems_text | trim %}
@@ -1352,9 +1378,9 @@ actions:
                    or fan_attempted or safety_alerted }}
           then:
             - wait_template: >
-                {% set temp = states(temperature_sensor) | float(none) %}
-                {% set ph = states(ph_sensor) | float(none) %}
-                {% set nh3 = states(nh3_sensor) | float(none) %}
+                {% set temp = (states(temperature_sensor) | float(none)) if state_attr(temperature_sensor, 'live') != false else none %}
+                {% set ph = (states(ph_sensor) | float(none)) if state_attr(ph_sensor, 'live') != false else none %}
+                {% set nh3 = (states(nh3_sensor) | float(none)) if state_attr(nh3_sensor, 'live') != false else none %}
                 {% set ph_min = (states(ph_safe_min) | float(none)) if state_attr(ph_safe_min, 'confirmed') == true else none %}
                 {% set nh3_max = (states(nh3_safe_max) | float(none)) if state_attr(nh3_safe_max, 'confirmed') == true else none %}
                 {% set heater_on_live = heater_switch | length > 0

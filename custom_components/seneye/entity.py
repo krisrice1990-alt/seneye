@@ -14,9 +14,11 @@ from .api import SLIDE_READINGS, SeneyeDevice
 from .const import (
     DOMAIN,
     RANGE_LINE_KEYS,
+    RANGE_LINES,
     device_identifier,
     entity_unique_id,
     entry_identity,
+    parse_device_identifier_any,
     parse_entity_unique_id_any,
 )
 
@@ -61,9 +63,9 @@ def current_model_allows(
     if type_code in ("1", "2"):  # Home / Pond
         if distinct_lux:
             return False
-        return key not in ("par", "pur") and not (
-            key or ""
-        ).startswith("lux_light_")
+        return key not in (
+            "par", "pur", "lux_spectrum_curve",
+        ) and not (key or "").startswith("lux_light_")
     return True
 
 
@@ -140,7 +142,9 @@ class SeneyeEntity(CoordinatorEntity[SeneyeCoordinator]):
     ) -> None:
         super().__init__(coordinator)
         self._device_id = device_id
+        self._entry_id = getattr(entry, "entry_id", None)
         identity = entry_identity(entry)
+        self._identity = identity
         self._attr_unique_id = entity_unique_id(
             identity, device_id, key
         )
@@ -153,6 +157,10 @@ class SeneyeEntity(CoordinatorEntity[SeneyeCoordinator]):
             manufacturer="Seneye",
             model=device.model if device else "Seneye",
         )
+        self._device_registry_synced = (
+            device.description if device else "Seneye",
+            device.model if device else "Seneye",
+        )
 
     @property
     def device(self) -> SeneyeDevice | None:
@@ -164,6 +172,102 @@ class SeneyeEntity(CoordinatorEntity[SeneyeCoordinator]):
     def available(self) -> bool:
         return super().available and self.device is not None
 
+    def _handle_coordinator_update(self) -> None:
+        self._sync_device_registry()
+        handler = getattr(
+            super(), "_handle_coordinator_update", None
+        )
+        if callable(handler):
+            handler()
+
+    def _sync_device_registry(self) -> None:
+        """Follow tank rename / model change in the registry.
+
+        DeviceInfo is only applied when an entity is added,
+        so a tank renamed in Seneye (or whose model/type
+        lands after an unknown-model start) kept its old
+        device name/model forever. On change, update this
+        entry's own device only (exact identifier, own
+        config entry); a user-set name_by_user is a
+        separate field and is preserved.
+        """
+        device = self.device
+        if device is None:
+            return
+        wanted = (device.description or "Seneye", device.model)
+        if wanted == getattr(
+            self, "_device_registry_synced", None
+        ):
+            return
+        try:
+            from homeassistant.helpers import (
+                device_registry as dr,
+            )
+
+            hass = getattr(self, "hass", None) or getattr(
+                self.coordinator, "hass", None
+            )
+            if hass is None:
+                return
+            registry = dr.async_get(hass)
+            identifier = (
+                DOMAIN,
+                device_identifier(self._identity, self._device_id),
+            )
+            get_device = getattr(
+                registry, "async_get_device", None
+            )
+            device_entry = (
+                get_device(identifiers={identifier})
+                if callable(get_device)
+                else None
+            )
+            if device_entry is None:
+                for candidate in list(
+                    registry.devices.values()
+                ):
+                    if identifier in (
+                        getattr(candidate, "identifiers", set())
+                        or set()
+                    ):
+                        device_entry = candidate
+                        break
+            if device_entry is None:
+                return
+            config_entries = (
+                getattr(device_entry, "config_entries", set())
+                or set()
+            )
+            if config_entries and (
+                self._entry_id not in config_entries
+            ):
+                return
+            if (
+                getattr(device_entry, "name", None) == wanted[0]
+                and getattr(device_entry, "model", None)
+                == wanted[1]
+            ):
+                self._device_registry_synced = wanted
+                return
+            registry.async_update_device(
+                device_entry.id,
+                name=wanted[0],
+                manufacturer="Seneye",
+                model=wanted[1],
+            )
+            self._device_registry_synced = wanted
+            self._attr_device_info = DeviceInfo(
+                identifiers={identifier},
+                name=wanted[0],
+                manufacturer="Seneye",
+                model=wanted[1],
+            )
+        except Exception:
+            _LOGGER.debug(
+                "Seneye device registry sync skipped",
+                exc_info=True,
+            )
+
 
 def _registry_flag(value: object) -> str | None:
     """hidden_by/disabled_by as a plain string, enum or not."""
@@ -173,7 +277,12 @@ def _registry_flag(value: object) -> str | None:
 
 
 def async_repair_registry_entities(
-    hass, entry, device_ids, par_device_ids=()
+    hass,
+    entry,
+    device_ids,
+    par_device_ids=(),
+    device_type_codes=None,
+    temperature_unit=None,
 ) -> dict:
     """Unhide/adopt this entry's registry entities. Returns counts.
 
@@ -199,9 +308,26 @@ def async_repair_registry_entities(
       for that entity; and no entity already carries the
       current unique id. Another live entry's entities are
       never taken.
+    * Entities created while a tank's model was unknown
+      (full standard set) that the now-known model does not
+      have -- Light/distinct-Lux on a Reef, PAR/PUR/distinct
+      -Lux and their limit lines/settings on a Home/Pond --
+      are removed instead of lingering as unavailable
+      orphans. Only this integration's entities for a tank
+      on this account now, owned by this entry or by no
+      live entry; another live entry's are never touched.
+    * Temperature entities' registry unit is synced to the
+      picked unit (their native unit is Celsius and HA
+      converts once to the registry unit; without this a
+      changed pick never reaches existing entities).
+    * An empty device left by a removed-and-re-added entry
+      (old identity, same tank, no entities left, owned by
+      no live entry) is removed once the current-identity
+      device exists.
     """
     counts = {
-        "unhidden": 0, "enabled": 0, "adopted": 0, "removed": 0
+        "unhidden": 0, "enabled": 0, "adopted": 0, "removed": 0,
+        "unit_synced": 0, "devices_removed": 0,
     }
     try:
         from homeassistant.helpers import entity_registry as er
@@ -217,6 +343,28 @@ def async_repair_registry_entities(
     entry_id = getattr(entry, "entry_id", None)
     current_devices = {str(device_id) for device_id in device_ids}
     par_devices = {str(device_id) for device_id in par_device_ids}
+    type_codes = {
+        str(device_id): str(type_code or "")
+        for device_id, type_code in (
+            device_type_codes or {}
+        ).items()
+    }
+    # Limit line/setting key -> reading key it belongs to.
+    line_reading = {
+        line: reading
+        for reading, lines in RANGE_LINES.items()
+        for line in lines
+    }
+
+    def _model_incompatible(device_id, key) -> bool:
+        type_code = type_codes.get(str(device_id))
+        if type_code not in ("1", "2", "3"):
+            return False
+        base = key
+        if base.endswith("_setting"):
+            base = base[: -len("_setting")]
+        reading = line_reading.get(base, base)
+        return not current_model_allows(type_code, reading)
     # Duplicate distinct-Lux spectrum entities on a PAR
     # (Reef) tank: removed from the registry at setup so
     # they do not linger as unavailable orphans. Scoped to
@@ -270,6 +418,24 @@ def async_repair_registry_entities(
             continue
         item_identity, device_id, key = parsed
         owner = getattr(item, "config_entry_id", None)
+        if (
+            device_id in current_devices
+            and _model_incompatible(device_id, key)
+            and not (
+                owner and owner != entry_id
+                and not _other_entry_gone(owner)
+            )
+        ):
+            try:
+                registry.async_remove(item.entity_id)
+            except Exception:
+                _LOGGER.debug(
+                    "Seneye model-orphan registry removal "
+                    "failed", exc_info=True,
+                )
+                continue
+            counts["removed"] += 1
+            continue
         if (
             key in duplicate_lux_keys
             and device_id in par_devices
@@ -386,14 +552,155 @@ def async_repair_registry_entities(
             )
             continue
         counts["adopted"] += 1
+    # Temperature registry-unit sync (own entities only).
+    if temperature_unit in ("°C", "°F"):
+        update_options = getattr(
+            registry, "async_update_entity_options", None
+        )
+        if callable(update_options):
+            temp_keys = {
+                "temperature",
+                "temperature_safe_min",
+                "temperature_safe_max",
+                "temperature_safe_min_setting",
+                "temperature_safe_max_setting",
+            }
+            for item in list(registry.entities.values()):
+                if getattr(item, "platform", None) != DOMAIN:
+                    continue
+                if getattr(item, "config_entry_id", None) != entry_id:
+                    continue
+                parsed = parse_entity_unique_id_any(
+                    getattr(item, "unique_id", "")
+                )
+                if parsed is None:
+                    continue
+                item_identity, device_id, key = parsed
+                if item_identity != identity:
+                    continue
+                if device_id not in current_devices:
+                    continue
+                if key not in temp_keys:
+                    continue
+                domain = getattr(item, "domain", None)
+                if domain not in ("sensor", "number"):
+                    continue
+                options = getattr(item, "options", None) or {}
+                domain_options = (
+                    options.get(domain)
+                    if isinstance(options, dict)
+                    else None
+                )
+                if (
+                    isinstance(domain_options, dict)
+                    and domain_options.get("unit_of_measurement")
+                    == temperature_unit
+                ):
+                    continue
+                merged = {
+                    **(
+                        domain_options
+                        if isinstance(domain_options, dict)
+                        else {}
+                    ),
+                    "unit_of_measurement": temperature_unit,
+                }
+                try:
+                    update_options(
+                        item.entity_id, domain, merged
+                    )
+                except Exception:
+                    _LOGGER.debug(
+                        "Seneye temperature unit sync failed",
+                        exc_info=True,
+                    )
+                    continue
+                counts["unit_synced"] += 1
+    # Empty old-identity device cleanup (re-added account).
+    try:
+        from homeassistant.helpers import device_registry as dr
+
+        device_registry = dr.async_get(hass)
+        device_entries = list(device_registry.devices.values())
+        entity_device_ids = {
+            getattr(item, "device_id", None)
+            for item in registry.entities.values()
+        }
+        current_device_tanks = set()
+        for device_entry in device_entries:
+            for ident in (
+                getattr(device_entry, "identifiers", set())
+                or set()
+            ):
+                if len(ident) != 2 or ident[0] != DOMAIN:
+                    continue
+                parsed = parse_device_identifier_any(ident[1])
+                if parsed is not None and parsed[0] == identity:
+                    current_device_tanks.add(parsed[1])
+        for device_entry in device_entries:
+            if device_entry.id in entity_device_ids:
+                continue
+            seneye_idents = []
+            for ident in (
+                getattr(device_entry, "identifiers", set())
+                or set()
+            ):
+                if len(ident) != 2 or ident[0] != DOMAIN:
+                    continue
+                parsed = parse_device_identifier_any(ident[1])
+                if parsed is not None:
+                    seneye_idents.append(parsed)
+            if not seneye_idents:
+                continue
+            if any(
+                item_identity == identity
+                for item_identity, _tank in seneye_idents
+            ):
+                continue
+            if not any(
+                tank in current_devices
+                and tank in current_device_tanks
+                for _item_identity, tank in seneye_idents
+            ):
+                continue
+            config_entries = (
+                getattr(device_entry, "config_entries", set())
+                or set()
+            )
+            if any(
+                owner != entry_id
+                and not _other_entry_gone(owner)
+                for owner in config_entries
+            ):
+                continue
+            try:
+                device_registry.async_remove_device(
+                    device_entry.id
+                )
+            except Exception:
+                _LOGGER.debug(
+                    "Seneye empty device removal failed",
+                    exc_info=True,
+                )
+                continue
+            counts["devices_removed"] += 1
+    except Exception:
+        _LOGGER.debug(
+            "Seneye empty device cleanup skipped",
+            exc_info=True,
+        )
     if any(counts.values()):
         _LOGGER.info(
             "Seneye registry repair: %d adopted, %d unhidden, "
-            "%d re-enabled, %d duplicate Lux removed",
+            "%d re-enabled, %d orphans removed, "
+            "%d temperature units synced, "
+            "%d empty devices removed",
             counts["adopted"],
             counts["unhidden"],
             counts["enabled"],
             counts["removed"],
+            counts["unit_synced"],
+            counts["devices_removed"],
         )
     return counts
 

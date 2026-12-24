@@ -9,7 +9,6 @@
       "cannot_connect": "Could not reach the Seneye cloud. Check your internet connection and try again.",
       "invalid_auth": "Seneye rejected that email or password. Use the same login as seneye.me.",
       "invalid_response": "The Seneye cloud answered with something unexpected. Try again in a few minutes.",
-      "no_devices": "That account has no Seneye devices yet. The entry will keep retrying until a monitor is added in the Seneye app or on seneye.me.",
       "unknown": "Something went wrong. Try again.",
       "invalid_email": "Enter a valid email address.",
       "empty_password": "Enter your Seneye password."
@@ -35,7 +34,7 @@
           "email": "Email",
           "password": "Password"
         },
-        "description": "Change the Seneye account email or password. Leave password blank to keep the current password. Your devices and entities stay the same. Warning: changing to a different account replaces the tanks — devices/entities for tanks not on the new account are removed after two successful polls without them.",
+        "description": "Change the Seneye account email or password. Leave password blank to keep the current password. Your devices and entities stay the same. Warning: changing to a different account replaces the tanks shown — tanks not on the new account are never deleted automatically: their devices and entities stay, unavailable, until you delete the device yourself in Home Assistant. A warning is logged after two successful polls without a tank.",
         "title": "Reconfigure Seneye account"
       }
     }
@@ -90,32 +89,38 @@
           "dashboard_tile_size": "Card tile size",
           "dashboard_layout": "Card layout",
           "dashboard_photo": "Tank photo URL",
+          "dashboard_photo_tank": "Tank photo belongs to",
           "dashboard_buttons": "Card buttons",
           "dashboard_feed_entity": "Feed shortcut entity",
+          "dashboard_feed_tank": "Feed shortcut belongs to",
           "dashboard_heater_entity": "Heater controller entity",
           "dashboard_heater_switch_entity": "Heater switch entity (hand-mapped)",
           "dashboard_heater_probe_entity": "Heater probe temperature entity (hand-mapped)",
           "dashboard_heater_target_entity": "Heater target temperature entity (hand-mapped)",
           "dashboard_heater_alarm_entity": "Heater alarm entity (hand-mapped)",
+          "dashboard_heater_tank": "Heater belongs to",
           "dashboard_card_look": "Card look (tiles / rings / gauges)"
         },
         "data_description": {
           "dashboard_card_set": "What the Seneye cards stack per tank: Full card (default) is everything in one card, Card set stacks the separate readings, light, status and graph cards, Compact is the one-line strip card (no spectrum or slide section). This is the same pick as Dashboard → Full card / Card set: changing it here switches the dashboard form to match, and changing the form there updates this pick — neither silently overrides the other. Every card shares the look settings below, and on your own dashboards you can add any of the six Seneye cards by hand.",
-          "dashboard_accent_mode": "Where the card accent colour (header line, buttons, graph lines) comes from: your preset colour (neutral teal with no preset), your Home Assistant theme — follows theme changes live — or a custom colour below. Your custom colour is kept while preset or HA theme is picked, so switching back restores it.",
+          "dashboard_accent_mode": "Where the card accent colour comes from: your preset colour (neutral teal with no preset), your Home Assistant theme, or a custom colour below. HA theme uses your theme's primary colour for the top border, chips and buttons and your theme's border/divider colours for the card and tile borders, following theme changes live — set Card theme to Auto as well for the full Home Assistant look. Your custom colour is kept while preset or HA theme is picked, so switching back restores it.",
           "dashboard_accent": "Custom accent colour, used when Card accent is set to Custom. The picker starts on the colour your card already shows, so saving without touching it changes nothing.",
           "dashboard_theme": "Dark is the default. Light for bright dashboards, or Auto to follow your Home Assistant theme.",
           "dashboard_preset": "None (default, no preset label), Reef, Freshwater or Pond: the card icon and label. The accent colour follows the Card accent pick above.",
           "dashboard_language": "Language for the card labels. English is the default; Auto follows your Home Assistant language. Integration settings stay English.",
           "dashboard_tile_size": "Size of the reading tiles on the card: small, medium (default) or large.",
           "dashboard_layout": "Full (default) shows the spectrum curve and slide life in the card. Compact shows tiles and buttons only — no spectrum curve or slide bar in the card; the spectrum picture/history below it follows Big spectrum.",
-          "dashboard_photo": "Optional photo shown behind the tank name on the Seneye card (on the first card of a card set, never repeated), and as a picture card at the top of each tank on the HA built-in forms. Paste an image link (http or https) or a Home Assistant /local/ path; leave empty for no photo.",
+          "dashboard_photo": "Optional photo shown behind the tank name on the Seneye card (on the first card of a card set, never repeated), and as a picture card at the top of each tank on the HA built-in forms. Paste an image link (http or https) or a Home Assistant /local/ path; leave empty for no photo. On a multi-tank dashboard, pick which tank it belongs to below.",
+          "dashboard_photo_tank": "Which tank the photo above belongs to. With one tank, Not picked shows it there. With several tanks the photo only shows on the tank picked here — leave it Not picked and it shows on none of them until you pick, so one tank's photo never appears on another tank.",
           "dashboard_buttons": "Maintenance toggle, Activate slide and feed shortcut buttons on the full/status cards (on by default). In a card set with Status unticked, the status card stays as the buttons host only — no status, slide or problem section. Built-in forms have no card buttons.",
-          "dashboard_feed_entity": "Optional feeder entity shown as a Feed button on the card. Only button, switch, input_boolean, script or timer entities — anything else is ignored, never toggled. Leave empty for no feed button.",
-          "dashboard_heater_entity": "Optional climate entity for the heater controller, shown on the card and generated dashboard under the temperature with Heat/Pause/Off and target steppers. New and not yet tested on a real heater controller: controls send standard Home Assistant commands to the picked entity through your existing heater setup, so they depend on that entity accepting them — test carefully and watch the tank. The controller's safeties stay in the controller; turning off asks first. If your heater has no climate entity and is set up as separate pieces instead, leave this empty and use the hand-mapped picks below. Leave all empty for no heater row.",
+          "dashboard_feed_entity": "Optional feeder entity shown as a Feed button on the card. Only button, switch, input_boolean, script or timer entities — anything else is ignored, never toggled. Leave empty for no feed button. On a multi-tank dashboard, pick which tank it belongs to below.",
+          "dashboard_feed_tank": "Which tank the feed shortcut above belongs to. With one tank, Not picked shows it there. With several tanks the Feed button only shows on the tank picked here — leave it Not picked and it shows on none of them until you pick, so a feeder is never triggered from the wrong tank's card.",
+          "dashboard_heater_entity": "Optional climate entity for the heater controller, shown on the card and generated dashboard under the temperature with Heat/Pause/Off and target steppers. New and not yet tested on a real heater controller: controls send standard Home Assistant commands to the picked entity through your existing heater setup, so they depend on that entity accepting them — test carefully and watch the tank. The controller's safeties stay in the controller; turning off asks first. If your heater has no climate entity and is set up as separate pieces instead, leave this empty and use the hand-mapped picks below. Leave all empty for no heater row. On a multi-tank dashboard, pick which tank the heater belongs to below.",
           "dashboard_heater_switch_entity": "Hand-mapped setups only: optional switch or input_boolean for the heater, shown as On/Off on the heater row with On/Off controls (off asks first). Leave empty if you picked a climate entity above.",
           "dashboard_heater_probe_entity": "Hand-mapped setups only: optional temperature sensor for the heater probe, shown next to the Seneye temperature with the difference. Leave empty if you picked a climate entity above.",
           "dashboard_heater_target_entity": "Hand-mapped setups only: optional sensor, number or input_number holding the heater target temperature. A number/input_number gets target steppers; a sensor is display only. Leave empty if you picked a climate entity above.",
           "dashboard_heater_alarm_entity": "Hand-mapped setups only: optional binary_sensor that turns on when the heater alarms; the row then shows a Heater alarm warning. Leave empty if you picked a climate entity above.",
+          "dashboard_heater_tank": "Which tank the heater picks above (climate entity or hand-mapped pieces) belong to. With one tank, Not picked shows the heater row there. With several tanks the heater row and its controls only show on the tank picked here — leave it Not picked and they show on none of them until you pick, so one tank's heater can never be controlled from another tank's card.",
           "dashboard_card_look": "How readings draw on the card: Tiles (default), Rings (coloured ring per reading, green/amber/red against your confirmed user limits (amber in the NH3/NH4 warning zone), slide ring empties on an assumed 30-day scale and warns in the last 7 days), or Gauges (value in the middle). Ring fill is position between your limits (or fraction of a single limit), Light percent of 100%, or no fill where no limit is set up. Rings/gauges design inspired by Elwinmage ha-reef-card."
         }
       },

@@ -237,12 +237,6 @@ class BlueprintTest(unittest.TestCase):
         self.assertIn(f'"version": "{version}"', manifest)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
-
-
 class SafetyUnitAndEmptyInputTest(unittest.TestCase):
     """Group 7: unit-aware thresholds, empty inputs warn."""
 
@@ -923,3 +917,46 @@ class FanConfirmationFailureTest(unittest.TestCase):
         self.assertEqual(flags["fan_attempted"], "{{ fan_stuck }}")
         readme = (ROOT / "README.md").read_text()
         self.assertIn("inside the user limits", readme)
+
+
+class LiveGateAndMaintenanceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.text = BLUEPRINT.read_text()
+        cls.doc = yaml.load(cls.text, Loader=_Loader)
+    def test_stale_readings_never_judged_as_live(self):
+        # Every judgement path (limit checks, safety text,
+        # cutoff/fan values, both wait templates) gates on
+        # the reading's live attribute, in both the
+        # automation variables and the repeat refresh.
+        self.assertGreaterEqual(
+            self.text.count("'live') != false"), 15
+        )
+        self.assertIn("live attribute is false", self.text)
+
+    def test_temperature_limits_converted_to_sensor_unit(self):
+        self.assertEqual(
+            self.text.count("low_unit == '°C'"), 2
+        )
+        self.assertEqual(
+            self.text.count("high_unit == '°F'"), 2
+        )
+
+    def test_maintenance_suppresses_normal_alert_text(self):
+        self.assertIn(
+            "'' if maintenance_on else problems_text",
+            self.text,
+        )
+        self.assertIn(
+            "problems_text | trim and not maintenance_on",
+            self.text,
+        )
+        triggers = self.doc["triggers"]
+        self.assertTrue(any(
+            trigger.get("id") == "maintenance_changed"
+            for trigger in triggers
+        ))
+
+
+if __name__ == "__main__":
+    unittest.main()

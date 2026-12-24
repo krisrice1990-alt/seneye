@@ -42,7 +42,11 @@
  *                               it. A reading/limit that cannot
  *                               be checked, or limits that are
  *                               unconfirmed, say so, never an
- *                               implied in-range all-clear)
+ *                               implied in-range all-clear.
+ *                               Stale/disconnected readings
+ *                               (live: false) never banner as
+ *                               live, and maintenance on pauses
+ *                               the strip with a plain note)
  *   show_status: true          (status pill / slide / problems,
  *                               default on; full/status/compact.
  *                               The generated dashboard sets it
@@ -85,10 +89,18 @@
  *                                     by Elwinmage's ha-reef-card
  *                                     (MIT), used with permission;
  *                                     this code is our own)
- *   accent: "#26a69a" | "theme"      (default: neutral teal, or
- *                                     a chosen preset colour;
- *                                     "theme" follows the HA
- *                                     theme accent live)
+ *   accent: "#26a69a" | "theme"      (no accent key: neutral
+ *                                     teal, or a chosen preset
+ *                                     colour; "theme" follows
+ *                                     the HA theme live — its
+ *                                     primary colour for the
+ *                                     top border, chips and
+ *                                     buttons, its border/
+ *                                     divider colours for card
+ *                                     and tile borders. A
+ *                                     brand-new hand-made card
+ *                                     starts on "theme"; saved
+ *                                     cards keep their look)
  *   theme: auto|dark|light           (default auto = HA theme)
  *   preset: none|reef|freshwater|pond (default none: no
  *                                     preset label is shown for
@@ -116,7 +128,13 @@
  *                               heater setup; the
  *                               controller's own safeties
  *                               stay in the controller.
- *                               Turning off asks first.
+ *                               Turning off asks first (the
+ *                               confirm expires after 15s).
+ *                               Heat/cool and Auto buttons
+ *                               show when the entity reports
+ *                               those modes; steppers use the
+ *                               entity's own target_temp_step
+ *                               and rapid taps accumulate.
  *                               Tapping the row outside the
  *                               controls opens its more-info.
  *                               An alarm/fault the climate
@@ -158,11 +176,32 @@
  *   cleared_entities: [ph]   (pickers the user cleared on
  *                             purpose; auto-fill leaves them
  *                             empty, across editor reopens)
- *   reading: temperature   (graph card: which reading to graph;
+ *   seneye_generated: true (generated-dashboard card: the
+ *                               editor never auto-fills or
+ *                               rewrites it on open; dropped
+ *                               on the first user change)
+ *   reading: temperature   (graph card Parameter selector:
+ *                               which reading to graph;
  *                               a picked reading that is missing
  *                               shows its own placeholder, a
  *                               different reading is never
  *                               substituted for it)
+ *   hidden_readings: [ph, rgb]  (graph card only: chips to
+ *                               hide — temperature/ph/nh3/
+ *                               nh4/o2/par/lux/kelvin/light/
+ *                               rgb/raw, plus generic keys;
+ *                               default [] = every applicable
+ *                               chip shown. If the Parameter
+ *                               pick is hidden, the first
+ *                               shown chip graphs instead;
+ *                               hiding every chip shows a
+ *                               note, no graph)
+ *   hide_chip_row: false   (graph card only: hide the whole
+ *                               chip row for a one-reading
+ *                               panel; the Parameter selector
+ *                               picks the one reading, even
+ *                               if it is also in
+ *                               hidden_readings)
  *   Tap a tile for its 24h graph in-card (user-limit lines;
  *   unconfirmed suggestions draw grey and judge nothing).
  *
@@ -317,7 +356,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.23";
+const SENEYE_CARD_VERSION = "0.5.24";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -570,8 +609,17 @@ function seneyeMatchFields(hass, entityIds, model) {
         if (score > best) best = score;
       }
       if (best < 0) continue;
+      // A disabled entity (registry disabled_by) never
+      // wins over a live one: it has no state to show.
+      // Hidden is different — the standard Seneye set is
+      // hidden up front and must still fill. A sole
+      // disabled candidate still fills, so the card shows
+      // it unavailable with the reason instead of
+      // pretending nothing was picked.
+      const disabled = registry[entityId]?.disabled_by
+        ? 1000 : 0;
       candidates.set(entityId,
-        (domains.length - domainIndex) * 100 + best);
+        (domains.length - domainIndex) * 100 + best - disabled);
     }
     if (!candidates.size) continue;
     if ([...candidates.keys()].some(
@@ -583,6 +631,52 @@ function seneyeMatchFields(hass, entityIds, model) {
       .filter(([, score]) => score === top)
       .map(([entityId]) => entityId);
     if (winners.length === 1) matched[key] = winners[0];
+  }
+  // Generic PUR: Seneye reports it under a key this card
+  // does not know, so it has no field above — but a Reef
+  // (or unknown-model) tank's PUR sensor still auto-fills
+  // as the generic pur reading, like the generated
+  // dashboard already includes it. Unambiguous sensor
+  // suffix only, disabled loses to live, Home/Pond never
+  // (PUR is a Reef light reading).
+  if (model !== "home" && model !== "pond" &&
+      !matched.pur) {
+    const purCandidates = entityIds.filter((entityId) => {
+      const [domain, ...rest] = entityId.split(".");
+      const objectId = rest.join(".");
+      return domain === "sensor" &&
+        (objectId === "pur" || objectId.endsWith("_pur"));
+    });
+    const live = purCandidates.filter(
+      (entityId) => !registry[entityId]?.disabled_by);
+    const pool = live.length ? live : purCandidates;
+    if (pool.length === 1) matched.pur = pool[0];
+  }
+  // Spectrum slots, one set only. Reef: the primary set is
+  // the PAR spectrum and the duplicate distinct-Lux set is
+  // never auto-filled (it is not created on a Reef; a saved
+  // lux_light_* pick still draws as the fallback, it is
+  // just never filled in new). Home/Pond: the primary set
+  // IS the Lux spectrum — a distinct lux_light_* set beside
+  // it is the same Lux spectrum twice, so it never fills
+  // alongside the primary; when only the distinct set
+  // exists, it fills the primary (Lux) slots instead of
+  // leaving the tank with no spectrum pick at all.
+  if (model === "reef") {
+    for (const channel of ["red", "green", "blue"]) {
+      delete matched[`lux_light_${channel}`];
+    }
+  } else if (model === "home" || model === "pond") {
+    const hasPrimary = ["red", "green", "blue"].some(
+      (channel) => matched[`light_${channel}`]);
+    for (const channel of ["red", "green", "blue"]) {
+      if (!hasPrimary && matched[`lux_light_${channel}`] &&
+          !matched[`light_${channel}`]) {
+        matched[`light_${channel}`] =
+          matched[`lux_light_${channel}`];
+      }
+      delete matched[`lux_light_${channel}`];
+    }
   }
   // Model filter last, with the device's own reported keys
   // known: a stale Light entity on a Reef (or PAR on a Home)
@@ -627,7 +721,13 @@ function seneyeDiscoverEntities(hass, existing, deviceId) {
   }
   const found = seneyeEntitiesForDevice(hass, anchor);
   for (const key of Object.keys(existing || {})) {
-    if (existing[key]) delete found[key];
+    // A live pick wins; a dead pick (renamed entity_id,
+    // gone from states and the registry) re-fills.
+    if (existing[key] &&
+        (hass?.states?.[existing[key]] ||
+         hass?.entities?.[existing[key]])) {
+      delete found[key];
+    }
   }
   return found;
 }
@@ -648,7 +748,7 @@ const I18N = {
     day_left: "day left", maintenance: "Maintenance", on: "on", unknown: "unknown",
     off: "off", activate_slide: "Activate slide",
     slide_code: "Slide code", feed: "Feed",
-    last_reading: "Last reading", last_24h: "last 24 hours",
+    last_reading: "Last reading", 
     loading: "Loading graph…",
     no_history: "No history in this range yet.",
     history_error: "History could not be loaded.",
@@ -661,8 +761,8 @@ const I18N = {
     target: "target", vs_seneye: "vs Seneye",
     heater_alarm: "Heater alarm",
     hide_header: "Hide header", hide_top_border: "Hide top border", hide_buttons: "Hide buttons", parameter: "Parameter",
-    heat: "Heat", pause: "Pause", turn_heater_off: "Turn heater off?", confirm: "Confirm", cancel: "Cancel", decrease_target: "Decrease heater target", increase_target: "Increase heater target",
-    accent_theme: "Use HA theme" },
+    heat: "Heat", heat_cool: "Heat/cool", auto: "Auto", pause: "Pause", turn_heater_off: "Turn heater off?", confirm: "Confirm", cancel: "Cancel", decrease_target: "Decrease heater target", increase_target: "Increase heater target",
+    graph_buttons_shown: "Graph buttons shown", hide_chip_row: "Hide graph buttons", all_graph_hidden: "All graph readings are hidden — tick one in the card editor.", accent_theme: "Use HA theme" },
   es: { unknown: "desconocido", unavailable: "no disponible", light_spectrum: "RAW Spectrum", no_spectrum_data: "Aún no hay datos de espectro", temperature: "Temperatura", nh3: "Amoníaco NH3",
     nh4: "Amonio NH4", o2: "Oxígeno O2", light: "Luz",
     reef: "Arrecife", freshwater: "Agua dulce", pond: "Estanque",
@@ -674,7 +774,7 @@ const I18N = {
     on: "activado", off: "desactivado",
     activate_slide: "Activar lámina", slide_code: "Código",
     feed: "Alimentar", last_reading: "Última lectura",
-    last_24h: "últimas 24 horas", loading: "Cargando gráfico…",
+    loading: "Cargando gráfico…",
     no_history: "Aún no hay historial en este rango.",
     history_error: "No se pudo cargar el historial.",
     more_info: "Más información", connected: "Conectado",
@@ -686,8 +786,8 @@ const I18N = {
     vs_seneye: "frente a Seneye",
     heater_alarm: "Alarma del calentador",
     hide_header: "Ocultar encabezado", hide_top_border: "Ocultar borde superior", hide_buttons: "Ocultar botones", parameter: "Parámetro",
-    heat: "Calentar", pause: "Pausar", turn_heater_off: "¿Apagar el calentador?", confirm: "Confirmar", cancel: "Cancelar", decrease_target: "Reducir objetivo del calentador", increase_target: "Aumentar objetivo del calentador",
-    accent_theme: "Usar tema de HA" },
+    heat: "Calentar", heat_cool: "Calentar/enfriar", auto: "Automático", pause: "Pausar", turn_heater_off: "¿Apagar el calentador?", confirm: "Confirmar", cancel: "Cancelar", decrease_target: "Reducir objetivo del calentador", increase_target: "Aumentar objetivo del calentador",
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Botones del gráfico visibles", hide_chip_row: "Ocultar botones del gráfico", all_graph_hidden: "Todas las lecturas del gráfico están ocultas: marca una en el editor de la tarjeta.", accent_theme: "Usar tema de HA" },
   fr: { unknown: "inconnu", unavailable: "indisponible", light_spectrum: "RAW Spectrum", no_spectrum_data: "Pas encore de données de spectre", temperature: "Température", nh3: "Ammoniac NH3",
     nh4: "Ammonium NH4", o2: "Oxygène O2", light: "Lumière",
     reef: "Récifal", freshwater: "Eau douce", pond: "Bassin",
@@ -699,7 +799,7 @@ const I18N = {
     on: "activée", off: "désactivée",
     activate_slide: "Activer la lame", slide_code: "Code",
     feed: "Nourrir", last_reading: "Dernière mesure",
-    last_24h: "dernières 24 heures", loading: "Chargement du graphique…",
+    loading: "Chargement du graphique…",
     no_history: "Pas encore d'historique sur cette période.",
     history_error: "Historique impossible à charger.",
     more_info: "Plus d'infos", connected: "Connecté",
@@ -711,8 +811,8 @@ const I18N = {
     vs_seneye: "par rapport à Seneye",
     heater_alarm: "Alarme du chauffage",
     hide_header: "Masquer l'en-tête", hide_top_border: "Masquer la bordure supérieure", hide_buttons: "Masquer les boutons", parameter: "Paramètre",
-    heat: "Chauffer", pause: "Pause", turn_heater_off: "Arrêter le chauffage ?", confirm: "Confirmer", cancel: "Annuler", decrease_target: "Diminuer la consigne du chauffage", increase_target: "Augmenter la consigne du chauffage",
-    accent_theme: "Utiliser le thème HA" },
+    heat: "Chauffer", heat_cool: "Chauffer/refroidir", auto: "Auto", pause: "Pause", turn_heater_off: "Arrêter le chauffage ?", confirm: "Confirmer", cancel: "Annuler", decrease_target: "Diminuer la consigne du chauffage", increase_target: "Augmenter la consigne du chauffage",
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Boutons du graphique affichés", hide_chip_row: "Masquer les boutons du graphique", all_graph_hidden: "Toutes les mesures du graphique sont masquées — cochez-en une dans l'éditeur de la carte.", accent_theme: "Utiliser le thème HA" },
   de: { unknown: "unbekannt", unavailable: "nicht verfügbar", light_spectrum: "RAW Spectrum", no_spectrum_data: "Noch keine Spektrumdaten", temperature: "Temperatur", nh3: "Ammoniak NH3",
     nh4: "Ammonium NH4", o2: "Sauerstoff O2", light: "Licht",
     reef: "Riff", freshwater: "Süßwasser", pond: "Teich",
@@ -724,7 +824,7 @@ const I18N = {
     day_left: "Tag übrig", maintenance: "Wartung",
     on: "an", off: "aus", activate_slide: "Slide aktivieren",
     slide_code: "Slide-Code", feed: "Füttern",
-    last_reading: "Letzte Messung", last_24h: "letzte 24 Stunden",
+    last_reading: "Letzte Messung", 
     loading: "Diagramm wird geladen…",
     no_history: "Noch kein Verlauf in diesem Zeitraum.",
     history_error: "Verlauf konnte nicht geladen werden.",
@@ -737,8 +837,8 @@ const I18N = {
     vs_seneye: "gegenüber Seneye",
     heater_alarm: "Heizungsalarm",
     hide_header: "Kopfzeile ausblenden", hide_top_border: "Oberer Rand ausblenden", hide_buttons: "Schaltflächen ausblenden", parameter: "Parameter",
-    heat: "Heizen", pause: "Pausieren", turn_heater_off: "Heizung ausschalten?", confirm: "Bestätigen", cancel: "Abbrechen", decrease_target: "Heizungsziel senken", increase_target: "Heizungsziel erhöhen",
-    accent_theme: "HA-Design verwenden" },
+    heat: "Heizen", heat_cool: "Heizen/Kühlen", auto: "Auto", pause: "Pausieren", turn_heater_off: "Heizung ausschalten?", confirm: "Bestätigen", cancel: "Abbrechen", decrease_target: "Heizungsziel senken", increase_target: "Heizungsziel erhöhen",
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Sichtbare Diagrammschaltflächen", hide_chip_row: "Diagrammschaltflächen ausblenden", all_graph_hidden: "Alle Diagrammmesswerte sind ausgeblendet – aktivieren Sie einen im Karten-Editor.", accent_theme: "HA-Design verwenden" },
   it: { unknown: "sconosciuto", unavailable: "non disponibile", light_spectrum: "RAW Spectrum", no_spectrum_data: "Nessun dato spettrale ancora", temperature: "Temperatura", nh3: "Ammoniaca NH3",
     nh4: "Ammonio NH4", o2: "Ossigeno O2", light: "Luce",
     reef: "Barriera", freshwater: "Acqua dolce", pond: "Laghetto",
@@ -751,7 +851,7 @@ const I18N = {
     on: "attiva", off: "disattiva",
     activate_slide: "Attiva lamina", slide_code: "Codice",
     feed: "Nutri", last_reading: "Ultima lettura",
-    last_24h: "ultime 24 ore", loading: "Caricamento grafico…",
+    loading: "Caricamento grafico…",
     no_history: "Nessuno storico in questo intervallo.",
     history_error: "Impossibile caricare lo storico.",
     more_info: "Altre info", connected: "Connesso",
@@ -763,8 +863,8 @@ const I18N = {
     target: "obiettivo", vs_seneye: "rispetto a Seneye",
     heater_alarm: "Allarme riscaldatore",
     hide_header: "Nascondi intestazione", hide_top_border: "Nascondi bordo superiore", hide_buttons: "Nascondi pulsanti", parameter: "Parametro",
-    heat: "Riscalda", pause: "Pausa", turn_heater_off: "Spegnere il riscaldatore?", confirm: "Conferma", cancel: "Annulla", decrease_target: "Riduci obiettivo riscaldatore", increase_target: "Aumenta obiettivo riscaldatore",
-    accent_theme: "Usa tema HA" },
+    heat: "Riscalda", heat_cool: "Riscalda/raffredda", auto: "Auto", pause: "Pausa", turn_heater_off: "Spegnere il riscaldatore?", confirm: "Conferma", cancel: "Annulla", decrease_target: "Riduci obiettivo riscaldatore", increase_target: "Aumenta obiettivo riscaldatore",
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Pulsanti del grafico mostrati", hide_chip_row: "Nascondi pulsanti del grafico", all_graph_hidden: "Tutte le letture del grafico sono nascoste: selezionane una nell'editor della scheda.", accent_theme: "Usa tema HA" },
   pt: { unknown: "desconhecido", unavailable: "indisponível", light_spectrum: "RAW Spectrum", no_spectrum_data: "Ainda sem dados de espectro", temperature: "Temperatura", nh3: "Amônia NH3",
     nh4: "Amônio NH4", o2: "Oxigênio O2", light: "Luz",
     reef: "Recife", freshwater: "Água doce", pond: "Lago",
@@ -776,7 +876,7 @@ const I18N = {
     on: "ligado", off: "desligado",
     activate_slide: "Ativar lâmina", slide_code: "Código",
     feed: "Alimentar", last_reading: "Última leitura",
-    last_24h: "últimas 24 horas", loading: "Carregando gráfico…",
+    loading: "Carregando gráfico…",
     no_history: "Ainda sem histórico neste período.",
     history_error: "Não foi possível carregar o histórico.",
     more_info: "Mais informações", connected: "Conectado",
@@ -788,8 +888,8 @@ const I18N = {
     vs_seneye: "em relação ao Seneye",
     heater_alarm: "Alarme do aquecedor",
     hide_header: "Ocultar cabeçalho", hide_top_border: "Ocultar borda superior", hide_buttons: "Ocultar botões", parameter: "Parâmetro",
-    heat: "Aquecer", pause: "Pausar", turn_heater_off: "Desligar o aquecedor?", confirm: "Confirmar", cancel: "Cancelar", decrease_target: "Diminuir alvo do aquecedor", increase_target: "Aumentar alvo do aquecedor",
-    accent_theme: "Usar tema do HA" },
+    heat: "Aquecer", heat_cool: "Aquecer/resfriar", auto: "Automático", pause: "Pausar", turn_heater_off: "Desligar o aquecedor?", confirm: "Confirmar", cancel: "Cancelar", decrease_target: "Diminuir alvo do aquecedor", increase_target: "Aumentar alvo do aquecedor",
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Botões do gráfico mostrados", hide_chip_row: "Ocultar botões do gráfico", all_graph_hidden: "Todas as leituras do gráfico estão ocultas — marque uma no editor do cartão.", accent_theme: "Usar tema do HA" },
   nl: { unknown: "onbekend", unavailable: "niet beschikbaar", light_spectrum: "RAW Spectrum", no_spectrum_data: "Nog geen spectrumgegevens", temperature: "Temperatuur", nh3: "Ammoniak NH3",
     nh4: "Ammonium NH4", o2: "Zuurstof O2", light: "Licht",
     reef: "Rif", freshwater: "Zoetwater", pond: "Vijver",
@@ -800,7 +900,7 @@ const I18N = {
     day_left: "dag over", maintenance: "Onderhoud",
     on: "aan", off: "uit", activate_slide: "Slide activeren",
     slide_code: "Slidecode", feed: "Voeren",
-    last_reading: "Laatste meting", last_24h: "laatste 24 uur",
+    last_reading: "Laatste meting", 
     loading: "Grafiek laden…",
     no_history: "Nog geen geschiedenis in deze periode.",
     history_error: "Geschiedenis kon niet worden geladen.",
@@ -813,8 +913,8 @@ const I18N = {
     vs_seneye: "t.o.v. Seneye",
     heater_alarm: "Verwarmeralarm",
     hide_header: "Koptekst verbergen", hide_top_border: "Bovenrand verbergen", hide_buttons: "Knoppen verbergen", parameter: "Parameter",
-    heat: "Verwarmen", pause: "Pauzeren", turn_heater_off: "Verwarmer uitschakelen?", confirm: "Bevestigen", cancel: "Annuleren", decrease_target: "Verwarmerdoel verlagen", increase_target: "Verwarmerdoel verhogen",
-    accent_theme: "HA-thema gebruiken" },
+    heat: "Verwarmen", heat_cool: "Verwarmen/koelen", auto: "Auto", pause: "Pauzeren", turn_heater_off: "Verwarmer uitschakelen?", confirm: "Bevestigen", cancel: "Annuleren", decrease_target: "Verwarmerdoel verlagen", increase_target: "Verwarmerdoel verhogen",
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Getoonde grafiekknoppen", hide_chip_row: "Grafiekknoppen verbergen", all_graph_hidden: "Alle grafiekmetingen zijn verborgen — vink er een aan in de kaarteditor.", accent_theme: "HA-thema gebruiken" },
   pl: { unknown: "nieznane", unavailable: "niedostępne", light_spectrum: "RAW Spectrum", no_spectrum_data: "Brak danych widma", temperature: "Temperatura", nh3: "Amoniak NH3",
     nh4: "Amon NH4", o2: "Tlen O2", light: "Światło",
     reef: "Rafa", freshwater: "Słodkowodne", pond: "Staw",
@@ -826,7 +926,7 @@ const I18N = {
     day_left: "dzień pozostał", maintenance: "Konserwacja",
     on: "wł.", off: "wył.", activate_slide: "Aktywuj płytkę",
     slide_code: "Kod płytki", feed: "Karmienie",
-    last_reading: "Ostatni odczyt", last_24h: "ostatnie 24 godziny",
+    last_reading: "Ostatni odczyt", 
     loading: "Ładowanie wykresu…",
     no_history: "Brak historii z tego zakresu.",
     history_error: "Nie udało się wczytać historii.",
@@ -839,8 +939,8 @@ const I18N = {
     vs_seneye: "względem Seneye",
     heater_alarm: "Alarm grzałki",
     hide_header: "Ukryj nagłówek", hide_top_border: "Ukryj górną ramkę", hide_buttons: "Ukryj przyciski", parameter: "Parametr",
-    heat: "Grzej", pause: "Wstrzymaj", turn_heater_off: "Wyłączyć grzałkę?", confirm: "Potwierdź", cancel: "Anuluj", decrease_target: "Zmniejsz cel grzałki", increase_target: "Zwiększ cel grzałki",
-    accent_theme: "Użyj motywu HA" },
+    heat: "Grzej", heat_cool: "Grzanie/chłodzenie", auto: "Auto", pause: "Wstrzymaj", turn_heater_off: "Wyłączyć grzałkę?", confirm: "Potwierdź", cancel: "Anuluj", decrease_target: "Zmniejsz cel grzałki", increase_target: "Zwiększ cel grzałki",
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "Pokazane przyciski wykresu", hide_chip_row: "Ukryj przyciski wykresu", all_graph_hidden: "Wszystkie odczyty wykresu są ukryte — zaznacz jeden w edytorze karty.", accent_theme: "Użyj motywu HA" },
   ja: { unknown: "不明", unavailable: "利用不可", light_spectrum: "RAW Spectrum", no_spectrum_data: "スペクトルデータはまだありません", temperature: "水温", nh3: "アンモニア NH3",
     nh4: "アンモニウム NH4", o2: "酸素 O2", light: "ライト",
     reef: "リーフ", freshwater: "淡水", pond: "池",
@@ -851,7 +951,7 @@ const I18N = {
     day_left: "日残り", maintenance: "メンテナンス",
     on: "オン", off: "オフ", activate_slide: "スライドを有効化",
     slide_code: "スライドコード", feed: "給餌",
-    last_reading: "最終測定", last_24h: "過去24時間",
+    last_reading: "最終測定", 
     loading: "グラフを読み込み中…",
     no_history: "この期間の履歴はまだありません。",
     history_error: "履歴を読み込めませんでした。",
@@ -864,8 +964,8 @@ const I18N = {
     vs_seneye: "Seneye比",
     heater_alarm: "ヒーターアラーム",
     hide_header: "ヘッダーを隠す", hide_top_border: "上部ボーダーを隠す", hide_buttons: "ボタンを隠す", parameter: "パラメーター",
-    heat: "暖房", pause: "一時停止", turn_heater_off: "ヒーターをオフにしますか？", confirm: "確認", cancel: "キャンセル", decrease_target: "ヒーター目標を下げる", increase_target: "ヒーター目標を上げる",
-    accent_theme: "HAテーマを使う" },
+    heat: "暖房", heat_cool: "暖房/冷房", auto: "自動", pause: "一時停止", turn_heater_off: "ヒーターをオフにしますか？", confirm: "確認", cancel: "キャンセル", decrease_target: "ヒーター目標を下げる", increase_target: "ヒーター目標を上げる",
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "表示するグラフボタン", hide_chip_row: "グラフボタンを隠す", all_graph_hidden: "すべてのグラフ測定値が非表示です。カードエディターで1つ選択してください。", accent_theme: "HAテーマを使う" },
   zh: { unknown: "未知", unavailable: "不可用", light_spectrum: "RAW Spectrum", no_spectrum_data: "暂无光谱数据", temperature: "温度", nh3: "氨 NH3",
     nh4: "铵 NH4", o2: "氧气 O2", light: "光照",
     reef: "珊瑚礁", freshwater: "淡水", pond: "池塘",
@@ -876,7 +976,7 @@ const I18N = {
     day_left: "天剩余", maintenance: "维护",
     on: "开", off: "关", activate_slide: "激活测试片",
     slide_code: "测试片代码", feed: "喂食",
-    last_reading: "上次读数", last_24h: "过去24小时",
+    last_reading: "上次读数", 
     loading: "正在加载图表…",
     no_history: "此时间范围内暂无历史记录。",
     history_error: "无法加载历史记录。",
@@ -889,8 +989,8 @@ const I18N = {
     vs_seneye: "与 Seneye 相比",
     heater_alarm: "加热器警报",
     hide_header: "隐藏标题", hide_top_border: "隐藏顶部边框", hide_buttons: "隐藏按钮", parameter: "参数",
-    heat: "加热", pause: "暂停", turn_heater_off: "关闭加热器？", confirm: "确认", cancel: "取消", decrease_target: "降低加热器目标", increase_target: "提高加热器目标",
-    accent_theme: "使用 HA 主题" },
+    heat: "加热", heat_cool: "制热/制冷", auto: "自动", pause: "暂停", turn_heater_off: "关闭加热器？", confirm: "确认", cancel: "取消", decrease_target: "降低加热器目标", increase_target: "提高加热器目标",
+    ph: "pH", par: "PAR", lux: "Lux", kelvin: "Kelvin", graph_buttons_shown: "显示的图表按钮", hide_chip_row: "隐藏图表按钮", all_graph_hidden: "所有图表读数均已隐藏 — 请在卡片编辑器中勾选一项。", accent_theme: "使用 HA 主题" },
 };
 const LANGUAGES = ["auto", ...Object.keys(I18N)];
 
@@ -1139,6 +1239,21 @@ const SENEYE_LANGUAGE_NAMES = {
   italian: "it", portuguese: "pt", dutch: "nl", polish: "pl",
   japanese: "ja", chinese: "zh",
 };
+// Graph-card chip keys hidden_readings may name (generic
+// reading keys pass through too). Aliases a hand-written
+// YAML config might use map to the real chip key.
+const SENEYE_HIDDEN_ALIASES = {
+  temp: "temperature", spectrum: "raw",
+  raw_spectrum: "raw", raw_rgb: "rgb",
+};
+function seneyeNormalizeHiddenReadings(raw) {
+  const list = typeof raw === "string"
+    ? raw.split(",") : Array.isArray(raw) ? raw : [];
+  return [...new Set(list
+    .map((key) => String(key).trim().toLowerCase())
+    .map((key) => SENEYE_HIDDEN_ALIASES[key] || key)
+    .filter(Boolean))];
+}
 function seneyeNormalizeConfig(config) {
   const normalized = { ...config };
   if ("entities" in normalized) {
@@ -1156,7 +1271,8 @@ function seneyeNormalizeConfig(config) {
   }
   for (const key of ["show_alert", "show_status",
     "show_spectrum", "show_range_lines", "show_buttons",
-    "hide_header", "hide_top_border", "hide_buttons"]) {
+    "hide_header", "hide_top_border", "hide_buttons",
+    "hide_chip_row"]) {
     if (key in normalized) {
       normalized[key] = seneyeBool(normalized[key]);
     }
@@ -1185,12 +1301,31 @@ function seneyeNormalizeConfig(config) {
       normalized.readings.map((key) =>
         String(key).trim().toLowerCase()).filter(Boolean))];
   }
+  if ("hidden_readings" in normalized) {
+    normalized.hidden_readings =
+      seneyeNormalizeHiddenReadings(
+        normalized.hidden_readings);
+  }
   if (Array.isArray(normalized.cleared_entities)) {
     normalized.cleared_entities = [...new Set(
       normalized.cleared_entities.map((key) =>
         String(key).trim().toLowerCase()).filter(Boolean))];
   }
   return normalized;
+}
+// Axis time labels: time of day inside a day window;
+// date + time on the 7d window, where three bare clock
+// times would not say which day they belong to.
+function seneyeAxisLabel(t, windowStart, windowEnd) {
+  const date = new Date(t);
+  if (windowEnd - windowStart > 36 * 3600000) {
+    return date.toLocaleDateString(
+      [], { month: "short", day: "numeric" }) + " " +
+      date.toLocaleTimeString(
+        [], { hour: "2-digit", minute: "2-digit" });
+  }
+  return date.toLocaleTimeString(
+    [], { hour: "2-digit", minute: "2-digit" });
 }
 function historySvg(points, min, max, accent,
     confirmed = true, windowStart = null, windowEnd = null,
@@ -1309,8 +1444,7 @@ function historySvg(points, min, max, accent,
        font-weight="700" text-anchor="start">${name} ${v}</text>`;
   };
   const last = numeric[numeric.length - 1];
-  const timeLabel = (t) => new Date(t).toLocaleTimeString(
-    [], { hour: "2-digit", minute: "2-digit" });
+  const timeLabel = (t) => seneyeAxisLabel(t, t0, t1);
   return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="history graph">
     <defs><linearGradient id="seneye-history-gradient" x1="0" y1="${py(y0).toFixed(1)}" x2="0" y2="${py(y1).toFixed(1)}" gradientUnits="userSpaceOnUse">${gradientStops}</linearGradient></defs>
     ${grid}
@@ -1328,10 +1462,10 @@ function rgbHistorySvg(series, windowStart, windowEnd) {
   // RAW RGB history: the three reported spectrum sensors
   // as three lines (red/green/blue), each with a faint
   // fill of its own colour. Spectrum points are sparse, so
-  // the line joins every reported point (dots kept on the
-  // points) instead of leaving unjoined dots at every
-  // gap; a channel with no points is named in the legend
-  // as no data, never drawn as zero.
+  // short gaps join (dots kept on the points); an outage
+  // (unavailable rows, or no rows past the gap threshold)
+  // breaks the line. A channel with no points is named in
+  // the legend as no data, never drawn as zero.
   const w = 640, h = 230, left = 56, right = 14, top = 22,
     bottom = 28;
   const pw = w - left - right, ph = h - top - bottom;
@@ -1344,24 +1478,44 @@ function rgbHistorySvg(series, windowStart, windowEnd) {
   const px = (t) => left +
     ((t - windowStart) / Math.max(1, windowEnd - windowStart)) * pw;
   const py = (v) => top + ((hi - v) / (hi - lo || 1)) * ph;
+  // Break across outages: an unavailable/unknown row, or
+  // a gap with no rows at all longer than the threshold
+  // (6h, or an eighth of the window on 7d), ends the
+  // segment — the line never interpolates across an
+  // outage as if the spectrum was measured through it.
+  // Shorter sparse gaps still join, dots kept.
+  const gapMs = Math.max(6 * 3600000,
+    (windowEnd - windowStart) / 8);
   const paths = channels.map(([channel, , colour]) => {
-    const seg = (series[channel] || [])
-      .filter((point) => point[1] !== null);
-    if (!seg.length) return "";
-    const dots = seg.map(([t, v]) =>
-      `<circle cx="${px(t).toFixed(1)}" cy="${py(v).toFixed(1)}" ` +
-      `r="3.5" fill="${colour}"/>`).join("");
-    if (seg.length === 1) return dots;
-    const line = seg.map(([t, v], i) =>
-      `${i ? "L" : "M"}${px(t).toFixed(1)} ${py(v).toFixed(1)}`
-    ).join(" ");
-    const shade = `${line} L${px(seg[seg.length - 1][0]).toFixed(1)} ` +
-      `${py(lo).toFixed(1)} L${px(seg[0][0]).toFixed(1)} ` +
-      `${py(lo).toFixed(1)} Z`;
-    return `<path class="rgb-shade" d="${shade}" fill="${colour}" opacity=".16"/>` +
-      `<path d="${line}" fill="none" stroke="${colour}" ` +
-      `stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>` +
-      dots;
+    const segments = [];
+    let segment = [];
+    for (const point of series[channel] || []) {
+      if (point[1] === null ||
+          (segment.length &&
+            point[0] - segment[segment.length - 1][0] > gapMs)) {
+        if (segment.length) segments.push(segment);
+        segment = [];
+      }
+      if (point[1] !== null) segment.push(point);
+    }
+    if (segment.length) segments.push(segment);
+    if (!segments.length) return "";
+    return segments.map((seg) => {
+      const dots = seg.map(([t, v]) =>
+        `<circle cx="${px(t).toFixed(1)}" cy="${py(v).toFixed(1)}" ` +
+        `r="3.5" fill="${colour}"/>`).join("");
+      if (seg.length === 1) return dots;
+      const line = seg.map(([t, v], i) =>
+        `${i ? "L" : "M"}${px(t).toFixed(1)} ${py(v).toFixed(1)}`
+      ).join(" ");
+      const shade = `${line} L${px(seg[seg.length - 1][0]).toFixed(1)} ` +
+        `${py(lo).toFixed(1)} L${px(seg[0][0]).toFixed(1)} ` +
+        `${py(lo).toFixed(1)} Z`;
+      return `<path class="rgb-shade" d="${shade}" fill="${colour}" opacity=".16"/>` +
+        `<path d="${line}" fill="none" stroke="${colour}" ` +
+        `stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>` +
+        dots;
+    }).join("");
   }).join("");
   const legend = channels.map(([channel, label, colour], i) => {
     const has = (series[channel] || []).some(([, v]) => v !== null);
@@ -1373,8 +1527,8 @@ function rgbHistorySvg(series, windowStart, windowEnd) {
     `<line x1="${left}" y1="${py(v)}" x2="${w - right}" y2="${py(v)}" class="grid"/>
      <text x="${left - 6}" y="${py(v) + 5}" class="tick" text-anchor="end">${Math.round(v)}</text>`
   ).join("");
-  const timeLabel = (t) => new Date(t).toLocaleTimeString(
-    [], { hour: "2-digit", minute: "2-digit" });
+  const timeLabel = (t) =>
+    seneyeAxisLabel(t, windowStart, windowEnd);
   return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="RAW RGB history graph">
     ${legend}${grid}${paths}
     <text x="${left}" y="${h - 8}" class="tick">${esc(timeLabel(windowStart))}</text>
@@ -1407,7 +1561,7 @@ class SeneyeBaseCard extends HTMLElement {
       // hass update (5-min stale refresh covers recovery).
       const retryable = this._history?.retryable &&
         this._entities()[key] && hass?.callApi;
-      if (this._historyKey !== key || retryable) {
+      if (key && (this._historyKey !== key || retryable)) {
         this._loadHistory(key);
       }
     }
@@ -1453,7 +1607,10 @@ class SeneyeBaseCard extends HTMLElement {
     const deviceId = this._config?.device_id;
     if (!this._hass) return configured;
     if (this._entitiesCache?.hass === this._hass &&
-        this._entitiesCache.config === this._config) {
+        this._entitiesCache.config === this._config &&
+        this._entitiesCache.states === this._hass.states &&
+        this._entitiesCache.registry === this._hass.entities &&
+        this._entitiesCache.devices === this._hass.devices) {
       return this._entitiesCache.entities;
     }
     const cleared = new Set(
@@ -1492,11 +1649,30 @@ class SeneyeBaseCard extends HTMLElement {
         "lux_light_blue"];
       const limitKeys = Object.values(RANGES).flatMap(
         (range) => Object.values(range));
+      // Late Lux/Kelvin: a tank that starts reporting them
+      // after the card was saved gets them resolved the
+      // same way; _supported still requires an actual
+      // report, so an unreported standard entity filling
+      // here stays hidden.
+      const lateKeys = ["lux", "kelvin"];
       const anchor = seneyeAnchorDeviceId(
         this._hass, configured);
       const found = anchor
         ? seneyeEntitiesForDevice(this._hass, anchor) : {};
-      for (const key of [...spectrumKeys, ...limitKeys]) {
+      // Renamed entities: a configured pick that no longer
+      // exists in HA re-resolves from the one device the
+      // surviving picks belong to, for every key — not
+      // only spectrum/limits. A pick that still exists
+      // (deliberate manual pick) always wins, and a picker
+      // cleared on purpose stays cleared.
+      for (const [key, entityId] of Object.entries(found)) {
+        if (cleared.has(key)) continue;
+        if (configured[key] && !exists(configured[key])) {
+          entities[key] = entityId;
+        }
+      }
+      for (const key of [...spectrumKeys, ...limitKeys,
+          ...lateKeys]) {
         if (cleared.has(key) || exists(configured[key])) {
           continue;
         }
@@ -1504,6 +1680,11 @@ class SeneyeBaseCard extends HTMLElement {
           entities[key] = found[key];
           continue;
         }
+        // Late Lux/Kelvin fill only from the anchored
+        // device's own entities, never a sibling-prefix
+        // guess: existence of a same-prefix lux entity is
+        // not proof this tank reports Lux.
+        if (lateKeys.includes(key)) continue;
         // Sibling-prefix fallback, unambiguous only: every
         // configured entity that yields a prefix must agree
         // on the same candidate.
@@ -1543,12 +1724,46 @@ class SeneyeBaseCard extends HTMLElement {
       }
     }
     this._entitiesCache = {
-      hass: this._hass, config: this._config, entities };
+      hass: this._hass, config: this._config, entities,
+      states: this._hass.states,
+      registry: this._hass.entities,
+      devices: this._hass.devices };
     return entities;
   }
 
   _genericKeys() {
     return seneyeGenericKeys(this._entities());
+  }
+
+  _hiddenReadings() {
+    return new Set(seneyeNormalizeHiddenReadings(
+      this._config?.hidden_readings));
+  }
+
+  // Every chip this graph card could show, before the
+  // hidden_readings pick: configured supported readings,
+  // RGB/RAW while spectrum is on, generic readings, and a
+  // picked reading even when missing (marked, never
+  // swapped for a different reading).
+  _graphChipCandidates() {
+    const picked = [this._graphPick, this._config?.reading];
+    const keys = [...ALL_READINGS.map(([key]) => key),
+      ...(this._showRgbChip() ? ["rgb"] : []),
+      ...(this._showRawChip() ? ["raw"] : []),
+      ...this._genericKeys()].filter((key) =>
+        key === "raw" ? this._showRawChip()
+        : key === "rgb" ? this._showRgbChip()
+        : picked.includes(key) ||
+          (this._supported(key) && this._entities()[key]));
+    // Nothing picked or configured yet: the temperature
+    // chip is the honest placeholder, as before.
+    return keys.length ? keys : ["temperature"];
+  }
+
+  _visibleGraphKeys() {
+    const hidden = this._hiddenReadings();
+    return this._graphChipCandidates()
+      .filter((key) => !hidden.has(key));
   }
 
   _graphReading() {
@@ -1557,28 +1772,52 @@ class SeneyeBaseCard extends HTMLElement {
     // placeholder shows, a different reading is never
     // substituted. Only with nothing picked does the first
     // configured reading (then temperature) apply.
-    if (this._graphPick &&
-        (this._graphPick === "rgb" ||
-         this._graphPick === "raw" ||
-         Object.hasOwn(TITLES, this._graphPick) ||
-         seneyeIsGenericKey(this._graphPick))) {
+    // hidden_readings is the one exception: a hidden pick
+    // falls back to the first shown chip, and hiding every
+    // chip graphs nothing (a note shows instead).
+    // hide_chip_row is the one-reading panel: the Parameter
+    // selector's pick graphs even if it is also listed in
+    // hidden_readings, because there is no chip row to
+    // pick from.
+    const valid = (key) => (key === "rgb" || key === "raw")
+      ? this._config?.show_spectrum !== false
+      : typeof key === "string" &&
+        (Object.hasOwn(TITLES, key) ||
+         seneyeIsGenericKey(key));
+    if (this._config?.hide_chip_row === true) {
+      if (valid(this._config?.reading)) {
+        return this._config.reading;
+      }
+      if (valid(this._graphPick)) return this._graphPick;
+      const first = this._graphChipCandidates().find((key) =>
+        key === "rgb" || key === "raw" ||
+        (this._supported(key) && this._entities()[key]));
+      return first || "temperature";
+    }
+    const visible = this._visibleGraphKeys();
+    if (!visible.length &&
+        this._hiddenReadings().size) {
+      return null;
+    }
+    if (valid(this._graphPick) &&
+        visible.includes(this._graphPick)) {
       return this._graphPick;
     }
-    const picked = this._config?.reading;
-    if (picked === "raw" &&
-        this._config?.show_spectrum === false) {
-      // The spectrum tick is off: the RAW view stays off
-      // with it, the default reading shows instead.
-    } else if (picked === "rgb" || picked === "raw" ||
-        (typeof picked === "string" &&
-        Object.hasOwn(TITLES, picked)) ||
-        seneyeIsGenericKey(picked)) {
-      return picked;
+    if (valid(this._config?.reading) &&
+        visible.includes(this._config.reading)) {
+      return this._config.reading;
     }
-    const first = [...ALL_READINGS.map(([key]) => key),
+    // Hidden (or unpicked) Parameter: first shown chip
+    // with a real entity, else the first shown chip.
+    const first = visible.find((key) =>
+      key === "rgb" || key === "raw" ||
+      (this._supported(key) && this._entities()[key]));
+    if (first) return first;
+    if (visible.length) return visible[0];
+    const anyFirst = [...ALL_READINGS.map(([key]) => key),
       ...this._genericKeys()].find((key) =>
       this._supported(key) && this._entities()[key]);
-    return first || "temperature";
+    return anyFirst || "temperature";
   }
 
   // Why a configured/picked thing cannot show a real value,
@@ -1606,7 +1845,9 @@ class SeneyeBaseCard extends HTMLElement {
       `${this._config?.device_id || ""}|` +
       Object.values(this._config?.entities || {}).join(",");
     if (this._modelCache?.key === cacheKey &&
-        this._modelCache.hass === this._hass) {
+        this._modelCache.hass === this._hass &&
+        this._modelCache.registry === this._hass?.entities &&
+        this._modelCache.devices === this._hass?.devices) {
       return this._modelCache.model;
     }
     let model = seneyeModelKey(this._config?.model);
@@ -1616,18 +1857,60 @@ class SeneyeBaseCard extends HTMLElement {
       model = deviceId ? seneyeDevices(this._hass)
         .find((d) => d.id === deviceId)?.model || null : null;
     }
-    this._modelCache = { key: cacheKey, hass: this._hass, model };
+    this._modelCache = { key: cacheKey, hass: this._hass,
+      registry: this._hass?.entities,
+      devices: this._hass?.devices, model };
     return model;
   }
 
   _supported(key) {
-    if (!this._reportedCache ||
-        this._reportedCache.entities !== this._config?.entities) {
+    // Reported keys come from the live entities, never
+    // from the config alone: a Lux/Kelvin entity that
+    // registers (or starts reporting) after the card was
+    // saved must count on the next hass update, not stay
+    // hidden behind a cache keyed only on the config.
+    // The cache is keyed on the live states/registries,
+    // so any hass change recomputes it.
+    const cache = this._reportedCache;
+    if (!cache || cache.config !== this._config ||
+        cache.hass !== this._hass ||
+        cache.states !== this._hass?.states ||
+        cache.registry !== this._hass?.entities) {
+      const entities = this._entities();
+      // A deliberate config pick counts as reported (its
+      // tile placeholders when unavailable); an entity the
+      // card merely resolved at render time does not —
+      // Lux/Kelvin still need an actual report below.
       const reported = new Set(Object.entries(
-        this._entities())
+        this._config?.entities || {})
         .filter(([, value]) => value).map(([k]) => k));
+      for (const reportedKey of seneyeReportedFromStates(
+          this._hass, Object.values(entities))) {
+        reported.add(reportedKey);
+      }
+      for (const [entityKey, entityId] of
+          Object.entries(entities)) {
+        if (entityId && seneyeStateReported(
+            this._hass?.states?.[entityId])) {
+          reported.add(entityKey);
+        }
+      }
+      // Late-registered spectrum/limit siblings the card
+      // resolved at render time are in `entities` above;
+      // a device pick also proves its device's reported
+      // keys even before every pick is filled.
+      if (this._config?.device_id) {
+        const device = seneyeDevices(this._hass)
+          .find((d) => d.id === this._config.device_id);
+        for (const reportedKey of seneyeReportedFromStates(
+            this._hass, device?.entityIds)) {
+          reported.add(reportedKey);
+        }
+      }
       this._reportedCache = {
-        entities: this._config?.entities, reported };
+        config: this._config, hass: this._hass,
+        states: this._hass?.states,
+        registry: this._hass?.entities, reported };
     }
     return seneyeSupportedKey(
       this._model(), key, this._reportedCache.reported);
@@ -1642,6 +1925,9 @@ class SeneyeBaseCard extends HTMLElement {
       // Attributes still carry real flags (disconnected /
       // stale / age) even when the state itself is unknown.
       return { value: null, unit: "", raw: state.state,
+        live: state.attributes?.live,
+        maintenanceActive:
+          state.attributes?.maintenance_active,
         attributes: state.attributes || {} };
     }
     const value = Number(state.state);
@@ -1661,6 +1947,15 @@ class SeneyeBaseCard extends HTMLElement {
       // >0 rising, <0 falling, 0 steady. Absent = no arrow.
       trend: state.attributes?.trend === undefined ||
         !Number.isFinite(trend) ? null : trend,
+      // Judgement gate from the backend: live === false
+      // means stale/disconnected — the value is the last
+      // one, not current data, and must never banner or
+      // judge as live. Absent (hand-made/older entity)
+      // judges as before. maintenance_active suppresses
+      // card alerts while maintenance is on.
+      live: state.attributes?.live,
+      maintenanceActive:
+        state.attributes?.maintenance_active,
       attributes: state.attributes || {},
     };
   }
@@ -1743,6 +2038,8 @@ class SeneyeBaseCard extends HTMLElement {
       return "";
     }
     if (value === null || value === undefined) return "unknown";
+    // Stale/disconnected reading: not judged as live.
+    if (this._state(key)?.live === false) return "unknown";
     if ((min.confirmed && min.value !== null &&
           value < min.value) ||
         (max.confirmed && max.value !== null &&
@@ -1753,9 +2050,27 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   _judgeReason(key) {
+    if (this._state(key)?.live === false) {
+      return "stale readings — not judged as live";
+    }
     return this._rangeInfo(key).unconfirmed
       ? "limits unconfirmed — not judged"
       : "user limits not checked";
+  }
+
+  // Maintenance on, from any real source: the status or a
+  // reading entity's maintenance_active attribute, or the
+  // maintenance switch itself. Unknown/absent never counts
+  // as on, so alerts are only suppressed on a real signal.
+  _maintenanceActive() {
+    if (this._state("status")?.maintenanceActive === true) {
+      return true;
+    }
+    if (this._state("maintenance_switch")?.raw === "on") {
+      return true;
+    }
+    return ALERT_KEYS.some(
+      (key) => this._state(key)?.maintenanceActive === true);
   }
 
   // Readings the alert strip is responsible for: the water
@@ -1787,6 +2102,16 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   _alertInfo() {
+    // Maintenance suppresses card alerts: readings move
+    // around during tank work, and Seneye's own alert
+    // suppression is on. One plain note says alerts are
+    // paused — never a silent all-clear, and never the
+    // out-of-limits banner itself.
+    if (this._maintenanceActive()) {
+      return { alerts: [], unknown: [
+        "Maintenance on — out-of-limits alerts paused " +
+        "until maintenance is off"] };
+    }
     const alerts = [];
     const unknown = [];
     // Unknowns are consolidated: one unconfirmed line and
@@ -1804,14 +2129,21 @@ class SeneyeBaseCard extends HTMLElement {
           `(${this._missingReason(key) || "not a number"})`);
         continue;
       }
+      if (state.live === false) {
+        // Stale/disconnected: the last value must not
+        // banner as a live out-of-limits alert.
+        unchecked.push(`${this._title(key)} ` +
+          "(stale readings — not judged as live)");
+        continue;
+      }
       let alerted = false;
       if (min.confirmed && min.value !== null &&
           state.value < min.value) {
-        alerts.push(`${this._title(key)} ${this._t("low")}: ${state.raw} ${state.unit} (${this._t("safe_min")} ${min.value})`);
+        alerts.push(`${this._title(key)} ${this._t("low")}: ${state.raw} ${state.unit} (${this._t("safe_min")} ${min.value}${state.unit ? ` ${state.unit}` : ""})`);
         alerted = true;
       } else if (max.confirmed && max.value !== null &&
           state.value > max.value) {
-        alerts.push(`${this._title(key)} ${this._t("high")}: ${state.raw} ${state.unit} (${this._t("safe_max")} ${max.value})`);
+        alerts.push(`${this._title(key)} ${this._t("high")}: ${state.raw} ${state.unit} (${this._t("safe_max")} ${max.value}${state.unit ? ` ${state.unit}` : ""})`);
         alerted = true;
       }
       if (!complete) {
@@ -2214,6 +2546,25 @@ class SeneyeBaseCard extends HTMLElement {
       this._hasSpectrumEntities();
   }
 
+  // RGB chip/history read the same spectrum set the curve
+  // draws (primary, or the distinct Lux set when that is
+  // the tank's spectrum): a Lux-only tank gets its RGB
+  // chip too, not only tanks with a primary set. The
+  // spectrum tick hides RAW and RGB together.
+  _rgbPrefix() {
+    const { prefix, parOnly } = this._spectrumPrefix();
+    if (parOnly || !prefix) return null;
+    const entities = this._entities();
+    return ["red", "green", "blue"].some(
+      (channel) => entities[`${prefix}${channel}`])
+      ? prefix : null;
+  }
+
+  _showRgbChip() {
+    return this._config?.show_spectrum !== false &&
+      !!this._rgbPrefix();
+  }
+
   // Full RAW name for the graph header / chip label, from
   // the same source logic that titles the curve itself.
   _rawTitle() {
@@ -2467,7 +2818,13 @@ class SeneyeBaseCard extends HTMLElement {
   // full name once a chip is picked.
   _chipLabel(key) {
     if (key === "temperature") {
-      return this._state(key)?.unit || "°C";
+      // Display unit from the reading itself (HA converts
+      // the canonical °C state once to the picked unit);
+      // the limit entity carries the same display unit
+      // when the reading is missing. The card never
+      // converts a temperature value itself.
+      return this._state(key)?.unit ||
+        this._state("temperature_safe_min")?.unit || "°C";
     }
     return { ph: "pH", nh3: "NH3", nh4: "NH4", o2: "O2",
       par: "PAR", lux: "Lux", kelvin: "Kelvin",
@@ -2597,7 +2954,8 @@ class SeneyeBaseCard extends HTMLElement {
     // the legend; only all three empty is an error.
     const entities = this._entities();
     const channels = ["red", "green", "blue"];
-    if (!channels.some((c) => entities[`light_${c}`])) {
+    const prefix = this._rgbPrefix();
+    if (!prefix) {
       this._history = { retryable: true, error:
         "RAW RGB: spectrum entities not picked — " +
         "no history to load." };
@@ -2621,7 +2979,7 @@ class SeneyeBaseCard extends HTMLElement {
         new Date(windowEnd).toISOString());
       const series = {};
       await Promise.all(channels.map(async (channel) => {
-        const entityId = entities[`light_${channel}`];
+        const entityId = entities[`${prefix}${channel}`];
         if (!entityId) { series[channel] = []; return; }
         const result = await this._hass.callApi(
           "GET",
@@ -2795,8 +3153,73 @@ class SeneyeBaseCard extends HTMLElement {
     return Math.round(value * factor) / factor;
   }
 
+  // Off-confirm and pending-target lifetime: a confirm
+  // left sitting must disappear instead of turning the
+  // heater off on a stale tap minutes later, and a
+  // pending stepper target the entity never reflected
+  // stops being the stepper base.
+  _heaterConfirmFresh() {
+    return !!this._heaterConfirmOff &&
+      Date.now() - (this._heaterConfirmAt || 0) < 15000;
+  }
+
+  _heaterAskOff(entityId) {
+    this._heaterConfirmOff = entityId;
+    this._heaterConfirmAt = Date.now();
+    if (this._heaterConfirmTimer) {
+      clearTimeout(this._heaterConfirmTimer);
+    }
+    // Re-render at expiry so the stale confirm visibly
+    // disappears even with no hass update in between.
+    const timer = setTimeout(() => {
+      if (!this._heaterConfirmFresh()) {
+        this._heaterConfirmOff = null;
+        this._render();
+      }
+    }, 15000);
+    timer?.unref?.();
+    this._heaterConfirmTimer = timer;
+    this._render();
+  }
+
+  _heaterClearConfirm() {
+    this._heaterConfirmOff = null;
+    this._heaterConfirmAt = null;
+    if (this._heaterConfirmTimer) {
+      clearTimeout(this._heaterConfirmTimer);
+      this._heaterConfirmTimer = null;
+    }
+  }
+
+  // Pending stepper target: rapid taps accumulate from
+  // the last target sent, not from a live state that has
+  // not caught up yet (double-tap used to send the same
+  // one-step target twice). Cleared when the entity
+  // reflects it, on a failed call, on a mode/switch
+  // change, or after the freshness window.
+  _heaterPendingFor(entityId) {
+    const pending = this._heaterPending;
+    if (!pending || pending.entityId !== entityId ||
+        Date.now() - pending.at >= 15000) {
+      return null;
+    }
+    return pending;
+  }
+
+  _heaterSetPending(pending, call) {
+    this._heaterPending = { ...pending, at: Date.now() };
+    Promise.resolve(call).then((ok) => {
+      if (ok === false &&
+          this._heaterPending?.at === this._heaterPendingAt) {
+        this._heaterPending = null;
+      }
+    }).catch(() => { this._heaterPending = null; });
+    this._heaterPendingAt = this._heaterPending.at;
+  }
+
   _heaterConfirmHtml(entityId) {
-    if (!entityId || this._heaterConfirmOff !== entityId) {
+    if (!entityId || this._heaterConfirmOff !== entityId ||
+        !this._heaterConfirmFresh()) {
       return "";
     }
     return `<span class="heater-confirm" role="alert">
@@ -2832,8 +3255,18 @@ class SeneyeBaseCard extends HTMLElement {
         ? ["heat", "fan_only", "off"] : ["heat", "off"];
     }
     const buttons = [];
+    // Heat/cool and Auto are turn-on modes too: an entity
+    // offering only off + heat_cool (or auto) must still
+    // be turnable-on from the row. They are offered only
+    // when the entity reports them in hvac_modes (or is
+    // already in that mode), never on spec.
     for (const [mode, labelKey] of [["heat", "heat"],
+        ["heat_cool", "heat_cool"], ["auto", "auto"],
         ["fan_only", "pause"], ["off", "heater_off"]]) {
+      if ((mode === "heat_cool" || mode === "auto") &&
+          !modes.includes(mode) && rawState !== mode) {
+        continue;
+      }
       if (!modes.includes(mode)) continue;
       const active = rawState === mode;
       buttons.push(`<button class="heater-control` +
@@ -2921,7 +3354,8 @@ class SeneyeBaseCard extends HTMLElement {
 
   _heaterSetMode(mode) {
     const live = this._heaterClimateLive();
-    if (!live || !["heat", "fan_only", "off"].includes(mode)) {
+    if (!live || !["heat", "heat_cool", "auto",
+        "fan_only", "off"].includes(mode)) {
       return;
     }
     const modes = Array.isArray(live.attrs.hvac_modes)
@@ -2932,11 +3366,11 @@ class SeneyeBaseCard extends HTMLElement {
         live.rawState !== "fan_only") return;
     if (live.rawState === mode) return;
     if (mode === "off") {
-      this._heaterConfirmOff = live.entityId;
-      this._render();
+      this._heaterAskOff(live.entityId);
       return;
     }
-    this._heaterConfirmOff = null;
+    this._heaterClearConfirm();
+    this._heaterPending = null;
     this._callService("climate", "set_hvac_mode",
       { entity_id: live.entityId, hvac_mode: mode },
       this._t("heater"));
@@ -2945,8 +3379,12 @@ class SeneyeBaseCard extends HTMLElement {
   _heaterStepTarget(direction) {
     const live = this._heaterClimateLive();
     if (!live || ![1, -1].includes(direction)) return;
-    const step = this._heaterNum(
-      live.attrs.target_temp_step) === 0.1 ? 0.1 : 0.5;
+    // The entity's own step, whatever it is (0.1, 0.25,
+    // 1, 2...); 0.5 only when it reports none.
+    const attrStep = this._heaterNum(
+      live.attrs.target_temp_step);
+    const step = attrStep !== null && attrStep > 0
+      ? attrStep : 0.5;
     const min = this._heaterNum(live.attrs.min_temp);
     const max = this._heaterNum(live.attrs.max_temp);
     const clamp = (value) => {
@@ -2959,8 +3397,17 @@ class SeneyeBaseCard extends HTMLElement {
       if (max !== null) next = Math.min(max, next);
       return next;
     };
-    const low = this._heaterNum(live.attrs.target_temp_low);
-    const high = this._heaterNum(live.attrs.target_temp_high);
+    const pending = this._heaterPendingFor(live.entityId);
+    const low = pending?.low !== undefined &&
+        pending.low !== this._heaterNum(
+          live.attrs.target_temp_low)
+      ? pending.low
+      : this._heaterNum(live.attrs.target_temp_low);
+    const high = pending?.high !== undefined &&
+        pending.high !== this._heaterNum(
+          live.attrs.target_temp_high)
+      ? pending.high
+      : this._heaterNum(live.attrs.target_temp_high);
     if (low !== null && high !== null) {
       // Step both together, preserving the range width;
       // at a limit the whole range stops, never squashes
@@ -2981,20 +3428,30 @@ class SeneyeBaseCard extends HTMLElement {
       if (min !== null) nextLow = Math.max(min, nextLow);
       if (max !== null) nextHigh = Math.min(max, nextHigh);
       if (nextLow === low && nextHigh === high) return;
-      this._callService("climate", "set_temperature",
-        { entity_id: live.entityId,
-          target_temp_low: nextLow,
-          target_temp_high: nextHigh },
-        this._t("heater"));
+      this._heaterSetPending(
+        { entityId: live.entityId,
+          low: nextLow, high: nextHigh },
+        this._callService("climate", "set_temperature",
+          { entity_id: live.entityId,
+            target_temp_low: nextLow,
+            target_temp_high: nextHigh },
+          this._t("heater")));
+      this._render();
       return;
     }
-    const single = this._heaterNum(live.attrs.temperature);
+    const liveSingle = this._heaterNum(live.attrs.temperature);
+    const single = pending?.temperature !== undefined &&
+        pending.temperature !== liveSingle
+      ? pending.temperature : liveSingle;
     if (single === null) return;
     const next = clamp(single + direction * step);
     if (next === single) return;
-    this._callService("climate", "set_temperature",
-      { entity_id: live.entityId, temperature: next },
-      this._t("heater"));
+    this._heaterSetPending(
+      { entityId: live.entityId, temperature: next },
+      this._callService("climate", "set_temperature",
+        { entity_id: live.entityId, temperature: next },
+        this._t("heater")));
+    this._render();
   }
 
   _heaterSetSwitch(desired) {
@@ -3003,11 +3460,11 @@ class SeneyeBaseCard extends HTMLElement {
     if (!live || !["on", "off"].includes(desired) ||
         live.rawState === desired) return;
     if (desired === "off") {
-      this._heaterConfirmOff = live.entityId;
-      this._render();
+      this._heaterAskOff(live.entityId);
       return;
     }
-    this._heaterConfirmOff = null;
+    this._heaterClearConfirm();
+    this._heaterPending = null;
     this._callService(live.entityId.split(".")[0], "turn_on",
       { entity_id: live.entityId }, this._t("heater"));
   }
@@ -3016,7 +3473,11 @@ class SeneyeBaseCard extends HTMLElement {
     const live = this._heaterPieceLive(
       "heater_target_entity", ["number", "input_number"]);
     if (!live || ![1, -1].includes(direction)) return;
-    const value = this._heaterNum(live.state.state);
+    const liveValue = this._heaterNum(live.state.state);
+    const pending = this._heaterPendingFor(live.entityId);
+    const value = pending?.value !== undefined &&
+        pending.value !== liveValue
+      ? pending.value : liveValue;
     if (value === null) return;
     const attrStep = this._heaterNum(live.attrs.step);
     const step = attrStep !== null && attrStep > 0
@@ -3030,15 +3491,25 @@ class SeneyeBaseCard extends HTMLElement {
     if (min !== null) next = Math.max(min, next);
     if (max !== null) next = Math.min(max, next);
     if (next === value) return;
-    this._callService(live.entityId.split(".")[0], "set_value",
-      { entity_id: live.entityId, value: next },
-      this._t("heater"));
+    this._heaterSetPending(
+      { entityId: live.entityId, value: next },
+      this._callService(live.entityId.split(".")[0],
+        "set_value",
+        { entity_id: live.entityId, value: next },
+        this._t("heater")));
+    this._render();
   }
 
   _heaterConfirmOffAction() {
     const entityId = this._heaterConfirmOff;
-    this._heaterConfirmOff = null;
-    if (!entityId) return;
+    const fresh = this._heaterConfirmFresh();
+    this._heaterClearConfirm();
+    this._heaterPending = null;
+    // A stale confirm never turns anything off.
+    if (!entityId || !fresh) {
+      this._render();
+      return;
+    }
     const climate = this._heaterClimateLive();
     if (climate && climate.entityId === entityId) {
       if (climate.rawState !== "off") {
@@ -3060,7 +3531,7 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   _heaterCancelOff() {
-    this._heaterConfirmOff = null;
+    this._heaterClearConfirm();
     this._render();
   }
 
@@ -3173,7 +3644,13 @@ class SeneyeBaseCard extends HTMLElement {
       }
     }
     if (byKey.heater_target_entity) {
-      const target = shownTemp(byKey.heater_target_entity);
+      const pendingPiece = this._heaterPendingFor(
+        byKey.heater_target_entity.id);
+      const target = pendingPiece?.value !== undefined
+        ? shownTemp({ ...byKey.heater_target_entity,
+            state: { ...byKey.heater_target_entity.state,
+              state: String(pendingPiece.value) } })
+        : shownTemp(byKey.heater_target_entity);
       if (target === null) {
         problems.push("target " + this._t("unavailable") +
           ` (${byKey.heater_target_entity.id})`);
@@ -3443,9 +3920,13 @@ class SeneyeBaseCard extends HTMLElement {
       }
       details.push(text);
     }
-    const targetLow = numeric(attrs.target_temp_low);
-    const targetHigh = numeric(attrs.target_temp_high);
-    const targetSingle = numeric(attrs.temperature);
+    const pending = this._heaterPendingFor(entityId);
+    const targetLow = pending?.low !== undefined
+      ? pending.low : numeric(attrs.target_temp_low);
+    const targetHigh = pending?.high !== undefined
+      ? pending.high : numeric(attrs.target_temp_high);
+    const targetSingle = pending?.temperature !== undefined
+      ? pending.temperature : numeric(attrs.temperature);
     if (targetLow !== null && targetHigh !== null) {
       details.push(`${this._t("target")} ` + withUnit(
         `${format(convert(targetLow))}–` +
@@ -3698,15 +4179,9 @@ class SeneyeBaseCard extends HTMLElement {
     // Chips: configured readings plus the picked one even
     // when missing — a missing picked reading is marked,
     // never swapped for a different reading.
-    const graphChipKeys = kind === "graph"
-      ? [...ALL_READINGS.map(([key]) => key),
-          ...(["red", "green", "blue"].some((c) =>
-            this._entities()[`light_${c}`]) ? ["rgb"] : []),
-          ...(this._showRawChip() ? ["raw"] : []),
-          ...this._genericKeys()].filter((key) =>
-          key === "raw" ? this._showRawChip()
-          : key === graphKey || key === "rgb" ||
-          (this._supported(key) && this._entities()[key]))
+    const graphChipKeys = kind === "graph" &&
+        config.hide_chip_row !== true
+      ? this._visibleGraphKeys()
       : [];
     const graphChips = graphChipKeys.map((key) => {
       const reason = key === "rgb" || key === "raw" ? null
@@ -3730,12 +4205,16 @@ class SeneyeBaseCard extends HTMLElement {
             (graphState && graphState.value === null
               ? "not a number" : null))
       : null;
+    const rgbPrefix = this._rgbPrefix();
     const rgbNow = ["red", "green", "blue"].map((c) => {
-      const state = this._state(`light_${c}`);
+      const state = rgbPrefix
+        ? this._state(`${rgbPrefix}${c}`) : null;
       return `${c[0].toUpperCase()} ${state && state.value !== null
         ? `${esc(state.raw)}%` : "no data"}`;
     }).join(" · ");
-    const graphNow = kind === "graph" && graphKey
+    const graphNow = kind === "graph" && !graphKey
+      ? `<div class="graph-now graph-missing" data-graph-key="">${esc(this._t("all_graph_hidden"))}</div>`
+      : kind === "graph" && graphKey
       ? `<div class="graph-now" data-graph-key="${graphKey}">${esc(this._title(graphKey))}: ${graphKey === "rgb"
           ? rgbNow
           : graphKey === "raw"
@@ -3775,6 +4254,9 @@ class SeneyeBaseCard extends HTMLElement {
     <style>
       :host { display: block; --accent: ${accent}; }
       .card {
+        --seneye-line: rgba(127,127,127,.3);
+        --seneye-line-strong: rgba(127,127,127,.45);
+        --seneye-on-accent: #fff;
         background: var(--ha-card-background, var(--card-background-color, #161b26));
         color: var(--primary-text-color, #e8edf5);
         border-radius: var(--ha-card-border-radius, 18px);
@@ -3782,6 +4264,15 @@ class SeneyeBaseCard extends HTMLElement {
         border-top: 4px solid var(--accent);
         padding: 18px; font-family: var(--paper-font-body1_-_font-family, system-ui, sans-serif);
         box-shadow: var(--ha-card-box-shadow, 0 8px 28px rgba(0,0,0,.35));
+      }
+      /* HA-theme accent: theme primary (via --accent) for
+         the top border, chips and buttons, theme
+         border/divider colour for card, tile, strip,
+         heater and chip borders throughout. */
+      .card.accent-theme {
+        --seneye-line: var(--divider-color, rgba(127,127,127,.3));
+        --seneye-line-strong: var(--divider-color, rgba(127,127,127,.45));
+        --seneye-on-accent: var(--text-primary-color, #fff);
       }
       .card.no-top-border {
         border-top: 1px solid var(--divider-color, rgba(127,127,127,.25));
@@ -3810,7 +4301,7 @@ class SeneyeBaseCard extends HTMLElement {
       .card.light .pill.warn { color: #8d6e00; }
       .empty-note { margin-top: 14px; padding: 12px 16px;
         border-radius: 14px; font-weight: 650; line-height: 1.5;
-        border: 1px solid rgba(127,127,127,.45); }
+        border: 1px solid var(--seneye-line-strong); }
       .alert { margin-top: 14px; padding: 14px 16px; border-radius: 14px;
         background: rgba(219,68,55,.16); border: 1px solid rgba(229,115,115,.55);
         font-weight: 650; line-height: 1.55; }
@@ -3831,7 +4322,7 @@ class SeneyeBaseCard extends HTMLElement {
         flex-wrap: wrap; align-items: center; gap: 4px 10px;
         width: 100%; box-sizing: border-box; margin-top: 12px;
         padding: 10px 14px; border-radius: 14px; cursor: pointer;
-        border: 1px solid rgba(127,127,127,.3);
+        border: 1px solid var(--seneye-line);
         background: rgba(127,127,127,.08); color: inherit;
         font: inherit; text-align: left; line-height: 1.4; }
       .heater-row:focus-visible { outline: 3px solid var(--accent);
@@ -3847,7 +4338,7 @@ class SeneyeBaseCard extends HTMLElement {
       .heater-controls { display: inline-flex; flex-wrap: wrap;
         align-items: center; gap: 6px; margin-left: auto; }
       .heater-control { appearance: none; cursor: pointer;
-        border: 1px solid rgba(127,127,127,.45);
+        border: 1px solid var(--seneye-line-strong);
         background: rgba(127,127,127,.12); color: inherit;
         font: inherit; font-weight: 700; font-size: .85rem;
         border-radius: 999px; padding: 5px 12px;
@@ -3901,7 +4392,7 @@ class SeneyeBaseCard extends HTMLElement {
         grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); }
       .grid.small { grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; }
       .grid.large { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-      .tile { appearance: none; border: 1px solid rgba(127,127,127,.3);
+      .tile { appearance: none; border: 1px solid var(--seneye-line);
         background: rgba(127,127,127,.08); color: inherit; border-radius: 16px;
         padding: 16px 12px; min-height: 104px; cursor: pointer; text-align: center;
         display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; }
@@ -3948,7 +4439,7 @@ class SeneyeBaseCard extends HTMLElement {
       .slide-row { display: flex; justify-content: space-between; gap: 12px;
         font-weight: 700; margin-bottom: 8px; }
       .bar { height: 14px; border-radius: 999px; overflow: hidden;
-        background: rgba(127,127,127,.25); }
+        background: var(--seneye-line); }
       .bar > div { height: 100%; border-radius: inherit; transition: width .4s; }
       .bar .good { background: #43a047; } .bar .warn { background: #f4b400; }
       .bar .bad { background: #db4437; }
@@ -3960,18 +4451,19 @@ class SeneyeBaseCard extends HTMLElement {
         border-radius: 999px; padding: 9px 16px; font-weight: 750;
         font-size: .92rem; }
       .action.big { min-height: 48px; padding: 12px 20px; }
-      .action.active { background: var(--accent); color: #fff; }
+      .action.active { background: var(--accent);
+        color: var(--seneye-on-accent); }
       .activate { display: inline-flex; gap: 8px; flex-wrap: wrap; }
       .activate input { min-height: 48px; box-sizing: border-box;
         border-radius: 999px; padding: 10px 16px; font-size: 1rem;
-        border: 1px solid rgba(127,127,127,.45);
+        border: 1px solid var(--seneye-line-strong);
         background: transparent; color: inherit; width: 150px; }
       footer { margin-top: 14px; font-size: .82rem; opacity: .65; }
       .card.kind-compact { padding: 12px 16px; }
       .card.kind-compact h2 { font-size: 1.1rem; }
       .strip { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
       .strip-item { appearance: none; cursor: pointer; color: inherit;
-        border: 1px solid rgba(127,127,127,.3);
+        border: 1px solid var(--seneye-line);
         background: rgba(127,127,127,.08); border-radius: 12px;
         padding: 8px 14px; min-height: 48px; display: flex;
         flex-direction: column; align-items: center; gap: 1px; }
@@ -3990,11 +4482,11 @@ class SeneyeBaseCard extends HTMLElement {
       .strip-value small { font-size: .72rem; opacity: .72; margin-left: 2px; }
       .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
       .chip { appearance: none; cursor: pointer; color: inherit;
-        border: 1px solid rgba(127,127,127,.4); background: transparent;
+        border: 1px solid var(--seneye-line-strong); background: transparent;
         border-radius: 999px; padding: 9px 15px; min-height: 44px;
         font-weight: 700; font-size: .9rem; }
       .chip.active { background: var(--accent); border-color: var(--accent);
-        color: #fff; }
+        color: var(--seneye-on-accent); }
       .graph-now { font-size: 1.6rem; font-weight: 800; }
       .graph-now small { font-size: .85rem; opacity: .72; margin-left: 3px; }
       .tile.dial { position: relative; border: none;
@@ -4006,7 +4498,7 @@ class SeneyeBaseCard extends HTMLElement {
         max-width: 100%; margin: 0 auto; }
       .grid.small .tile.dial svg { width: 78px; height: 78px; }
       .grid.large .tile.dial svg { width: 132px; height: 132px; }
-      .dial-track { fill: none; stroke: rgba(127,127,127,.25);
+      .dial-track { fill: none; stroke: var(--seneye-line);
         stroke-width: 9; stroke-linecap: round; }
       .dial-value { fill: none; stroke: var(--accent);
         stroke-width: 9; stroke-linecap: round;
@@ -4030,7 +4522,7 @@ class SeneyeBaseCard extends HTMLElement {
       .slide-ring svg { width: 118px; height: 118px; }
       .slide-ring .tile-value { font-size: 1.4rem; font-weight: 800; }
     </style>
-    <div class="card ${theme} ${layout} kind-${kind}${config.hide_top_border === true ? " no-top-border" : ""}">
+    <div class="card ${theme} ${layout} kind-${kind}${config.hide_top_border === true ? " no-top-border" : ""}${config.accent === "theme" ? " accent-theme" : ""}">
       ${config.hide_header === true ? ""
       : photo ? `<div class="photo"><header>
           <h2>${preset.icon} ${esc(name)}</h2>
@@ -4057,8 +4549,10 @@ class SeneyeBaseCard extends HTMLElement {
       ${genericTiles ? `<div class="grid ${tileSize}">${genericTiles}</div>` : ""}
       ${strip ? `<div class="strip">${strip}</div>` : ""}
       ${this._heaterRow()}
-      ${kind === "graph" ? `<div class="chips">${graphChips}</div>${graphNow}` : ""}
-      ${kind === "graph" && !this._historyKey
+      ${kind === "graph" ? `${config.hide_chip_row === true ? "" : `<div class="chips">${graphChips}</div>`}${graphNow}` : ""}
+      ${kind === "graph" && !graphKey
+        ? ""
+        : kind === "graph" && this._historyKey !== graphKey
         ? `<div class="history"><p>${esc(this._t("loading"))}</p></div>`
         : this._historyPanel()}
       ${spectrumCurve ? `<div class="spectrum-graphs">${spectrumCurve}</div>` : ""}
@@ -4272,6 +4766,61 @@ class SeneyeCardEditor extends HTMLElement {
       this._model(), key, this._reportedKeys());
   }
 
+  // Editor labels use the card translations where they
+  // exist (reading names, presets, hide ticks, Parameter,
+  // HA-theme accent); labels with no translation stay
+  // English rather than inventing one.
+  _language() {
+    const picked = typeof this._config?.language === "string"
+      ? this._config.language.trim().toLowerCase().split("-")[0]
+      : this._config?.language;
+    if (picked && picked !== "auto" && I18N[picked]) {
+      return picked;
+    }
+    if (picked !== "auto") return "en";
+    const ha = this._hass?.language ||
+      this._hass?.locale?.language || "en";
+    const base = String(ha).toLowerCase().split("-")[0];
+    return I18N[base] ? base : "en";
+  }
+
+  _t(key) {
+    return I18N[this._language()]?.[key] || I18N.en[key] || key;
+  }
+
+  _title(key) {
+    if (key === "rgb") return "RAW RGB";
+    if (key === "raw") return "RAW Spectrum";
+    return this._t(key) !== key ? this._t(key)
+      : (TITLES[key] || seneyeGenericTitle(key));
+  }
+
+  // Graph-card chips the editor offers a show/hide tick
+  // for: every applicable reading for this model, RGB/RAW
+  // while they can render, generic readings, and any
+  // already-hidden key (so it can always be unhidden).
+  _graphChipEditorKeys() {
+    const hidden = seneyeNormalizeHiddenReadings(
+      this._config?.hidden_readings);
+    const keys = [...ALL_READINGS.map(([key]) => key)
+      .filter((key) => this._supported(key)),
+      ...(this._spectrumRenderable()
+        ? ["rgb", "raw"] : []),
+      ...seneyeGenericKeys(this._config?.entities),
+      ...hidden];
+    return [...new Set(keys)];
+  }
+
+  // Whether RAW/RGB can actually render on this card:
+  // spectrum entities picked and the spectrum tick on.
+  _spectrumRenderable() {
+    if (this._config?.show_spectrum === false) return false;
+    const entities = this._config?.entities || {};
+    return ["light_", "lux_light_"].some((prefix) =>
+      ["red", "green", "blue"].some(
+        (channel) => entities[`${prefix}${channel}`]));
+  }
+
   // Fill missing entity fields from one Seneye device and
   // save them into the config, so the card shows readings
   // without YAML. Retried on every hass update until the
@@ -4288,24 +4837,72 @@ class SeneyeCardEditor extends HTMLElement {
     if (!this._config || !this._hass) {
       return false;
     }
+    // A generated-dashboard card is complete by
+    // construction: entities/readings it omits were left
+    // out on purpose (unticked in Configure). Opening it
+    // in the editor must not auto-fill them back or dirty
+    // the config; the marker is dropped on the user's
+    // first real change, after which the card is theirs.
+    if (this._config.seneye_generated) return false;
     const relevant = new Set(this._entityFields().map(([k]) => k));
     const cleared = this._clearedEntities();
+    // Sections the user switched off, and readings they
+    // unticked, stay off: auto-fill never resurrects an
+    // entity for a hidden section or an unticked reading.
+    const excluded = new Set();
+    if (this._config.show_spectrum === false) {
+      for (const key of ["light_red", "light_green",
+          "light_blue", "lux_light_red", "lux_light_green",
+          "lux_light_blue"]) excluded.add(key);
+    }
+    if (this._config.show_status === false) {
+      for (const key of [...groupKeys("status")]) {
+        excluded.add(key);
+      }
+    }
+    if (this._config.show_buttons === false ||
+        this._config.hide_buttons === true) {
+      for (const key of groupKeys("buttons")) {
+        excluded.add(key);
+      }
+    }
+    if (Array.isArray(this._config.readings)) {
+      const ticked = new Set(this._config.readings);
+      for (const [key] of ALL_READINGS) {
+        if (!ticked.has(key)) excluded.add(key);
+      }
+      if (!ticked.has("pur")) excluded.add("pur");
+    }
+    // A stored pick whose entity no longer exists in HA
+    // (renamed entity_id: gone from states and the
+    // registry) is dead and re-fills from the tank; a
+    // pick that still exists — even unavailable — is the
+    // user's and is never replaced.
+    const dead = (entityId) => !!entityId &&
+      !this._hass.states?.[entityId] &&
+      !this._hass.entities?.[entityId];
     const missing = [...relevant].filter((key) =>
-      !this._config.entities?.[key] && !cleared.has(key));
+      !cleared.has(key) && !excluded.has(key) &&
+      (!this._config.entities?.[key] ||
+        dead(this._config.entities[key])));
     if (!missing.length) return false;
     const discovered = seneyeDiscoverEntities(
       this._hass, this._config.entities, this._config.device_id);
     const fill = Object.fromEntries(Object.entries(discovered)
       .filter(([key]) => relevant.has(key) && !cleared.has(key) &&
-        !this._config.entities?.[key]));
+        !excluded.has(key) &&
+        (!this._config.entities?.[key] ||
+          dead(this._config.entities[key]))));
     if (!Object.keys(fill).length) return false;
-    // Auto-fill on open only adds entities: it must not
-    // prune a saved reading/option pick as a side effect.
+    // Auto-fill on open only adds/repairs entities: it
+    // must not prune a saved reading/option pick, strip
+    // default-valued keys, or otherwise rewrite the
+    // config as a side effect of opening the editor.
     // Pruning happens on the user's next explicit change.
     this._autofillSave = true;
     try {
       this._changed({
-        entities: { ...fill, ...(this._config.entities || {}) },
+        entities: { ...(this._config.entities || {}), ...fill },
       });
     } finally {
       this._autofillSave = false;
@@ -4359,10 +4956,22 @@ class SeneyeCardEditor extends HTMLElement {
     const model = this._model();
     // Generic readings already in the config get a picker
     // too, so they are never pruned or uneditable.
+    const genericKeys = seneyeGenericKeys(
+      this._config?.entities);
+    // PUR gets a picker (and auto-fill) on tanks that can
+    // report it, even before it is in the config: it is a
+    // generic reading with no field of its own above.
+    if (["full", "readings", "compact", "graph"]
+        .includes(this.kind) &&
+        !genericKeys.includes("pur") &&
+        this._supported("pur")) {
+      genericKeys.push("pur");
+    }
     const genericFields = ["full", "readings", "compact",
       "graph"].includes(this.kind)
-      ? seneyeGenericKeys(this._config?.entities).map((key) =>
-          [key, `${seneyeGenericTitle(key)} entity`,
+      ? genericKeys.map((key) =>
+          [key, key === "pur" ? "PUR entity"
+            : `${seneyeGenericTitle(key)} entity`,
            ["sensor"], [key]])
       : [];
     return [...keys.map((key) => ENTITY_FIELD_BY_KEY[key]),
@@ -4421,7 +5030,11 @@ class SeneyeCardEditor extends HTMLElement {
     }
     // Switching tank replaces the whole entity map and the
     // tank name — nothing from the old tank (entities,
-    // cleared picks, name) leaks into the new one.
+    // cleared picks, name) leaks into the new one. The
+    // heater, feed and photo picks belong to the old tank
+    // too: they are cleared, never carried across, so the
+    // new tank's card can never operate the old tank's
+    // heater or feeder.
     const device = seneyeDevices(this._hass)
       .find((d) => d.id === deviceId);
     this._changed({
@@ -4430,12 +5043,25 @@ class SeneyeCardEditor extends HTMLElement {
       name: device?.name || this._config.name,
       entities: seneyeEntitiesForDevice(this._hass, deviceId),
       cleared_entities: [],
+      heater_entity: "",
+      heater_switch_entity: "",
+      heater_probe_entity: "",
+      heater_target_entity: "",
+      heater_alarm_entity: "",
+      feed_entity: "",
+      photo: "",
     });
   }
 
   _changed(patch) {
     this._config = { ...this._config, ...patch };
     this._modelCache = null;
+    // The generated-card marker survives opening and
+    // auto-fill; the user's first real change makes the
+    // card theirs and drops it.
+    if (!this._autofillSave) {
+      delete this._config.seneye_generated;
+    }
     // A stale demo flag from an older version never lingers
     // in the saved config, and metrics this model does not
     // have (Light on Reef, PAR on Home/Pond) are dropped
@@ -4490,6 +5116,8 @@ class SeneyeCardEditor extends HTMLElement {
       look: ["full", "readings", "light", "status"],
       readings: ["full", "readings", "light", "compact"],
       reading: ["graph"],
+      hidden_readings: ["graph"],
+      hide_chip_row: ["graph"],
       feed_entity: ["full", "status"],
       feed_label: ["full", "status"],
       heater_entity: ["full", "readings", "compact"],
@@ -4514,12 +5142,16 @@ class SeneyeCardEditor extends HTMLElement {
     }
     }
     // Clean defaults: drop keys back at their default so the
-    // saved config stays small.
+    // saved config stays small. Auto-fill on open skips
+    // this (and the empty-key cleanup below): opening the
+    // editor must not rewrite a saved config beyond the
+    // entities it filled.
+    if (!this._autofillSave) {
     const defaults = {
       tile_size: "medium", look: "tiles", theme: "auto", preset: "none",
       layout: "full", show_alert: true, show_buttons: true,
       hide_header: false, hide_top_border: false,
-      hide_buttons: false,
+      hide_buttons: false, hide_chip_row: false,
       show_range_lines: true,
       show_spectrum: true, show_status: true,
       language: "en", reading: "temperature",
@@ -4532,6 +5164,16 @@ class SeneyeCardEditor extends HTMLElement {
       ...HEATER_PIECE_FIELDS.map(([key]) => key),
       "device_id"]) {
       if (!this._config[key]) delete this._config[key];
+    }
+    if (Array.isArray(this._config.hidden_readings)) {
+      this._config.hidden_readings =
+        seneyeNormalizeHiddenReadings(
+          this._config.hidden_readings);
+      if (!this._config.hidden_readings.length) {
+        delete this._config.hidden_readings;
+      }
+    } else if (this._config.hidden_readings !== undefined) {
+      delete this._config.hidden_readings;
     }
     if (this._config.entities &&
       !Object.keys(this._config.entities).length) {
@@ -4547,6 +5189,7 @@ class SeneyeCardEditor extends HTMLElement {
       }
     } else if (this._config.cleared_entities !== undefined) {
       delete this._config.cleared_entities;
+    }
     }
     this._modelCache = null;
     this.dispatchEvent(new CustomEvent("config-changed", {
@@ -4717,7 +5360,7 @@ class SeneyeCardEditor extends HTMLElement {
     const readingRow = (key, index, shown) => `
       <div class="row">
         <label class="grow"><input type="checkbox" data-reading="${key}"
-          ${shown ? "checked" : ""}> ${esc(TITLES[key] || seneyeGenericTitle(key))}</label>
+          ${shown ? "checked" : ""}> ${esc(this._title(key))}</label>
         ${shown ? `<button data-move="${key}:-1" ${index === 0 ? "disabled" : ""}
             aria-label="Move up">↑</button>
           <button data-move="${key}:1"
@@ -4789,7 +5432,9 @@ class SeneyeCardEditor extends HTMLElement {
         value="${esc(c.photo || "")}">` : ""}
       ${select("preset", "Preset", [
         ["none", "None (no preset label)"],
-        ["reef", "Reef"], ["freshwater", "Freshwater"], ["pond", "Pond"],
+        ["reef", this._t("reef")],
+        ["freshwater", this._t("freshwater")],
+        ["pond", this._t("pond")],
       ], c.preset in PRESETS ? c.preset : "none")}
       ${select("language", "Language", [
         ["en", "English (default)"],
@@ -4814,32 +5459,57 @@ class SeneyeCardEditor extends HTMLElement {
         ["rings", "Rings (coloured ring per reading)"],
         ["gauges", "Gauges (value in the middle)"],
       ], ["rings", "gauges"].includes(c.look) ? c.look : "tiles") : ""}
-      ${kind === "graph" ? select("reading", "Parameter (reading to graph)",
+      ${kind === "graph" ? select("reading",
+        `${this._t("parameter")} (reading to graph)`,
         [...ALL_READINGS.filter(([key]) => this._supported(key))
-          .map(([key]) => [key, TITLES[key]]),
-         ["rgb", "RAW RGB (history lines)"],
-         ["raw", "RAW Spectrum (curve)"],
+          .map(([key]) => [key, this._title(key)]),
+         // RAW/RGB only when they can actually render:
+         // spectrum entities picked and the spectrum tick
+         // on. A saved RAW/RGB pick that cannot render
+         // stays listed, labelled, instead of silently
+         // changing to another reading.
+         ...(this._spectrumRenderable()
+           ? [["rgb", "RAW RGB (history lines)"],
+              ["raw", "RAW Spectrum (curve)"]]
+           : (c.reading === "rgb" || c.reading === "raw")
+             ? [[c.reading, c.reading === "rgb"
+                 ? "RAW RGB (not set up)"
+                 : "RAW Spectrum (not set up)"]]
+             : []),
          ...seneyeGenericKeys(c.entities)
            .map((key) => [key, seneyeGenericTitle(key)]),
          ...(TITLES[c.reading] && !this._supported(c.reading)
            ? [[c.reading,
-               `${TITLES[c.reading]} (not on this model)`]]
+               `${this._title(c.reading)} (not on this model)`]]
            : [])],
         TITLES[c.reading] || c.reading === "rgb" ||
           c.reading === "raw" ||
           seneyeIsGenericKey(c.reading)
           ? c.reading : "temperature") : ""}
-      <label for="accent">Accent colour</label>
+      ${kind === "graph" ? `<label>${esc(this._t("graph_buttons_shown"))}</label>
+      ${this._graphChipEditorKeys().map((key) => `
+      <label><input type="checkbox" data-graph-chip="${key}"
+        ${seneyeNormalizeHiddenReadings(c.hidden_readings).includes(key) ? "" : "checked"}>
+        ${esc(this._title(key))}</label>`).join("")}
+      <label><input id="hide_chip_row" type="checkbox"
+        ${c.hide_chip_row === true ? "checked" : ""}>
+        ${esc(this._t("hide_chip_row"))} (one-reading panel; the Parameter selector above picks the reading)</label>` : ""}
+      ${select("accent_source", "Accent colour source", [
+        ["preset", "Preset colour (neutral teal with no preset)"],
+        ["theme", `${this._t("accent_theme")} (HA theme primary + border colours)`],
+        ["custom", "Custom colour below"],
+      ], c.accent === "theme" ? "theme"
+        : /^#[0-9a-f]{6}$/i.test(c.accent || "")
+          ? "custom" : "preset")}
+      <label for="accent">Custom accent colour</label>
       <div class="row">
         <input id="accent" type="color"
           value="${esc(/^#[0-9a-f]{6}$/i.test(c.accent || "")
             ? c.accent : PRESETS[c.preset]?.accent || NO_PRESET.accent)}">
-        <button id="accent-reset">Use preset colour</button>
-        <button id="accent-theme">Use HA theme</button>
       </div>
       ${c.accent === "theme"
-        ? `<p>Accent follows your Home Assistant theme. Pick a colour above for a custom accent instead.</p>`
-        : ""}
+        ? `<p>Accent follows your Home Assistant theme: its primary colour for the top border, chips and buttons, and its border/divider colours throughout. Set Theme to Auto above for the full Home Assistant look. Picking a colour above switches to a custom accent.</p>`
+        : `<p>Preset colour uses your preset's colour (neutral teal with no preset). HA theme uses your Home Assistant theme's primary and border colours instead. Picking a colour above switches to a custom accent.</p>`}
       ${showReadings ? `<label>Readings shown (tick + arrows set order; unticking every reading shows no tiles)</label>
       ${picked.map((key, i) => readingRow(key, i, true)).join("")}
       ${rest.map((key) => readingRow(key, -1, false)).join("")}` : ""}
@@ -4853,7 +5523,7 @@ class SeneyeCardEditor extends HTMLElement {
       — pick a ${FEED_DOMAINS.join("/")} entity or clear it;
       the card button stays disabled until then.</p>` : ""}
       <label for="feed_label">Feed button label</label>
-      <input id="feed_label" type="text" placeholder="Feed"
+      <input id="feed_label" type="text" placeholder="${esc(this._t("feed"))}"
         value="${esc(c.feed_label || "")}">` : ""}
       ${showHeater ? `${heaterField}
       <p>Heater controller: a row under the readings
@@ -4910,14 +5580,14 @@ class SeneyeCardEditor extends HTMLElement {
           this._model() === "pond" ? "Lux" : "PAR / Lux"} curve${kind === "graph" ? ", RAW chip" : ""})</label>` : ""}
       <label><input id="hide_header" type="checkbox"
         ${c.hide_header === true ? "checked" : ""}>
-        Hide header (tank name / photo / status pill)</label>
+        ${esc(this._t("hide_header"))} (tank name / photo / status pill)</label>
       <label><input id="hide_top_border" type="checkbox"
         ${c.hide_top_border === true ? "checked" : ""}>
-        Hide top border (accent highlight)</label>
+        ${esc(this._t("hide_top_border"))} (accent highlight)</label>
       ${showFeed ? `<label><input id="hide_buttons" type="checkbox"
         ${c.hide_buttons === true ||
           c.show_buttons === false ? "checked" : ""}>
-        Hide buttons (maintenance / activate slide / feed)</label>` : ""}
+        ${esc(this._t("hide_buttons"))} (maintenance / activate slide / feed)</label>` : ""}
       <p>Entities picked above are saved into the card config.
       The generated Seneye dashboard fills them in for you.
       Tap a tile on the card for its 24-hour graph.</p>
@@ -4940,9 +5610,19 @@ class SeneyeCardEditor extends HTMLElement {
     on("reading", "change", (e) =>
       this._changed({ reading: e.target.value }));
     on("accent", "change", (e) => this._changed({ accent: e.target.value }));
-    on("accent-reset", "click", () => this._changed({ accent: "" }));
-    on("accent-theme", "click", () =>
-      this._changed({ accent: "theme" }));
+    on("accent_source", "change", (e) => {
+      const source = e.target.value;
+      if (source === "theme") {
+        this._changed({ accent: "theme" });
+      } else if (source === "custom") {
+        const picker = this.shadowRoot.querySelector("#accent");
+        this._changed({ accent: picker?.value ||
+          PRESETS[this._config.preset]?.accent ||
+          NO_PRESET.accent });
+      } else {
+        this._changed({ accent: "" });
+      }
+    });
     on("feed_entity", "value-changed", (e) =>
       this._changed({ feed_entity: e.detail?.value || "" }));
     on("feed_entity", "change", (e) => {
@@ -4992,6 +5672,27 @@ class SeneyeCardEditor extends HTMLElement {
         show_buttons: !e.target.checked }));
     on("show_spectrum", "change", (e) =>
       this._changed({ show_spectrum: e.target.checked }));
+    on("hide_chip_row", "change", (e) =>
+      this._changed({ hide_chip_row: e.target.checked }));
+    this.shadowRoot.querySelectorAll("[data-graph-chip]")
+      .forEach((box) => {
+        box.addEventListener("change", () => {
+          const key = box.dataset.graphChip;
+          const hidden = new Set(
+            seneyeNormalizeHiddenReadings(
+              this._config.hidden_readings));
+          if (box.checked) hidden.delete(key);
+          else hidden.add(key);
+          // Canonical chip order in the saved list.
+          const order = [...ALL_READINGS.map(([k]) => k),
+            "rgb", "raw",
+            ...seneyeGenericKeys(this._config.entities),
+            ...hidden];
+          this._changed({ hidden_readings:
+            [...new Set(order)].filter(
+              (k) => hidden.has(k)) });
+        });
+      });
     on("seneye_device", "change", (e) =>
       this._deviceChanged(e.target.value));
     // Keep the advanced fold as the user left it across
@@ -5106,8 +5807,13 @@ function seneyeCardClass(kind, editorTag, stubExtra) {
   return class extends SeneyeBaseCard {
     kind = kind;
     static getStubConfig() {
+      // Brand-new hand-made cards follow the HA theme
+      // accent (primary + border colours) until the user
+      // picks a preset/custom accent in the editor.
+      // Existing saved cards keep their saved look: no
+      // accent key there still means the preset colour.
       return { name: "Seneye", language: "en",
-        ...(stubExtra || {}) };
+        accent: "theme", ...(stubExtra || {}) };
     }
     static getConfigElement() {
       return document.createElement(editorTag);

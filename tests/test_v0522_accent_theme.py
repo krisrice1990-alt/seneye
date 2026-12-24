@@ -348,8 +348,10 @@ class AccentThemeCardTests(unittest.TestCase):
 
     def test_editor_offers_theme_and_keeps_it(self):
         html = self.out["editorHtml"]
-        self.assertIn('id="accent-theme"', html)
+        self.assertIn('id="accent_source"', html)
         self.assertIn("Use HA theme", html)
+        self.assertIn("Preset colour", html)
+        self.assertIn("Custom colour below", html)
         self.assertIn("Accent follows your Home Assistant", html)
         self.assertEqual(self.out["editorAccentAfterChange"], "theme")
 

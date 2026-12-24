@@ -310,6 +310,8 @@ def _install_stubs():
         device_class: object = None
         state_class: object = None
         native_unit_of_measurement: object = None
+        suggested_unit_of_measurement: object = None
+        suggested_display_precision: object = None
         entity_category: object = None
         icon: str | None = None
 
@@ -385,8 +387,12 @@ def _install_stubs():
     class NumberEntity(_EntityBase):
         pass
 
+    class NumberDeviceClass(enum.Enum):
+        TEMPERATURE = "temperature"
+
     _module(
         "homeassistant.components.number",
+        NumberDeviceClass=NumberDeviceClass,
         NumberEntity=NumberEntity,
         NumberMode=NumberMode,
     )
@@ -506,9 +512,19 @@ class FakeConfigEntries:
             entry.title = title
             changed = True
         # Simulate HA: listeners fire only when something changed.
+        # Drive the listener coroutine to completion when it
+        # does not suspend (the real update listener awaits
+        # only the fake reload), so a listener that fails to
+        # reload cannot hide behind a closed coroutine.
         if changed and entry.update_listener:
             coroutine = entry.update_listener(None, entry)
-            coroutine.close()
+            try:
+                yielded = coroutine.send(None)
+            except StopIteration:
+                yielded = None
+            else:
+                if yielded is not None:
+                    coroutine.close()
             self.listener_reloads += 1
         return changed
 
@@ -598,10 +614,19 @@ class WiringTests(unittest.TestCase):
 
         config_flow._async_validate = validate
         entry = FakeEntry(unique_id="legacy-hash")
-        entry.runtime_data = object()
-        entry.update_listener = lambda hass, entry: asyncio.sleep(0)
+        entry.runtime_data = types.SimpleNamespace(
+            options_snapshot=dict(entry.options),
+            data_snapshot=dict(entry.data),
+        )
         flow = config_flow.SeneyeConfigFlow()
         flow.hass = FakeHass([entry])
+        # The real update listener, not a stub: a password/
+        # email change on a loaded entry must reload it.
+        entry.update_listener = (
+            lambda hass, entry: pkg._async_update_listener(
+                flow.hass, entry
+            )
+        )
         flow._reconfigure_entry = entry
         result = asyncio.run(
             flow.async_step_reconfigure(
@@ -614,7 +639,9 @@ class WiringTests(unittest.TestCase):
         self.assertEqual(entry.data["password"], "hunter2")
         self.assertEqual(entry.title, "Seneye (n***@example.com)")
         self.assertEqual(flow.hass.config_entries.listener_reloads, 1)
-        self.assertEqual(flow.hass.config_entries.reloads, [])
+        self.assertEqual(
+            flow.hass.config_entries.reloads, ["entry-1"]
+        )
 
     def test_reauth_reload_once_loaded_and_failed(self):
         async def validate(hass, email, password):
@@ -622,15 +649,26 @@ class WiringTests(unittest.TestCase):
 
         config_flow._async_validate = validate
         for state, listener_reloads, explicit in (
-            (ConfigEntryState.LOADED, 1, []),
+            (ConfigEntryState.LOADED, 1, ["entry-1"]),
             (ConfigEntryState.SETUP_ERROR, 0, ["entry-1"]),
         ):
             entry = FakeEntry(state=state)
-            if state is ConfigEntryState.LOADED:
-                entry.runtime_data = object()
-                entry.update_listener = lambda hass, entry: asyncio.sleep(0)
             flow = config_flow.SeneyeConfigFlow()
             flow.hass = FakeHass([entry])
+            if state is ConfigEntryState.LOADED:
+                entry.runtime_data = types.SimpleNamespace(
+                    options_snapshot=dict(entry.options),
+                    data_snapshot=dict(entry.data),
+                )
+                # Real listener: the new password must take
+                # effect via exactly one reload.
+                entry.update_listener = (
+                    lambda hass, entry: (
+                        pkg._async_update_listener(
+                            flow.hass, entry
+                        )
+                    )
+                )
             flow._reauth_entry = entry
             result = asyncio.run(
                 flow.async_step_reauth_confirm({"password": "newpass"})
@@ -902,6 +940,8 @@ class WiringTests(unittest.TestCase):
                 "dashboard_heater_probe_entity",
                 "dashboard_heater_target_entity",
                 "dashboard_heater_alarm_entity",
+                "dashboard_photo_tank", "dashboard_feed_tank",
+                "dashboard_heater_tank",
             },
             "readings": {
                 "temperature_unit", "nh4_unit",
@@ -1858,10 +1898,6 @@ class WriteWiringTests(unittest.TestCase):
         self.assertIn(("slide", "555", "CODE123"), calls)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ConfigNotFound(Exception):
     """Stand-in for HA Lovelace's ConfigNotFound (same class name)."""
 
@@ -2430,8 +2466,8 @@ class DashboardTests(unittest.TestCase):
             manifest["dependencies"], ["frontend", "http"]
         )
         self.assertEqual(manifest["after_dependencies"], ["lovelace"])
-        self.assertEqual(manifest["version"], "0.5.23")
-        self.assertEqual(const.VERSION, "0.5.23")
+        self.assertEqual(manifest["version"], "0.5.24")
+        self.assertEqual(const.VERSION, "0.5.24")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -2477,7 +2513,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.23",
+            "/seneye-card/seneye-card.js?v=0.5.24",
         )
 
         registered = []
@@ -2530,13 +2566,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(registered[0].url_path, "/seneye-card")
         self.assertTrue(registered[0].path.endswith("frontend"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.23"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.24"]
         )
         # Lovelace module resource created for dashboards.
         self.assertEqual(
             resources.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.23"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.24"}],
         )
         # Second call: static path once per run, no duplicate
         # resource (extra-JS stub appends; real HA dedupes).
@@ -2562,11 +2598,11 @@ class DashboardTests(unittest.TestCase):
             {"id": "c", "res_type": "module",
              "url": "/hacsfiles/other/other.js"},
             {"id": "d", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.23"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.24"},
             {"id": "e", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.23"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.24"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.23"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.24"},
             {"id": "g", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=custom"},
         ])
@@ -2589,7 +2625,7 @@ class DashboardTests(unittest.TestCase):
             {"id": "a", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=0.5.1"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.23"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.24"},
         ])
         hass2b.data["lovelace"] = _Lovelace(different)
         self.assertTrue(
@@ -2599,7 +2635,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             different.updated,
             [("a", {"res_type": "module",
-                    "url": "/seneye-card/seneye-card.js?v=0.5.23"})],
+                    "url": "/seneye-card/seneye-card.js?v=0.5.24"})],
         )
         self.assertEqual(different.deleted, [])
 
@@ -4886,17 +4922,22 @@ class GraphRangeTests(unittest.TestCase):
             for entity in added
             if isinstance(entity, sensor_mod.SeneyeRangeSensor)
         }
-        # 24 C = 75.2 F, 27 C = 80.6 F; mg/L is the same number.
+        # Native stays canonical Celsius; the Fahrenheit
+        # pick is the suggested unit and HA converts once
+        # (24 C displays as 75.2 F). Pre-converting here
+        # made HA convert again to the system unit.
         self.assertAlmostEqual(
-            lines["temperature_safe_min"].native_value, 75.2
+            lines["temperature_safe_min"].native_value, 24.0
         )
         self.assertAlmostEqual(
-            lines["temperature_safe_max"].native_value, 80.6
+            lines["temperature_safe_max"].native_value, 27.0
+        )
+        description = lines["temperature_safe_min"].entity_description
+        self.assertEqual(
+            description.native_unit_of_measurement.value, "°C"
         )
         self.assertEqual(
-            lines["temperature_safe_min"]
-            .entity_description.native_unit_of_measurement.value,
-            "°F",
+            description.suggested_unit_of_measurement.value, "°F"
         )
         self.assertEqual(lines["nh3_safe_max"].native_value, 0.02)
         self.assertEqual(
@@ -4957,7 +4998,7 @@ class GraphRangeTests(unittest.TestCase):
         self.assertEqual(numbers["temperature_safe_min"].native_value, 24.0)
         self.assertEqual(
             numbers["temperature_safe_min"]
-            ._attr_native_unit_of_measurement,
+            ._attr_native_unit_of_measurement.value,
             "°C",
         )
         self.assertEqual(
@@ -6537,3 +6578,7 @@ class ReauditGroupCTests(unittest.TestCase):
         self.assertEqual(
             result["data"]["dashboard_language"], "es"
         )
+
+
+if __name__ == "__main__":
+    unittest.main()

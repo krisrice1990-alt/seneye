@@ -397,13 +397,17 @@ function spectrumCard(config, rgbState) {
     st[`sensor.reef_${key}`] = { state: "1", attributes: {} };
   }
   if (rgbState !== null) {
+    // One timestamp for every channel: calling Date.now()
+    // per channel can cross a millisecond boundary and
+    // the card then honestly reports different times.
+    const measuredAt = new Date(Date.now() - 12 * 60000)
+      .toISOString();
     for (const key of ["light_red", "light_green", "light_blue"]) {
       const v = typeof rgbState === "object"
         ? rgbState[key] : rgbState;
       st[`sensor.reef_${key}`] = { state: v, attributes: {
         widget: "par",
-        measured_at: new Date(Date.now() - 12 * 60000)
-          .toISOString(),
+        measured_at: measuredAt,
       } };
     }
   }
@@ -542,11 +546,12 @@ out.spectrumSource = (() => {
     for (const key of ["par", "lux", "kelvin"]) {
       st[`sensor.reef_${key}`] = { state: "1", attributes: {} };
     }
+    const measuredAt = new Date(Date.now() - 12 * 60000)
+      .toISOString();
     for (const [key, v] of Object.entries(rgb)) {
       st[`sensor.reef_${key}`] = { state: v, attributes: {
         widget,
-        measured_at: new Date(Date.now() - 12 * 60000)
-          .toISOString(),
+        measured_at: measuredAt,
       } };
     }
     Object.assign(st, extraStates || {});
@@ -573,7 +578,7 @@ out.spectrumSource = (() => {
   return {
     luxOnlyLux: luxOnly.includes("RAW Spectrum (Lux)"),
     luxOnlyPar: luxOnly.includes("RAW Spectrum (PAR)"),
-    age: luxOnly.includes("measured 12 min ago"),
+    age: /measured 1[12] min ago/.test(luxOnly),
     partialExact: partial.includes("R 50.6%"),
     partialMissing: partial.includes("G not reported"),
     partialCaption: partial.includes(

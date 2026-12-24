@@ -12,7 +12,10 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from tests._load import load
+try:
+    from tests._load import load
+except ImportError:  # direct run / discover -s tests
+    from _load import load
 
 api = load("api")
 web = load("web")

@@ -95,10 +95,6 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertEqual(payload["connection"]["authorization"], "**REDACTED**")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DiagnosticsCredentialsTruthTests(unittest.TestCase):
     """v0.5.12: credentials live in the config entry only;
     no settings-backup section in the payload."""
@@ -141,3 +137,7 @@ class DiagnosticsRangeTweaksTests(unittest.TestCase):
         self.assertEqual(tweaks["device_count"], 1)
         self.assertEqual(tweaks["tweak_count"], 1)
         self.assertNotIn("device-123", json.dumps(payload))
+
+
+if __name__ == "__main__":
+    unittest.main()

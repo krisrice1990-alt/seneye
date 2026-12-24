@@ -64,6 +64,9 @@ from .const import (
     CONF_DASHBOARD_TILE_SIZE,
     CONF_DASHBOARD_CARDS,
     CONF_DASHBOARD_FEED_ENTITY,
+    CONF_DASHBOARD_FEED_TANK,
+    CONF_DASHBOARD_HEATER_TANK,
+    CONF_DASHBOARD_PHOTO_TANK,
     CONF_DASHBOARD_HEATER_ENTITY,
     CONF_DASHBOARD_FORM,
     CONF_DASHBOARD_LANGUAGE,
@@ -144,6 +147,7 @@ from .const import (
     validate_dashboard_readings,
     validate_dashboard_theme,
     validate_dashboard_card_look,
+    validate_dashboard_tank_pick,
     validate_dashboard_tile_size,
     validate_dashboard_toggle,
     validate_graph_ranges,
@@ -583,9 +587,13 @@ class SeneyeConfigFlow(ConfigFlow, domain=DOMAIN):
                 # Deliberately do not touch entry.unique_id:
                 # device/entity unique IDs derive from it.
                 # A different account's tanks replace the old
-                # ones; tanks absent from two successful polls
-                # are cleaned from the registries (coordinator),
-                # warned about in the form description.
+                # ones on screen; tanks absent from the new
+                # account are never deleted automatically —
+                # their devices/entities stay unavailable
+                # until the user deletes the device in Home
+                # Assistant (coordinator logs once after two
+                # missing polls), as the form description
+                # warns.
                 if not self._commit_reservation_ok(
                     email,
                     reservation,
@@ -795,6 +803,43 @@ class SeneyeOptionsFlow(OptionsFlow):
     @property
     def _options(self) -> dict[str, Any]:
         return dict(self._seneye_entry.options or {})
+
+    def _tank_choices(
+        self, stored: str, empty_label: str
+    ) -> tuple[list[str], dict[str, str]]:
+        """Tank picks for heater/feed/photo scoping.
+
+        Values are Seneye device ids from the running
+        coordinator; labels are tank names (duplicate
+        names get the id appended so tanks stay tellable
+        apart). The empty pick is always offered. A
+        stored pick whose tank is not currently loaded
+        stays offered, labelled as stored, so saving the
+        section never silently drops it.
+        """
+        coordinator = getattr(
+            self._seneye_entry, "runtime_data", None
+        )
+        data = getattr(coordinator, "data", None) or {}
+        names: dict[str, str] = {}
+        for device_id, device in data.items():
+            name = (
+                getattr(device, "description", None)
+                or "Seneye"
+            )
+            names[str(device_id)] = str(name)
+        counts: dict[str, int] = {}
+        for name in names.values():
+            counts[name] = counts.get(name, 0) + 1
+        labels = {"": empty_label}
+        for device_id, name in names.items():
+            labels[device_id] = (
+                f"{name} ({device_id})"
+                if counts[name] > 1 else name
+            )
+        if stored and stored not in labels:
+            labels[stored] = f"Tank {stored} (stored pick)"
+        return list(labels), labels
 
     def _save(self, updates: dict[str, Any]) -> ConfigFlowResult:
         return self.async_create_entry(
@@ -1013,10 +1058,28 @@ class SeneyeOptionsFlow(OptionsFlow):
                         options.get(CONF_DASHBOARD_BUTTONS)
                     ) == "on"
                 ),
-                # Heater/feed/photo picks are not in this
-                # dict on purpose: clearing the optional
-                # picker in the UI sends absent/null, and
-                # that must clear the stored pick.
+                # Heater/feed/photo entity picks are not in
+                # this dict on purpose: clearing the
+                # optional picker in the UI sends
+                # absent/null, and that must clear the
+                # stored pick. Their tank picks are
+                # dropdowns (empty is an explicit pick), so
+                # an absent tank pick keeps the stored one.
+                CONF_DASHBOARD_HEATER_TANK: (
+                    validate_dashboard_tank_pick(
+                        options.get(CONF_DASHBOARD_HEATER_TANK)
+                    )
+                ),
+                CONF_DASHBOARD_FEED_TANK: (
+                    validate_dashboard_tank_pick(
+                        options.get(CONF_DASHBOARD_FEED_TANK)
+                    )
+                ),
+                CONF_DASHBOARD_PHOTO_TANK: (
+                    validate_dashboard_tank_pick(
+                        options.get(CONF_DASHBOARD_PHOTO_TANK)
+                    )
+                ),
             })
             errors = _invalid_option_picks(user_input, {
                 CONF_DASHBOARD_CARD_SET: DASHBOARD_CARD_SETS,
@@ -1061,6 +1124,19 @@ class SeneyeOptionsFlow(OptionsFlow):
                 CONF_DASHBOARD_ACCENT: lambda v: (
                     validate_dashboard_accent(v) != ""
                 ),
+                **{
+                    conf: self._tank_choices(
+                        validate_dashboard_tank_pick(
+                            options.get(conf)
+                        ),
+                        "",
+                    )[0]
+                    for conf in (
+                        CONF_DASHBOARD_HEATER_TANK,
+                        CONF_DASHBOARD_FEED_TANK,
+                        CONF_DASHBOARD_PHOTO_TANK,
+                    )
+                },
             }, optional=(
                 CONF_DASHBOARD_PHOTO,
                 CONF_DASHBOARD_FEED_ENTITY,
@@ -1209,6 +1285,25 @@ class SeneyeOptionsFlow(OptionsFlow):
                     conf: check(user_input.get(conf))
                     for conf, check, _domains in _HEATER_PIECES
                 },
+                CONF_DASHBOARD_HEATER_TANK: (
+                    validate_dashboard_tank_pick(
+                        user_input.get(
+                            CONF_DASHBOARD_HEATER_TANK
+                        )
+                    )
+                ),
+                CONF_DASHBOARD_FEED_TANK: (
+                    validate_dashboard_tank_pick(
+                        user_input.get(CONF_DASHBOARD_FEED_TANK)
+                    )
+                ),
+                CONF_DASHBOARD_PHOTO_TANK: (
+                    validate_dashboard_tank_pick(
+                        user_input.get(
+                            CONF_DASHBOARD_PHOTO_TANK
+                        )
+                    )
+                ),
             })
         options = self._options
         photo = validate_dashboard_photo(
@@ -1223,6 +1318,24 @@ class SeneyeOptionsFlow(OptionsFlow):
         heater_pieces = {
             conf: check(options.get(conf))
             for conf, check, _domains in _HEATER_PIECES
+        }
+        tank_picks = {
+            conf: validate_dashboard_tank_pick(
+                options.get(conf)
+            )
+            for conf in (
+                CONF_DASHBOARD_HEATER_TANK,
+                CONF_DASHBOARD_FEED_TANK,
+                CONF_DASHBOARD_PHOTO_TANK,
+            )
+        }
+        tank_choices = {
+            conf: self._tank_choices(
+                tank_picks[conf],
+                "Not picked (one tank: shown there; "
+                "several tanks: hidden until picked)",
+            )
+            for conf in tank_picks
         }
         return self.async_show_form(
             step_id="card_look",
@@ -1305,6 +1418,12 @@ class SeneyeOptionsFlow(OptionsFlow):
                     TextSelectorConfig(type=TextSelectorType.URL)
                 ),
                 vol.Required(
+                    CONF_DASHBOARD_PHOTO_TANK,
+                    default=tank_picks[CONF_DASHBOARD_PHOTO_TANK],
+                ): _select(
+                    *tank_choices[CONF_DASHBOARD_PHOTO_TANK]
+                ),
+                vol.Required(
                     CONF_DASHBOARD_BUTTONS,
                     default=validate_dashboard_buttons(
                         options.get(CONF_DASHBOARD_BUTTONS)
@@ -1323,6 +1442,12 @@ class SeneyeOptionsFlow(OptionsFlow):
                             "script",
                         ]
                     )
+                ),
+                vol.Required(
+                    CONF_DASHBOARD_FEED_TANK,
+                    default=tank_picks[CONF_DASHBOARD_FEED_TANK],
+                ): _select(
+                    *tank_choices[CONF_DASHBOARD_FEED_TANK]
                 ),
                 vol.Optional(
                     CONF_DASHBOARD_HEATER_ENTITY,
@@ -1348,6 +1473,14 @@ class SeneyeOptionsFlow(OptionsFlow):
                     )
                     for conf, _check, domains in _HEATER_PIECES
                 },
+                vol.Required(
+                    CONF_DASHBOARD_HEATER_TANK,
+                    default=tank_picks[
+                        CONF_DASHBOARD_HEATER_TANK
+                    ],
+                ): _select(
+                    *tank_choices[CONF_DASHBOARD_HEATER_TANK]
+                ),
             }),
         )
 

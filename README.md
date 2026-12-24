@@ -28,7 +28,10 @@ real Reef tank (Home Assistant 2026.12.3). The separate Lux
 spectrum, safety blueprint and the custom cards (including
 the rings/gauges look) have not been confirmed on real
 hardware yet, and neither have the Maintenance switch and
-Activate slide controls.
+Activate slide controls. The heater row and its controls
+(Heat/Pause/Off, target steppers, hand-mapped pieces) are
+new and have not been tested on a real heater controller
+yet either — see Heater controller below.
 
 If you own a Seneye, testing is needed and **logs are welcome**:
 install it, check the readings against seneye.me, and report what
@@ -67,7 +70,7 @@ One device per tank, with the readings your model reports:
 
 | Entity | Notes |
 |---|---|
-| Temperature | °C or °F (options; Seneye reports °C) |
+| Temperature | °C or °F (options; Seneye reports °C, Home Assistant converts once to your pick — the reading, limit lines and limit settings all display in the picked unit) |
 | pH | pH units; needs an active slide |
 | Ammonia (NH3) | ppm (same number in mg/L), needs an active slide |
 | Ammonium (NH4) | ppb or ppm (options; Seneye sends ppb, ppm = ppb ÷ 1000), calculated by Seneye |
@@ -82,7 +85,7 @@ One device per tank, with the readings your model reports:
 | Slide expires / Slide serial / Last reading | Diagnostic; unknown when Seneye does not report them |
 | Slide days left | Diagnostic; whole days rounded up, with exact days and source in attributes; unknown when Seneye reports neither expiry nor days left |
 | Maintenance active | Diagnostic binary sensor; unknown (never guessed off) when Seneye reports no maintenance state |
-| Maintenance ends | Diagnostic; unknown when Seneye reports no maintenance state |
+| Maintenance ends | Diagnostic; when maintenance alert suppression ends on its own — a value only while maintenance is known on and Seneye reports an end time, unknown while it is off or Seneye reports no end time, unavailable while Seneye reports no maintenance state at all |
 | Maintenance | Switch — turn maintenance mode on/off; state shows unknown until Seneye reports it or the switch is used (duration below) |
 | Activate slide | Text — type the code from a new slide packet to activate it on that tank |
 | Disconnected / Out of water / Wrong slide / Slide expired / Stale readings | Problem binary sensors — on means attention needed, unknown means Seneye did not report it |
@@ -90,9 +93,17 @@ One device per tank, with the readings your model reports:
 | Same names as number settings | On the device page (Configuration) — tweak your limits here; same unconfirmed labelling and availability. NH4 settings read in the same ppb/ppm unit as the NH4 sensor |
 | Any other reading Seneye reports | Plain sensor named from the reported key, no unit invented for it; it also gets a dashboard graph/tile and a card tile (generic readings show by default and hide when every Dashboard card is unticked) |
 
-Reading sensors carry `last_experiment`, `reading_age_minutes`, and
-`stale` attributes (unknown when Seneye does not report the experiment
-time), plus `trend`, `avg`, `status`, `critical_in`, and
+Reading sensors carry `last_experiment`, `reading_age_minutes`,
+`stale`, `live` and `maintenance_active` attributes (unknown when
+Seneye does not report the experiment time or maintenance state).
+`live` is the judgement gate: a disconnected/out-of-water
+reading, a slide reading (pH/NH3) on a slide problem or stale
+experiment, and a non-slide reading whose freshness cannot be
+proven have `live: false` and are never judged as live data by
+the banner or the safety blueprint (a non-slide reading like
+temperature on a known-connected monitor stays live even with
+an old slide experiment, because it keeps updating), while
+`maintenance_active: true` suppresses normal alerts. They also carry `trend`, `avg`, `status`, `critical_in`, and
 `advises` attributes where Seneye provides them — everything the
 community YAML package exposed, plus NH4, O2, lux, PAR, Kelvin,
 proper problem sensors, and multiple tanks without duplicating YAML.
@@ -105,7 +116,12 @@ Good to know:
   covers all tanks in one request; missing fields are filled from
   other Seneye routes and merged, with cooldowns so a route that
   does not help is not hammered.
-- **Units.** NH3 and O2 show ppm, same as seneye.me.
+- **Units.** Stored limits are canonical (temperature in
+  °C, NH4 in ppm internally) and display converts once, so
+  the reading, limit line and limit setting always agree in
+  the unit you picked; changing the pick never rewrites a
+  stored limit. NH3 and O2 show ppm, same as seneye.me
+  (the same number in mg/L).
   NH4: ppb (default — that is
   what Seneye sends) or ppm in the options (ppb ÷ 1000, so
   NH4 reads 1:1 with NH3), shown to 2 decimal places in ppb
@@ -216,15 +232,23 @@ Good to know:
   app/dashboard wording suggests about 3 hours; that duration
   is **unproven** here (not confirmed on real hardware), so
   trust the **Maintenance ends** sensor when Seneye reports an
-  end time, not a fixed 3 hours.
+  end time, not a fixed 3 hours. That sensor only carries a
+  value while maintenance is known on with a reported end
+  time: unknown while maintenance is off or no end time is
+  reported, unavailable while Seneye reports no maintenance
+  state at all — never a stale end time presented as a live
+  window.
 
 ## Requirements
 
 - Home Assistant **2024.11.0 or newer**.
-- A Seneye account (seneye.me) with at least one monitor.
-- The monitor must already be uploading: through a Seneye Web Server
-  (wired or WiFi) or the Seneye app on a computer. If you can
-  see readings on seneye.me, you are ready.
+- A Seneye account (seneye.me). A monitor is not required to
+  add the integration: a login-proven account with no tank
+  yet is accepted and keeps retrying until one appears.
+- For readings, the monitor must already be uploading:
+  through a Seneye Web Server (wired or WiFi) or the Seneye
+  app on a computer. If you can see readings on seneye.me,
+  you are ready.
 - An active slide for pH and NH3 readings.
 
 <!-- ha-marketplace:exclude-start -->
@@ -276,7 +300,11 @@ Then restart Home Assistant and add the integration as above.
 If you change your Seneye password, Home Assistant will ask you to
 re-enter it — no need to delete and re-add the integration. To
 change the account email, use **Reconfigure** on the integration;
-your devices and entities stay the same. New and reconfigured
+your devices and entities stay the same. Changing to a
+different account replaces the tanks shown, but tanks not on
+the new account are never deleted automatically: they stay
+unavailable until you delete the device yourself in Home
+Assistant. New and reconfigured
 account entries are labelled with a partly masked email so multiple
 accounts can be told apart.
 
@@ -359,12 +387,25 @@ hand. There are six, all sharing the same look settings:
   (°C, pH, NH3, NH4, O2, PAR, Lux, Kelvin, RGB, RAW, Light;
   the full name shows in the header), a **24h / 7d** picker,
   a **RAW RGB** chip graphing the red/green/blue history as
-  joined lines with dots, a **RAW** chip showing the RAW
-  Spectrum curve itself in the card (current point, so no
-  24h/7d picker on that view; it follows the RAW Spectrum
-  tick — untick RAW Spectrum under Dashboard cards, or the
-  card's own RAW Spectrum tick, and the chip goes with it),
-  and limit colours: dodger blue
+  joined lines with dots (the line breaks across an outage
+  instead of joining through it; a Lux-only tank gets the
+  chip from its Lux spectrum), a **RAW** chip showing the
+  RAW Spectrum curve itself in the card (current point, so
+  no 24h/7d picker on that view; both chips follow the RAW
+  Spectrum tick — untick RAW Spectrum under Dashboard
+  cards, or the card's own RAW Spectrum tick, and both
+  chips go with it). The 7d axis is labelled with dates,
+  Tick which of those chips show in the graph card's editor
+  (**Graph buttons shown**), or hide the whole chip row
+  (**Hide graph buttons**) for a one-reading panel where the
+  editor's **Parameter** selector picks the one reading. In
+  YAML: `hidden_readings: [ph, rgb]` and
+  `hide_chip_row: true`. Defaults show every applicable
+  chip. If the Parameter pick is hidden, the first shown
+  chip graphs instead; hiding every chip shows a note and
+  no graph. With the chip row hidden, the Parameter pick
+  graphs even if it is also in `hidden_readings`.
+  Limit colours: dodger blue
   below your limit min, green inside your limits, amber in
   the NH3/NH4 warning zone, red above your limit max, with
   the dashed limit lines (warning line included).
@@ -408,7 +449,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.23**) so a stale cached card file
+version (**Seneye cards v0.5.24**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -425,13 +466,19 @@ your device in the editor and your real readings show. (A
 card saved with `demo: true` by an older version shows the
 same honest placeholders until its entities are picked; the
 flag is dropped on the next editor save.) The generated
-dashboard fills the entity map in for you. For the generated dashboard you do not
-need the card editor at all: **every card option is also in
-Settings → Devices & services → Seneye → Configure**, in
+dashboard fills the entity map in for you. For the generated
+dashboard you do not need the card editor at all: the
+generated dashboard's options are in
+**Settings → Devices & services → Seneye → Configure**, in
 sections like Home Assistant's own settings — Dashboard, Card
 look, Readings, Graphs and Safety ranges, with a colour
-picker, dropdowns and toggles. Each card's visual editor
-covers the same options for hand-made cards:
+picker, dropdowns and toggles. A few hand-made-card options
+live only in the card editor (or YAML), not in Configure:
+hide header / hide top border / hide buttons, the graph
+card's Parameter selector, Graph buttons shown and Hide
+graph buttons, and the feed button label. Each card's visual
+editor covers the options that card renders, for hand-made
+cards:
 
 - **Advanced: entity picks** — folded away by default;
   picker for every entity the card reads, filled in from
@@ -466,23 +513,34 @@ covers the same options for hand-made cards:
 - **Preset** — None (default, no preset label), Reef,
   Freshwater or Pond: icon and label. A tank is never
   labelled Reef unless you pick it.
-- **Accent colour** — in Configure, pick where it comes
-  from: your preset colour (neutral teal with no preset,
-  the default), your **HA theme** (follows Home Assistant
-  theme changes live), or a custom colour from the picker.
-  The picker starts on the colour your card already shows,
-  so saving without touching it changes nothing, and your
-  custom colour is kept while preset or HA theme is
-  picked, so switching back restores it. In the card
-  editor, **Use preset colour** and **Use HA theme** set
-  the same choices; picking a colour sets a custom accent.
+- **Accent colour** — in Configure and in the card editor,
+  pick where it comes from with the **Accent colour
+  source** pick: your preset colour (neutral teal with no
+  preset, the default for the generated dashboard), your
+  **HA theme**, or a custom colour from the picker. HA
+  theme uses your Home Assistant theme's primary colour
+  for the top border, chips and buttons and its
+  border/divider colours for the card and tile borders,
+  following theme changes live — set **Theme** to Auto as
+  well for the full Home Assistant look. The picker starts
+  on the colour your card already shows, so saving without
+  touching it changes nothing, and your custom colour is
+  kept while preset or HA theme is picked, so switching
+  back restores it. Picking a colour sets a custom accent.
+  A brand-new hand-made card starts on the HA theme
+  accent; existing saved cards keep their saved look.
   Hand-made cards can set `accent: theme` in YAML.
 - **Theme** — Dark (default in Configure), Light, or Auto (your
   Home Assistant theme).
 - **Tank photo URL** — photo header behind the tank name, on
   any Seneye card. In the generated dashboard it rides the
   first card of a set (never repeated), and the HA built-in
-  forms show it as a picture card at the top of each tank.
+  forms show it as a picture card at the top of the tank.
+  With several tanks, **Tank photo belongs to** in
+  Configure → Card look says which tank it is for; until
+  that is picked it shows on none of them, so one tank's
+  photo never appears on another. With one tank it shows
+  there without picking.
 - **Layout** — Full (default) or Compact (tiles and buttons, no
   spectrum curve or slide bar in the card; the spectrum
   picture/history below it follows Big spectrum).
@@ -492,7 +550,11 @@ covers the same options for hand-made cards:
   start); any other domain from YAML is shown disabled with
   the reason, never toggled. A button whose entity is
   missing or unavailable is disabled with the reason, and a
-  failed service call shows its error on the card.
+  failed service call shows its error on the card. With
+  several tanks, **Feed shortcut belongs to** in Configure
+  → Card look says which tank it is for; until that is
+  picked the button shows on none of them. With one tank
+  it shows there without picking.
 - **Heater controller (new, not yet tested on a real heater
   controller)** — optional `climate` entity (pick it in
   Configure → Card look, or in the card editor) shown as a row
@@ -500,11 +562,21 @@ covers the same options for hand-made cards:
   the generated dashboard: Heating / Idle / Off / Paused, the
   heater's probe temperature next to the Seneye temperature
   with the difference, and its target (low–high range or
-  single setpoint). **Heat / Pause / Off** buttons (Pause only
-  when the entity supports it) and target **−/+** steppers
-  in the row; a range target steps both
-  ends together, keeping its width. Turning off asks first,
-  so an accidental tap cannot leave the tank cold. The
+  single setpoint). **Heat / Pause / Off** buttons (Pause,
+  Heat/cool and Auto only when the entity reports those
+  modes) and target **−/+** steppers in the row, using the
+  entity's own temperature step; rapid taps add up, and a
+  range target steps both ends together, keeping its
+  width. Turning off asks first (the confirm disappears
+  after 15 seconds), so an accidental tap cannot leave the
+  tank cold. With several tanks, **Heater belongs to** in
+  Configure → Card look says which tank the heater is for;
+  until that is picked the row and its controls show on
+  none of them, so one tank's heater can never be
+  controlled from another tank's card. With one tank it
+  shows there without picking. Switching tank in the card
+  editor clears the heater, feed and photo picks instead
+  of carrying them to the new tank. The
   buttons send standard Home Assistant commands to the entity
   you picked, through your existing heater setup — Seneye
   never talks to the heater directly — so whether they take
@@ -539,7 +611,13 @@ covers the same options for hand-made cards:
   user-limit lines can each be turned off (each editor only
   offers the toggles its card actually renders). Turning the
   lines off hides the lines only; the alert strip and tile
-  colours still judge.
+  colours still judge. A reading that is not live (see the
+  `live` attribute above) is never shown as a live
+  out-of-limits alert (the strip says it is not judged as
+  live, and its tile is not coloured as judged), and while
+  maintenance is known on the strip pauses with a plain
+  note instead of alerting; unknown maintenance never
+  pauses it.
 - **Hide header**, **Hide top border** and **Hide buttons**
   ticks in the card editor (or `hide_header: true`,
   `hide_top_border: true`, `hide_buttons: true` in YAML)
@@ -548,8 +626,18 @@ covers the same options for hand-made cards:
   the top edge, and no maintenance/activate/feed button
   row. All default off, so existing cards look unchanged.
   On the graphs card, the editor's **Parameter** selector
-  picks which reading (or RAW RGB / RAW Spectrum) the card
-  opens on.
+  picks which reading (or RAW RGB / RAW Spectrum, offered
+  only when they can actually render) the card opens on,
+  **Graph buttons shown** ticks which parameter chips
+  (Temp/pH/NH3/NH4/O2/PAR/Lux/Kelvin/Light/RGB/RAW, as
+  applicable to the tank) appear, and **Hide graph
+  buttons** hides the whole chip row for a one-reading
+  panel (Parameter picks the one). These three are
+  card-editor/YAML options (`reading:`, `hidden_readings:`,
+  `hide_chip_row:`), not Configure options.
+  Opening a generated-dashboard card in the editor changes
+  nothing by itself: readings or sections unticked in
+  Configure stay unticked until you change something.
 - **Language** — English (default), Auto (your Home Assistant
   language), Spanish, French, German, Italian, Portuguese, Dutch,
   Polish, Japanese or Chinese for the card labels, English
@@ -558,12 +646,12 @@ covers the same options for hand-made cards:
 Tiles is the default look; Rings/Gauges are opt-in.
 
 **Card shows Configuration error / "Custom element doesn't
-exist"?** Update to v0.5.23 or newer, restart Home Assistant,
+exist"?** Update to v0.5.24 or newer, restart Home Assistant,
 then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.23` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.24` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -587,19 +675,28 @@ touched.
 | Section | Settings |
 | --- | --- |
 | **Dashboard** | Layout form, cards shown (status, spectrum, each reading), extra cards: out-of-limits warning, gauges, slide countdown, 30-day trends, tank compare, big spectrum |
-| **Card look** | Card set (full card / card set / compact strip), accent source + colour picker, theme, preset, language, tile size, look (tiles / rings / gauges), layout, tank photo, buttons, feed shortcut entity — shipped-card forms only, except the photo, which built-in forms show as a picture card |
+| **Card look** | Card set (full card / card set / compact strip), accent source + colour picker, theme, preset, language, tile size, look (tiles / rings / gauges), layout, tank photo + which tank it belongs to, buttons, feed shortcut entity + which tank it belongs to, heater controller entity (or hand-mapped heater pieces) + which tank the heater belongs to — shipped-card forms only, except the photo (built-in forms show it as a picture card) and the heater climate entity (built-in forms tile it under the temperature; hand-mapped pieces show on shipped cards only) |
 | **Readings** | Temperature unit, NH4 unit, light spectrum fetch, card reading tiles shown and their order |
 | **Graphs** | User-limit line overlay |
 | **Safety ranges** | Confirm your user limits: Reef / Freshwater / Off (numbers tweaked on the tank's device page; unconfirmed until you save a pick here) |
 
 Card look defaults are clean: full card, English, dark theme,
-no preset label with the neutral-teal accent, medium
+no preset label with the preset accent source (neutral teal
+with no preset; HA theme and custom colour are picks, not
+the Configure default), medium
 tiles, full layout,
-every reading shown, buttons on, no photo, no feed shortcut.
-Card look applies to the shipped-card forms on every tank;
-the HA built-in Seneye style, compact and grouped forms use
-Home Assistant's own cards and ignore it, except the tank
-photo.
+every reading shown, buttons on, no photo, no feed shortcut,
+no heater row.
+Card look applies to the shipped-card forms on every tank:
+preset, accent, theme, language, tile size, look and layout
+are one pick for all tanks, not per tank — only the photo,
+feed shortcut and heater are scoped to one tank with their
+belongs-to picks (with several tanks they show on none
+until picked; with one tank they show there). The HA
+built-in Seneye style, compact and grouped forms use
+Home Assistant's own cards and ignore Card look, except the
+tank photo (picture card) and the heater climate entity
+(tile under the temperature).
 The spectrum curve on/off is the RAW Spectrum card tick in
 **Dashboard** (the website fetch itself is the RAW Spectrum
 toggle in **Readings**).
@@ -735,7 +832,12 @@ the tile and graph only — below-min PAR/Lux/Kelvin at night
 is lights-off, so it never raises the out-of-limits warning.
 NH4 limits are set in the same unit the NH4 sensor shows
 (ppb by default, or ppm if you picked it), so the setting,
-the line and the graph axis always agree.
+the line and the graph axis always agree. Temperature limits
+work the same way in your picked °C/°F: the stored limit is
+canonical Celsius and Home Assistant converts the reading,
+the line and the setting once, so comparisons are always
+same-unit. Tweaks stored in an older entry's options are
+honoured on setup (a newer device-page tweak wins).
 
 Want different numbers? Each line is a short-named setting
 on the tank's device page (**Temp min limit**, **NH3
@@ -914,17 +1016,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.23 release** — use
+import links below are pinned to the **v0.5.24 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.23%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.24%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.23/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.24/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp
@@ -996,8 +1098,13 @@ What it does:
   that does not reach the wanted state alerts on that same
   pass, even when temperature is inside the user limits;
   repeats stay cooldown-paced.
+- **Stale readings are not judged as live** — a reading whose
+  `live` attribute is false (stale experiment or disconnected
+  monitor) raises no limit alert and cuts no switch; the
+  stale/disconnected problem alert itself still fires.
 - **Maintenance aware** — while Seneye maintenance mode is on,
-  normal alerts pause. The heater cutoff never pauses, and
+  normal alerts pause and their text is left out of urgent
+  messages too. The heater cutoff never pauses, and
   neither does a **safety-not-checked** alert: a cutoff or
   fan/chiller condition met with its switch
   unknown/unavailable or no switch picked, or a temperature

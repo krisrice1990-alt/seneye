@@ -28,12 +28,14 @@ from .const import (
     CONF_EMAIL,
     CONF_PASSWORD,
     CONF_SPECTRUM,
+    CONF_TEMPERATURE_UNIT,
     DOMAIN,
     REQUEST_TIMEOUT,
     entry_identity,
     parse_device_identifier,
     validate_poll_interval,
     validate_spectrum,
+    validate_temperature_unit,
 )
 from .coordinator import SeneyeCoordinator
 from .dashboard import async_remove_dashboard, async_schedule_dashboard_sync
@@ -180,6 +182,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 for device_id, device in _devices.items()
                 if getattr(device, "type_code", None) == "3"
             ],
+            device_type_codes={
+                device_id: getattr(device, "type_code", None)
+                for device_id, device in _devices.items()
+            },
+            temperature_unit=validate_temperature_unit(
+                entry.options.get(CONF_TEMPERATURE_UNIT)
+            ),
         )
 
         def _clear_runtime_data() -> None:
@@ -219,11 +228,27 @@ _RELOAD_OPTION_KEYS = frozenset({
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Reload only when an option that needs it changed."""
+    """Reload when credentials or a reload option changed.
+
+    Entry data (email/password) is compared against the
+    coordinator's snapshot: reauth/reconfigure on a loaded
+    entry fires this listener, and treating it as a
+    dashboard-only options change left the running clients
+    polling with the old password. Dashboard-only option
+    changes still only rebuild the dashboard.
+    """
     coordinator = getattr(entry, "runtime_data", None)
     previous = getattr(coordinator, "options_snapshot", None)
     current = dict(entry.options)
     changed: set[str] = set()
+    data_changed = False
+    if coordinator is not None:
+        previous_data = getattr(
+            coordinator, "data_snapshot", None
+        )
+        if isinstance(previous_data, dict):
+            data_changed = previous_data != dict(entry.data)
+            coordinator.data_snapshot = dict(entry.data)
     if coordinator is not None and isinstance(previous, dict):
         changed = {
             key
@@ -232,7 +257,9 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
         }
         coordinator.options_snapshot = current
     if coordinator is not None and isinstance(previous, dict):
-        if not (changed & _RELOAD_OPTION_KEYS):
+        if not data_changed and not (
+            changed & _RELOAD_OPTION_KEYS
+        ):
             # Dashboard-only change: rebuild the dashboard,
             # entities and polling carry on untouched.
             async_schedule_dashboard_sync(hass, entry, coordinator)

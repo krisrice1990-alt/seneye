@@ -1,8 +1,10 @@
 import pathlib, unittest
-JS = pathlib.Path("custom_components/seneye/frontend/seneye-card.js").read_text()
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+JS = (ROOT / "custom_components" / "seneye" / "frontend"
+      / "seneye-card.js").read_text()
 class Multigraph(unittest.TestCase):
     def test_never_collapses(self):
-        self.assertIn('kind === "graph" && !this._historyKey', JS)
+        self.assertIn('kind === "graph" && this._historyKey !== graphKey', JS)
         self.assertIn("min-height: 180px", JS)
     def test_info_icon_and_range(self):
         self.assertIn('class="action info"', JS)
@@ -18,9 +20,10 @@ class Multigraph(unittest.TestCase):
         # min, red above max.
         self.assertIn("#1e90ff", JS)
         self.assertIn("above the limit red, below the limit dodger blue", JS)
-        # RGB line joins every reported point; spectrum
-        # points sit at representative wavelengths.
-        self.assertIn("joins every reported point", JS)
+        # RGB line joins short sparse gaps but breaks
+        # across outages; spectrum points sit at
+        # representative wavelengths.
+        self.assertIn("breaks the line", JS)
         self.assertIn("blue 450 nm, green 530 nm, red 660 nm", JS)
         self.assertIn("smooth vertical gradient", JS)
         self.assertNotIn("zoneColour", JS)

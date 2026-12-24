@@ -150,6 +150,12 @@ ATTEMPTS = (("v2", "appsen"), ("v1", "basic"), ("v1", "query"))
 # real data the primary list does not carry.
 SUPPLEMENT_COOLDOWN_SECONDS = 3600
 
+# Auth-rejection backoff: first all-routes rejection waits
+# 5 minutes before the same credentials are presented
+# again, doubling to an hour. See SeneyeClient.
+AUTH_BACKOFF_BASE_SECONDS = 300
+AUTH_BACKOFF_MAX_SECONDS = 3600
+
 # A device list for a handful of tanks is a few KiB. Cap the body
 # before JSON parsing so a broken/hostile endpoint cannot make HA
 # buffer an unbounded response.
@@ -654,6 +660,40 @@ class SeneyeDevice:
         return age > STALE_AFTER or age < -timedelta(minutes=15)
 
 
+    def reading_is_live(
+        self, key: str, now: datetime | None = None
+    ) -> bool:
+        """Whether this reading may be judged as live data.
+
+        The judgement gate for banner/blueprint/card: a
+        known disconnected/out-of-water monitor's values are
+        its last values, not live; slide readings (pH/NH3)
+        are not live on a known slide problem or stale
+        experiment; a non-slide reading with a stale
+        experiment is live only when the monitor is known
+        connected (temperature curr keeps updating after
+        the slide stops -- issue #1), otherwise its
+        freshness cannot be proven and it must not be
+        judged as live. Maintenance does not make a reading
+        not-live; it suppresses alerts, separately.
+        """
+        reading = self.readings.get(key)
+        if reading is None or reading.curr is None:
+            return False
+        if self.disconnected is True or self.out_of_water is True:
+            return False
+        if key in SLIDE_READINGS:
+            return not (
+                self.slide_problem(now) is True
+                or self.is_stale(now) is True
+            )
+        if self.is_stale(now) is True and (
+            self.disconnected is not False
+        ):
+            return False
+        return True
+
+
 def _reading_value(key: str, value: Any) -> float | None:
     number = _to_float(value)
     if number is None:
@@ -1117,28 +1157,40 @@ def _missing_fields(device: SeneyeDevice) -> tuple[str, ...]:
         missing.append("type_code")
     # Core readings each model reports. A temperature-only Home
     # answer is partial even when every status field arrived:
-    # pH/NH3/light may be on another route. Reef light arrives
-    # as lux/par/kelvin (or light), any one satisfies it. An
-    # unknown type is only expected to report something.
+    # pH/NH3/NH4/O2/light may be on another route. NH4/O2 are
+    # expected on every model: leaving them out meant a
+    # primary list without them never triggered completeness
+    # fetching and their entities stayed unavailable even
+    # when another route carried them. A Reef reports
+    # PAR/Lux/Kelvin beside each other, so each is expected:
+    # Lux alone no longer satisfies "light" while PAR and
+    # Kelvin sit on another route unfetched. Home/Pond
+    # Lux/Kelvin count only when reported (below, via the
+    # reported-keys union), never expected. An unknown type
+    # is only expected to report something.
     expected_readings = {
-        "1": ("temperature", "ph", "nh3", "light"),
-        "2": ("temperature", "ph", "nh3", "light"),
-        "3": ("temperature", "ph", "nh3"),
+        "1": (
+            "temperature", "ph", "nh3", "nh4", "o2", "light",
+        ),
+        "2": (
+            "temperature", "ph", "nh3", "nh4", "o2", "light",
+        ),
+        "3": (
+            "temperature", "ph", "nh3", "nh4", "o2",
+            "par", "lux", "kelvin",
+        ),
     }.get(device.type_code, ())
     if not device.readings and not expected_readings:
         missing.append("readings")
-    for key in sorted(
-        set(expected_readings) | set(device.readings)
-    ):
+    reported = set(device.readings)
+    if device.type_code == "3":
+        reported.discard("light")
+    elif device.type_code in ("1", "2"):
+        reported.difference_update(("par", "pur"))
+    for key in sorted(set(expected_readings) | reported):
         reading = device.readings.get(key)
         if reading is None or reading.curr is None:
             missing.append(f"reading:{key}")
-    if device.type_code == "3" and not any(
-        key in device.readings
-        and device.readings[key].curr is not None
-        for key in ("light", "lux", "par", "kelvin")
-    ):
-        missing.append("reading:light")
     for name in ("disconnected", "out_of_water", "wrong_slide"):
         if getattr(device, name) is None:
             missing.append(name)
@@ -1283,11 +1335,19 @@ class SeneyeClient:
         self.attempt: tuple[str, str] | None = None
         # Supplemental-fetch learning (monotonic deadlines).
         # Unavailable route/device: do not retry as a supplement
-        # for an hour. No-help: keyed by the exact missing-field
-        # signature, so a changed shape is retried straight away.
-        # Blocked: a supplemental 429/5xx/redirect/network error
-        # stops all supplemental fetching for an hour. None of
-        # this ever blocks primary fallback discovery.
+        # for an hour. No-help is keyed by route (list) or
+        # device (per-device fill) alone, NOT by the exact
+        # missing-field signature: a signature that fluctuates
+        # poll to poll (a reading curr flickering to None,
+        # maintenance ends appearing) bypassed the cooldown
+        # and hammered every route every poll. The trade-off
+        # is bounded: a genuinely new missing field waits out
+        # the hour for that route, while primary data stays
+        # live and a route that does help is still used every
+        # poll. Blocked: a supplemental 429/5xx/redirect/
+        # network error stops all supplemental fetching for
+        # an hour. None of this ever blocks primary fallback
+        # discovery.
         self._supplement_unavailable_until: dict[
             tuple[str, str], float
         ] = {}
@@ -1296,6 +1356,14 @@ class SeneyeClient:
         self._fill_no_help_until: dict[Any, float] = {}
         self._supplement_blocked_until = 0.0
         self._fill_offset = 0
+        # Auth backoff: after every route rejects the login,
+        # do not re-present the same credentials every poll
+        # (three attempts a poll risks account lockout).
+        # Exponential, capped at an hour; a successful fetch
+        # resets it, and reauth/reconfigure builds a fresh
+        # client, so a corrected password is never delayed.
+        self._auth_failures = 0
+        self._auth_blocked_until = 0.0
         # TEMPORARY diagnostics (2026-12-21, Kris's order): shape
         # of the last payload Seneye sent, field names only, no
         # values. Remove once owner testing proves readings.
@@ -1437,6 +1505,13 @@ class SeneyeClient:
         ID, subject to the supplemental cooldowns. Fields still
         missing after that stay None (unknown), never invented.
         """
+        if self._cooldown_active(self._auth_blocked_until):
+            # Same credentials were just rejected on every
+            # route: answer from the backoff, no network.
+            raise SeneyeAuthError(
+                "Seneye rejected the account login; "
+                "waiting before trying the same login again"
+            )
         if self.attempt in ATTEMPTS:
             attempts = (self.attempt,) + tuple(
                 attempt for attempt in ATTEMPTS if attempt != self.attempt
@@ -1512,6 +1587,15 @@ class SeneyeClient:
             # elsewhere: wrong password must never read as a
             # zero-tank account.
             if saw_auth_rejection:
+                self._auth_failures += 1
+                backoff = min(
+                    AUTH_BACKOFF_BASE_SECONDS
+                    * (2 ** min(self._auth_failures - 1, 4)),
+                    AUTH_BACKOFF_MAX_SECONDS,
+                )
+                self._auth_blocked_until = (
+                    time.monotonic() + backoff
+                )
                 raise SeneyeAuthError(
                     "Seneye rejected the account login "
                     f"(HTTP {last_status})"
@@ -1525,6 +1609,8 @@ class SeneyeClient:
             raise SeneyeConnectionError(
                 f"Seneye cloud answered HTTP {last_status}"
             )
+        self._auth_failures = 0
+        self._auth_blocked_until = 0.0
         if self.attempt != primary:
             self.attempt = primary
             _LOGGER.debug(
@@ -1590,7 +1676,7 @@ class SeneyeClient:
             ):
                 continue
             signature = _missing_signature(devices)
-            no_help_key = ((endpoint, method), signature)
+            no_help_key = (endpoint, method)
             if self._cooldown_active(
                 self._supplement_no_help_until.get(no_help_key, 0.0)
             ):
@@ -1702,7 +1788,7 @@ class SeneyeClient:
                 self._fill_unavailable_until.get(device.device_id, 0.0)
             ):
                 continue
-            no_help_key = (device.device_id, missing)
+            no_help_key = device.device_id
             if self._cooldown_active(
                 self._fill_no_help_until.get(no_help_key, 0.0)
             ):

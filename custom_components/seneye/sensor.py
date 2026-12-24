@@ -267,9 +267,27 @@ async def async_setup_entry(
                 precision=nh4_decimals + (3 if nh4_unit == "ppm" else 0),
             )
         if description.key == "temperature":
+            # Native value/unit stay Celsius (what Seneye
+            # reports); the picked unit is the suggested
+            # display unit and Home Assistant converts once.
+            # Pre-converting to Fahrenheit with a Fahrenheit
+            # native unit made HA convert again to the system
+            # unit, so the pick was ignored (or doubled)
+            # whenever it differed from the system unit, and
+            # limit numbers (not converted by HA) disagreed
+            # with the reading. Stored limits are canonical
+            # Celsius and are untouched by this. The registry
+            # unit for these entities is synced to the pick
+            # at setup (entity.async_repair_registry_entities)
+            # so changing the pick takes effect on existing
+            # entities, whose suggested unit HA would
+            # otherwise keep from first creation.
             return replace(
                 description,
                 native_unit_of_measurement=(
+                    UnitOfTemperature.CELSIUS
+                ),
+                suggested_unit_of_measurement=(
                     UnitOfTemperature.FAHRENHEIT
                     if temperature_unit == "°F"
                     else UnitOfTemperature.CELSIUS
@@ -454,19 +472,14 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
         )
 
     def _convert(self, value: float | None) -> float | None:
-        """Convert only where the picked unit changes the number.
+        """Native value: convert only NH4 ppb -> ppm.
 
-        Seneye reports Celsius (°F converts) and NH4 in ppb
-        (ppm divides by 1000). Everything else passes through raw.
+        Temperature stays Celsius native; Home Assistant
+        converts it once to the suggested/registry unit
+        (the user's pick). Everything else passes raw.
         """
         if value is None:
             return None
-        if (
-            self.entity_description.key == "temperature"
-            and self.entity_description.native_unit_of_measurement
-            == UnitOfTemperature.FAHRENHEIT
-        ):
-            return value * 9 / 5 + 32
         if self.entity_description.key == "nh4":
             if (
                 self.entity_description.native_unit_of_measurement
@@ -484,6 +497,30 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
             # attributes.
             return None
         return value
+
+    def _attribute_value(
+        self, value: float | None
+    ) -> float | None:
+        """Avg/max attribute in the displayed unit.
+
+        Home Assistant converts the state, never attributes,
+        so a Fahrenheit pick converts these here to match
+        the state the user sees.
+        """
+        converted = self._convert(value)
+        if converted is None:
+            return None
+        if (
+            self.entity_description.key == "temperature"
+            and getattr(
+                self.entity_description,
+                "suggested_unit_of_measurement",
+                None,
+            )
+            == UnitOfTemperature.FAHRENHEIT
+        ):
+            return converted * 9 / 5 + 32
+        return converted
 
     @property
     def native_value(self) -> float | None:
@@ -514,6 +551,15 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
                 else None
             ),
             "stale": device.is_stale(),
+            # Judgement gate: stale/disconnected readings
+            # must not be judged as live (banner, blueprint,
+            # card), and maintenance suppresses alerts while
+            # it is on. Both ride on every reading so a
+            # consumer needs no second entity lookup.
+            "live": device.reading_is_live(
+                self.entity_description.key
+            ),
+            "maintenance_active": device.maintenance_active,
         }
         if self.entity_description.key in ("nh3", "o2"):
             attributes["unit_note"] = (
@@ -546,7 +592,7 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
                 else "steady"
             )
         if reading.avg is not None:
-            attributes["avg"] = self._convert(reading.avg)
+            attributes["avg"] = self._attribute_value(reading.avg)
         if reading.status is not None:
             attributes["status"] = reading.status
             attributes["status_meaning"] = (
@@ -560,7 +606,7 @@ class SeneyeReadingSensor(SeneyeEntity, SensorEntity):
                 "meaning not documented by Seneye here"
             )
         if reading.max_value is not None:
-            attributes["max_value"] = self._convert(reading.max_value)
+            attributes["max_value"] = self._attribute_value(reading.max_value)
         if reading.advises:
             attributes["advises"] = list(reading.advises)
         return attributes
@@ -811,10 +857,15 @@ class SeneyeRangeSensor(SeneyeEntity, SensorEntity):
             self.entity_description.key,
             self._preset,
         )
+        # Temperature lines stay canonical Celsius native
+        # (suggested unit = the pick; HA converts once, the
+        # same as the reading). NH4 lines display in the
+        # NH4 sensor's ppb/ppm unit, which HA does not
+        # convert, so that conversion stays here.
         return to_display(
             self.entity_description.key,
             canonical,
-            self._temperature_unit,
+            "°C",
             self._nh4_unit,
         )
 
@@ -1053,7 +1104,16 @@ class SeneyeSlideDaysLeftSensor(_SeneyeDiagnosticSensor):
 
 
 class SeneyeMaintenanceEndsSensor(_SeneyeDiagnosticSensor):
-    """When the current maintenance window ends."""
+    """When the current maintenance window ends.
+
+    Purpose: the moment Seneye's alert suppression lifts
+    on its own, so automations/dashboards can show or wait
+    for it. It carries a value only while maintenance is
+    known active; with maintenance off there is no window,
+    so the state is unknown (never a stale/past end time
+    presented as a live window), and with maintenance
+    unreported the entity is unavailable like the switch.
+    """
 
     _attr_name = "Maintenance ends"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
@@ -1075,4 +1135,22 @@ class SeneyeMaintenanceEndsSensor(_SeneyeDiagnosticSensor):
     @property
     def native_value(self) -> datetime | None:
         device = self.device
-        return device.maintenance_ends if device is not None else None
+        if device is None or device.maintenance_active is not True:
+            return None
+        return device.maintenance_ends
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        device = self.device
+        return {
+            "maintenance_active": (
+                device.maintenance_active
+                if device is not None
+                else None
+            ),
+            "purpose": (
+                "when Seneye maintenance alert suppression "
+                "ends on its own; unknown while maintenance "
+                "is off or Seneye reports no end time"
+            ),
+        }

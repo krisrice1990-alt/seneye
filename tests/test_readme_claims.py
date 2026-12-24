@@ -146,10 +146,6 @@ class ReadmeClaimsTest(unittest.TestCase):
         self.assertNotIn("backup", reconfigure.lower())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ReauditGroupCReadmeTest(unittest.TestCase):
     """README nits pinned to code truth (simulated)."""
 
@@ -194,3 +190,7 @@ class ReauditGroupCReadmeTest(unittest.TestCase):
         self.assertNotIn("Extra warnings blueprint", README)
         self.assertNotIn("### Device triggers", README)
         self.assertIn("seneye_safety.yaml", README)
+
+
+if __name__ == "__main__":
+    unittest.main()

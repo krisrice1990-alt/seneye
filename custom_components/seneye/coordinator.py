@@ -37,6 +37,7 @@ from .api import (
     SlideActivation,
     scrub_secrets,
 )
+from .ranges import seed_range_tweaks
 from .const import (
     CONF_EMAIL,
     CONF_PASSWORD,
@@ -138,6 +139,10 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         # values. The number entities' restore-state fills
         # this in on setup, so tweaks survive restarts.
         self.range_values: dict[tuple[str, str], float] = {}
+        # Stored range_tweaks from an older entry are
+        # honoured as the seed; number restore-state (newer
+        # tweaks) overwrites them during platform setup.
+        seed_range_tweaks(self, entry.options)
         # Light spectrum from the seneye.me website (web.py).
         # device_id -> latest reading; empty when off/unavailable.
         self.spectrum_enabled = spectrum_enabled
@@ -163,6 +168,12 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         self._missing_device_polls: dict[str, int] = {}
         # Options snapshot for reload-only-when-needed.
         self.options_snapshot: dict[str, Any] = dict(entry.options)
+        # Data snapshot (account email/password) for the same
+        # listener: a reauth/reconfigure password change on a
+        # loaded entry must reload, or the running clients
+        # keep polling with the old password forever. Held
+        # in memory only, like the clients' own copies.
+        self.data_snapshot: dict[str, Any] = dict(entry.data)
 
     @property
     def consecutive_failures(self) -> int:
@@ -253,8 +264,20 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         except SeneyeAuthError as err:
             # Password changed or account locked: ask the user to
             # re-enter it instead of failing silently forever.
+            # Back the poll interval off too (the client also
+            # refuses to re-present the same credentials for a
+            # growing window): re-presenting a rejected login
+            # every poll risks locking the account.
+            self._consecutive_failures += 1
+            backoff = min(
+                max(self._base_interval_minutes, 5)
+                * (2 ** min(self._consecutive_failures - 1, 4)),
+                max(self._base_interval_minutes, _MAX_BACKOFF_MINUTES),
+            )
+            self.update_interval = timedelta(minutes=backoff)
             self.last_error_type = type(err).__name__
             self.last_error = self._scrub(str(err))
+            self._start_reauth("API")
             raise ConfigEntryAuthFailed(self.last_error) from None
         except SeneyeError as err:
             self._consecutive_failures += 1

@@ -91,7 +91,11 @@ V2_DEVICE = {
                         "Status": 0, "Critical_in": -1},
         "PH": {"Curr": "8.1"},
         "NH3": {"Curr": "0.002"},
+        "NH4": {"Curr": "14.0"},
+        "O2": {"Curr": "7.5"},
         "Lux": {"Curr": "400"},
+        "PAR": {"Curr": "40"},
+        "Kelvin": {"Curr": "6500"},
     },
     "Maintenance": {"IsActive": True, "Ends": 1765501200},
 }
@@ -602,6 +606,8 @@ class TriStateAndMergeTests(unittest.TestCase):
             "temperature": {"curr": "99.0", "avg": "24.5"},
             "ph": {"curr": "8.1"},
             "nh3": {"curr": "0.001"},
+            "nh4": {"curr": "14.0"},
+            "o2": {"curr": "7.5"},
             "light": {"curr": "12.0"},
         },
     }
@@ -644,6 +650,8 @@ class TriStateAndMergeTests(unittest.TestCase):
             "temperature": {"curr": "25.0"},
             "ph": {"curr": "8.1"},
             "nh3": {"curr": "0.001"},
+            "nh4": {"curr": "14.0"},
+            "o2": {"curr": "7.5"},
             "light": {"curr": "12.0"},
         }
         session = FakeSession([

@@ -49,6 +49,9 @@ from .const import (
     CONF_DASHBOARD_GAUGES,
     CONF_DASHBOARD_FEED_ENTITY,
     CONF_DASHBOARD_HEATER_ENTITY,
+    CONF_DASHBOARD_FEED_TANK,
+    CONF_DASHBOARD_HEATER_TANK,
+    CONF_DASHBOARD_PHOTO_TANK,
     CONF_DASHBOARD_HEADER,
     CONF_DASHBOARD_LANGUAGE,
     CONF_DASHBOARD_LAYOUT,
@@ -79,6 +82,7 @@ from .const import (
     RANGE_ALERT_KEYS,
     RANGE_LINES,
     RANGE_WARNING_KEYS,
+    dashboard_tank_scoped,
     effective_dashboard_card_set,
     entity_unique_id,
     entry_identity,
@@ -109,6 +113,7 @@ from .const import (
     validate_dashboard_range_lines,
     validate_dashboard_readings,
     validate_dashboard_theme,
+    validate_dashboard_tank_pick,
     validate_dashboard_tile_size,
     validate_dashboard_toggle,
     validate_graph_ranges,
@@ -209,16 +214,26 @@ def _supported_key(device: dict, key: str) -> bool:
     if model is None:
         return True
     if model == "reef":
-        return key != "light"
+        # No Light, and no distinct Lux spectrum: the Reef
+        # primary spectrum is PAR and the duplicate Lux set
+        # is not created (stale registry entries are removed
+        # at setup), so it must never be expected or shown.
+        return key != "light" and not key.startswith(
+            "lux_light_"
+        ) and key != "lux_spectrum_curve"
     if key in ("par", "pur"):
         return False
     if key in ("lux", "kelvin"):
         return key in device.get("entities", {})
-    if key.startswith("lux_light_"):
+    if key.startswith("lux_light_") or (
+        key == "lux_spectrum_curve"
+    ):
         # Distinct Lux channels count only when those
         # channels themselves were reported, never just
-        # because Lux was (matches the card editor).
-        return key in device.get("entities", {})
+        # because Lux was (matches the card editor). On a
+        # Home/Pond the Lux spectrum is the primary set, so
+        # the distinct set is never supported there either.
+        return False
     return True
 
 
@@ -350,6 +365,13 @@ class DashboardSettings:
     heater_probe_entity: str = ""
     heater_target_entity: str = ""
     heater_alarm_entity: str = ""
+    # Which tank the heater/feed/photo picks belong to
+    # (Seneye device id). Empty = not picked: shown only
+    # with a single tank, never stamped on every tank of
+    # a multi-tank dashboard (see const.dashboard_tank_scoped).
+    heater_tank: str = ""
+    feed_tank: str = ""
+    photo_tank: str = ""
     # Card set pick: full (default) / set / compact.
     # card_set_explicit: the pick came from stored options
     # (or a direct caller set it), so it wins over a stale
@@ -480,6 +502,15 @@ class DashboardSettings:
                         CONF_DASHBOARD_HEATER_ALARM_ENTITY
                     )
                 )
+            ),
+            heater_tank=validate_dashboard_tank_pick(
+                options.get(CONF_DASHBOARD_HEATER_TANK)
+            ),
+            feed_tank=validate_dashboard_tank_pick(
+                options.get(CONF_DASHBOARD_FEED_TANK)
+            ),
+            photo_tank=validate_dashboard_tank_pick(
+                options.get(CONF_DASHBOARD_PHOTO_TANK)
             ),
             card_set=effective_dashboard_card_set(options),
             card_set_explicit=(
@@ -650,14 +681,36 @@ def _shown_reading(
     return settings.shows_generic()
 
 
-def _heater_card(settings: DashboardSettings) -> dict | None:
+def _scoped(pick: str, device: dict | None) -> bool:
+    """Whether a heater/feed/photo pick belongs to a tank.
+
+    ``device`` carries its Seneye device_id and the tank
+    count (stamped by build_dashboard_config); a direct
+    caller with one device dict gets single-tank behaviour.
+    """
+    if device is None:
+        return True
+    return dashboard_tank_scoped(
+        pick, device.get("device_id"),
+        device.get("_tank_count", 1),
+    )
+
+
+def _heater_card(
+    settings: DashboardSettings, device: dict | None = None
+) -> dict | None:
     """Heater controller tile, or None.
 
     The tile shows the climate entity's state under the
     temperature; tapping it opens that entity's own
-    controls. No pick = no card at all, in any form.
+    controls. No pick = no card at all, in any form. The
+    tile only ever appears on the heater's own tank: with
+    several tanks and no tank picked it appears nowhere
+    until the user picks which tank it belongs to.
     """
     if not settings.heater_entity:
+        return None
+    if not _scoped(settings.heater_tank, device):
         return None
     return {
         "type": "tile",
@@ -685,7 +738,7 @@ def _reading_cards(
             # temperature reading is unticked or missing,
             # there is no temperature card to sit under, so
             # no heater tile either.
-            heater = _heater_card(settings)
+            heater = _heater_card(settings, device)
             if heater is not None:
                 cards.append(heater)
     return cards
@@ -698,7 +751,9 @@ def _photo_card(device: dict, settings: DashboardSettings):
     carry it in their header, HA built-in forms get this
     picture card at the top of the tank view (once per tank).
     """
-    if not settings.photo:
+    if not settings.photo or not _scoped(
+        settings.photo_tank, device
+    ):
         return None
     return {
         "type": "picture",
@@ -1335,7 +1390,7 @@ def _compact_views(
             else []
         )
         if temp_graph:
-            heater = _heater_card(settings)
+            heater = _heater_card(settings, device)
             if heater is not None:
                 temp_graph.append(heater)
         generic_tiles = tiles(generic_reading_keys(device))
@@ -1501,7 +1556,10 @@ def _buttons_host(device: dict, settings: DashboardSettings) -> bool:
     return settings.buttons and bool(
         "maintenance_switch" in entities
         or "activate_slide" in entities
-        or settings.feed_entity
+        or (
+            settings.feed_entity
+            and _scoped(settings.feed_tank, device)
+        )
     )
 
 
@@ -1625,6 +1683,12 @@ def _custom_card(
                     card_entities[line_key] = entities[line_key]
     card = {
         "type": card_type,
+        # Generated-card marker: the card editor must not
+        # auto-fill (and thereby resurrect deliberately
+        # omitted entities/readings or dirty the config)
+        # when this card is merely opened. The editor drops
+        # the marker on the user's first real change.
+        "seneye_generated": True,
         "name": device["name"],
         "language": settings.language,
         "theme": settings.theme,
@@ -1733,11 +1797,21 @@ def _custom_card(
         card["model"] = model
     if settings.card_look != DEFAULT_DASHBOARD_CARD_LOOK:
         card["look"] = settings.card_look
-    if settings.photo and include_photo:
+    if (
+        settings.photo
+        and include_photo
+        and _scoped(settings.photo_tank, device)
+    ):
         card["photo"] = settings.photo
-    if settings.feed_entity and kind in ("full", "status"):
+    if (
+        settings.feed_entity
+        and kind in ("full", "status")
+        and _scoped(settings.feed_tank, device)
+    ):
         card["feed_entity"] = settings.feed_entity
-    if kind in ("full", "readings", "compact"):
+    if kind in ("full", "readings", "compact") and _scoped(
+        settings.heater_tank, device
+    ):
         if settings.heater_entity:
             card["heater_entity"] = settings.heater_entity
         for key, value in (
@@ -1890,7 +1964,11 @@ def _card_set_cards(
                     include_photo=False,
                 )
             )
-    if cards and settings.photo:
+    if (
+        cards
+        and settings.photo
+        and _scoped(settings.photo_tank, device)
+    ):
         cards[0]["photo"] = settings.photo
     return cards
 
@@ -1967,7 +2045,11 @@ def _card_views(
         # Photo honoured even with no shipped card to carry
         # it (every card unticked): a picture card instead.
         photo_cards = []
-        if settings.photo and not top_cards:
+        if (
+            settings.photo
+            and not top_cards
+            and _scoped(settings.photo_tank, device)
+        ):
             photo = _photo_card(device, settings)
             if photo is not None:
                 photo_cards = [photo]
@@ -2044,6 +2126,14 @@ def build_dashboard_config(
             card_set="set" if form == "card_set" else "full",
         )
     devices = _model_devices(devices)
+    # Tank count rides on each device dict so the
+    # heater/feed/photo tank scoping knows whether an
+    # unscoped pick is unambiguous (one tank) or must
+    # stay hidden until its tank is picked (several).
+    devices = [
+        {**device, "_tank_count": len(devices)}
+        for device in devices
+    ]
     views = _BUILDERS[form](devices, settings)
     compare = _compare_view(devices, settings)
     if compare is not None:
@@ -2159,6 +2249,7 @@ def _devices_with_entities(
             return key in RANGE_ALERT_KEYS and settings.banner
 
         device_dict = {
+            "device_id": str(device_id),
             "name": device.description or "Seneye",
             "model": device.model,
             "type_code": device.type_code,
@@ -2201,6 +2292,16 @@ def _devices_with_entities(
             )
             for reading_key, line_keys in RANGE_LINES.items():
                 if reading_key not in device.readings:
+                    continue
+                if not _supported_key(
+                    {**device_dict, "entities": {reading_key: "x"}},
+                    reading_key,
+                ):
+                    # Stray foreign reading (PAR on a
+                    # Home/Pond, Light lines on a Reef): its
+                    # limit entities are never created for
+                    # this model, so waiting for them would
+                    # freeze the dashboard sync forever.
                     continue
                 # Line entities are referenced by the graph
                 # overlay (shown reading, overlay on), the
@@ -2318,9 +2419,15 @@ def _devices_with_entities(
             if entity_id is not None:
                 entities["spectrum_curve"] = entity_id
             # Lux spectrum: only expected (and only shown) when
-            # a distinct LUX widget reading landed; stale Lux
-            # entities from an earlier both-widget fetch are
-            # not referenced once that data is gone.
+            # a distinct LUX widget reading landed on a tank
+            # whose model is not known yet (the only case the
+            # distinct Lux entities are created). A Reef's
+            # duplicate Lux set is deliberately not created
+            # and stale registry entries are removed at setup,
+            # and a Home/Pond's Lux spectrum is the primary
+            # set: expecting distinct Lux entities on either
+            # froze the dashboard sync forever waiting for
+            # entities that will never register.
             lux_reading = (
                 getattr(reading, "lux_reading", None)
                 if reading is not None
@@ -2329,8 +2436,7 @@ def _devices_with_entities(
             expect_lux = (
                 expect_spectrum
                 and lux_reading is not None
-                and _model_key(device_dict)
-                not in ("home", "pond")
+                and _model_key(device_dict) is None
             )
             if expect_lux:
                 lux_channel = {
@@ -3076,9 +3182,10 @@ def async_schedule_dashboard_sync(hass, entry, coordinator) -> None:
     it logs and returns instead of touching sensor setup.
     """
     try:
-        if _lovelace_dashboards(hass) is None:
-            _LOGGER.debug("Lovelace not loaded; dashboard sync skipped")
-            return
+        # Lovelace may load after this entry: do not give up
+        # here. The sync itself reports not-ready and the
+        # retry loop below keeps trying (capped) until it
+        # lands or the entry unloads.
         create_task = getattr(hass, "async_create_task", None)
         if create_task is None:
             return
@@ -3095,17 +3202,37 @@ def async_schedule_dashboard_sync(hass, entry, coordinator) -> None:
         state = {
             "signature": _device_signature(coordinator, hass, entry),
             "task": None,
+            "pending": False,
         }
         coordinator._dashboard_sync_state = state
 
         async def _run() -> None:
-            for delay in (0, 10, 30, 60):
-                if delay:
-                    await asyncio.sleep(delay)
-                if await async_sync_dashboard(hass, entry, coordinator):
-                    return
+            # Retry while Lovelace/entities settle, backing
+            # off to a 5-minute cap instead of giving up:
+            # a slow HA start must not cost the dashboard
+            # until some unrelated change. A change that
+            # lands while a sync is in flight sets pending,
+            # and the loop resyncs with the latest state
+            # instead of dropping it. Cancelled on unload.
+            delay_index = 0
+            while True:
+                state["pending"] = False
+                if await async_sync_dashboard(
+                    hass, entry, coordinator
+                ):
+                    if not state["pending"]:
+                        return
+                    delay_index = 0
+                    continue
+                delays = (10, 30, 60, 120, 300)
+                delay = delays[
+                    min(delay_index, len(delays) - 1)
+                ]
+                delay_index += 1
+                await asyncio.sleep(delay)
 
         def _start() -> None:
+            state["pending"] = True
             task = state["task"]
             if task is None or task.done():
                 state["task"] = create_task(_run())

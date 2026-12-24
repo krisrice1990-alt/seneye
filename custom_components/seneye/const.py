@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.23"
+VERSION = "0.5.24"
 
 def entry_identity(entry: object) -> str:
     """Stable identity prefix for device/entity unique ids.
@@ -235,6 +235,33 @@ def parse_entity_unique_id_any(
     return identity, device_id, key
 
 
+def parse_device_identifier_any(
+    value: object,
+) -> tuple[str, str] | None:
+    """(identity, device_id) from any Seneye device identifier.
+
+    Registry repair only (empty-device cleanup after an
+    entry was removed and re-added under a new identity).
+    Legacy ids parse only when both components are in the
+    safe charset, so the underscore delimits exactly.
+    """
+    if not isinstance(value, str) or not value:
+        return None
+    parsed = _parse_v2_components(value)
+    if parsed is not None:
+        if parsed[2] is not None:
+            return None
+        return parsed[0], parsed[1]
+    if value.startswith(_UNIQUE_ID_V2_PREFIX):
+        return None
+    identity, sep, device_id = value.partition("_")
+    if not sep or not _legacy_component_safe(identity):
+        return None
+    if not _legacy_component_safe(device_id):
+        return None
+    return identity, device_id
+
+
 CONF_EMAIL = "email"
 CONF_PASSWORD = "password"  # noqa: S105 - config key name, not a secret
 
@@ -313,12 +340,6 @@ def validate_nh4_unit(value: object) -> str:
 CONF_NH4_DECIMALS = "nh4_decimals"
 NH4_DECIMAL_CHOICES = (0, 1, 2, 3)
 DEFAULT_NH4_DECIMALS = 2
-NH4_DECIMAL_LABELS = {
-    0: "0 (52 ppb)",
-    1: "1 (52.1 ppb)",
-    2: "2 (52.12 ppb)",
-    3: "3 (52.123 ppb)",
-}
 
 
 def validate_nh4_decimals(value: object) -> int:
@@ -673,12 +694,6 @@ def validate_spectrum(value: object) -> str:
 CONF_DASHBOARD_GRAPH_HOURS = "dashboard_graph_hours"
 DASHBOARD_GRAPH_HOUR_CHOICES = (12, 24, 48, 72)
 DEFAULT_DASHBOARD_GRAPH_HOURS = 24
-DASHBOARD_GRAPH_HOUR_LABELS = {
-    12: "12 hours",
-    24: "24 hours",
-    48: "48 hours",
-    72: "72 hours",
-}
 
 
 def validate_dashboard_graph_hours(value: object) -> int:
@@ -748,11 +763,6 @@ def validate_dashboard_cards(value: object) -> tuple[str, ...]:
 CONF_DASHBOARD_CARD_ORDER = "dashboard_card_order"
 DASHBOARD_CARD_ORDERS = ("status", "water", "light")
 DEFAULT_DASHBOARD_CARD_ORDER = "status"
-DASHBOARD_CARD_ORDER_LABELS = {
-    "status": "Status first",
-    "water": "Water first",
-    "light": "Light first",
-}
 
 
 def validate_dashboard_card_order(value: object) -> str:
@@ -893,7 +903,7 @@ DASHBOARD_ACCENT_MODES = ("auto", "theme", "custom")
 DEFAULT_DASHBOARD_ACCENT_MODE = "auto"
 DASHBOARD_ACCENT_MODE_LABELS = {
     "auto": "Preset colour (neutral teal with no preset)",
-    "theme": "HA theme (follow Home Assistant)",
+    "theme": "HA theme (your HA theme primary + border colours)",
     "custom": "Custom colour below (wins over the preset)",
 }
 # Neutral teal: the no-preset colour and the colour picker's
@@ -1354,12 +1364,6 @@ CONF_DASHBOARD_HEATER_TARGET_ENTITY = (
 CONF_DASHBOARD_HEATER_ALARM_ENTITY = (
     "dashboard_heater_alarm_entity"
 )
-HEATER_PIECE_DOMAINS = {
-    CONF_DASHBOARD_HEATER_SWITCH_ENTITY: HEATER_SWITCH_DOMAINS,
-    CONF_DASHBOARD_HEATER_PROBE_ENTITY: HEATER_PROBE_DOMAINS,
-    CONF_DASHBOARD_HEATER_TARGET_ENTITY: HEATER_TARGET_DOMAINS,
-    CONF_DASHBOARD_HEATER_ALARM_ENTITY: HEATER_ALARM_DOMAINS,
-}
 
 
 def _validate_heater_entity(value: object, domains) -> str:
@@ -1409,3 +1413,65 @@ def validate_dashboard_heater_alarm_entity(
 ) -> str:
     """Return a safe heater alarm entity ID, or empty."""
     return _validate_heater_entity(value, HEATER_ALARM_DOMAINS)
+
+
+# Per-tank scoping for the heater / feed / photo picks.
+# Those three picks are single values in Configure, but a
+# generated dashboard has one view per tank: stamping the
+# same heater (with working controls), feed button or
+# photo on every tank is wrong on every tank but one —
+# the heater controls would operate the wrong tank's
+# heater. Each pick therefore carries the tank it belongs
+# to (the Seneye device id, as a string). Empty means no
+# tank picked yet: with one tank that is unambiguous and
+# the pick shows there (single-tank setups keep working
+# exactly as before); with several tanks and no tank pick
+# the heater/feed/photo is not shown anywhere until the
+# user picks its tank in Configure, so a wrong-heater
+# control can never appear.
+CONF_DASHBOARD_HEATER_TANK = "dashboard_heater_tank"
+CONF_DASHBOARD_FEED_TANK = "dashboard_feed_tank"
+CONF_DASHBOARD_PHOTO_TANK = "dashboard_photo_tank"
+
+
+def validate_dashboard_tank_pick(value: object) -> str:
+    """Return a safe tank (Seneye device id) pick, or "".
+
+    Device ids are normally numeric, but hand-edited
+    storage may carry any short token; spaces/quotes are
+    never part of one. Numbers from hand-edited storage
+    are accepted as their string form, matching how the
+    dashboard compares device ids.
+    """
+    if isinstance(value, bool):
+        return ""
+    if isinstance(value, (int, float)):
+        value = str(int(value)) if float(value).is_integer() \
+            else str(value)
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if not text or len(text) > 128:
+        return ""
+    if any(c.isspace() or c in "\"'<>" for c in text):
+        return ""
+    return text
+
+
+def dashboard_tank_scoped(
+    pick: object, device_id: object, tank_count: object
+) -> bool:
+    """Whether a heater/feed/photo pick belongs to a tank.
+
+    A picked tank matches only that tank. No pick shows
+    only when there is exactly one tank (unambiguous);
+    with several tanks an unscoped pick shows nowhere
+    until its tank is picked.
+    """
+    picked = validate_dashboard_tank_pick(pick)
+    if picked:
+        return picked == validate_dashboard_tank_pick(device_id)
+    try:
+        return int(tank_count) <= 1
+    except (TypeError, ValueError):
+        return True

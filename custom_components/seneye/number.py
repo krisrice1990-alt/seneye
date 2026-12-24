@@ -21,7 +21,12 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from homeassistant.components.number import NumberEntity, NumberMode
+from homeassistant.components.number import (
+    NumberDeviceClass,
+    NumberEntity,
+    NumberMode,
+)
+from homeassistant.const import UnitOfTemperature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -148,8 +153,27 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
         # Units mirror the reading exactly, so the number
         # reads the same as the graph axis it moves: NH4 in
         # its picked ppb/ppm, PAR/Lux/Kelvin in theirs.
+        # Temperature is canonical Celsius native with the
+        # pick as suggested unit and a temperature device
+        # class, so Home Assistant converts it exactly once
+        # -- the same single conversion as the reading and
+        # the limit line. (Before, the number carried a
+        # pre-converted Fahrenheit value HA never converted,
+        # while the reading was converted to the system
+        # unit, so comparisons mixed units.) Stored limits
+        # are canonical and unchanged.
         if line_key.startswith("temperature_"):
-            self._attr_native_unit_of_measurement = temperature_unit
+            self._attr_device_class = (
+                NumberDeviceClass.TEMPERATURE
+            )
+            self._attr_native_unit_of_measurement = (
+                UnitOfTemperature.CELSIUS
+            )
+            self._attr_suggested_unit_of_measurement = (
+                UnitOfTemperature.FAHRENHEIT
+                if temperature_unit == "°F"
+                else UnitOfTemperature.CELSIUS
+            )
         elif line_key.startswith("ph_"):
             self._attr_native_unit_of_measurement = "pH"
         elif line_key.startswith("nh4_"):
@@ -163,23 +187,20 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
         else:
             self._attr_native_unit_of_measurement = concentration_unit
         low, high, step = RANGE_LINE_BOUNDS[line_key]
+        # Native bounds/step are canonical for temperature
+        # (HA converts the box to the suggested unit); NH4
+        # bounds follow its displayed ppb/ppm unit.
         self._attr_native_min_value = to_display(
-            line_key, low, temperature_unit, nh4_unit
+            line_key, low, "°C", nh4_unit
         )
         self._attr_native_max_value = to_display(
-            line_key, high, temperature_unit, nh4_unit
+            line_key, high, "°C", nh4_unit
         )
-        # A Celsius step is a smaller Fahrenheit step; keep the
-        # box usable in both (0.1 C = 0.18 F, round to 0.1 F).
         # NH4 canonical step is ppm; in ppb it is 1000x.
         if line_key.startswith("nh4_") and nh4_unit == "ppb":
             self._attr_native_step = step * 1000
         else:
-            self._attr_native_step = (
-                step if temperature_unit == "°C"
-                or not line_key.startswith("temperature_")
-                else 0.1
-            )
+            self._attr_native_step = step
     @property
     def available(self) -> bool:
         # Follows the reading it belongs to, not just its
@@ -199,10 +220,12 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
 
     @property
     def native_value(self) -> float:
+        # Canonical Celsius for temperature (HA converts
+        # once); NH4 in its displayed unit.
         return to_display(
             self._line_key,
             self._canonical(),
-            self._temperature_unit,
+            "°C",
             self._nh4_unit,
         )
 
@@ -400,10 +423,13 @@ class SeneyeRangeNumber(SeneyeEntity, NumberEntity, RestoreEntity):
         )
 
     async def async_set_native_value(self, value: float) -> None:
+        # HA hands temperature values back in native
+        # Celsius (it converted the displayed pick); NH4
+        # arrives in its displayed ppb/ppm unit.
         canonical = to_canonical(
             self._line_key,
             float(value),
-            self._temperature_unit,
+            "°C",
             self._nh4_unit,
         )
         clamped = validate_range_value(self._line_key, canonical)
