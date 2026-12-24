@@ -408,7 +408,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.21**) so a stale cached card file
+version (**Seneye cards v0.5.22**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -466,13 +466,17 @@ covers the same options for hand-made cards:
 - **Preset** — None (default, no preset label), Reef,
   Freshwater or Pond: icon and label. A tank is never
   labelled Reef unless you pick it.
-- **Accent colour** — one colour picker in Configure. It
-  starts on the colour your card already shows (your
-  custom colour, or your preset colour — neutral teal
-  with no preset), so saving without touching it changes
-  nothing; pick a different colour to override the preset.
-  In the card editor, **Use preset colour** clears a
-  custom accent back to the preset.
+- **Accent colour** — in Configure, pick where it comes
+  from: your preset colour (neutral teal with no preset,
+  the default), your **HA theme** (follows Home Assistant
+  theme changes live), or a custom colour from the picker.
+  The picker starts on the colour your card already shows,
+  so saving without touching it changes nothing, and your
+  custom colour is kept while preset or HA theme is
+  picked, so switching back restores it. In the card
+  editor, **Use preset colour** and **Use HA theme** set
+  the same choices; picking a colour sets a custom accent.
+  Hand-made cards can set `accent: theme` in YAML.
 - **Theme** — Dark (default in Configure), Light, or Auto (your
   Home Assistant theme).
 - **Tank photo URL** — photo header behind the tank name, on
@@ -489,6 +493,35 @@ covers the same options for hand-made cards:
   the reason, never toggled. A button whose entity is
   missing or unavailable is disabled with the reason, and a
   failed service call shows its error on the card.
+- **Heater controller** — optional `climate` entity (pick it in
+  Configure → Card look, or in the card editor) shown as a
+  read-only row under the temperature on the full/readings/
+  compact cards and the generated dashboard: Heating / Idle /
+  Off / Paused, the heater's probe temperature next to the
+  Seneye temperature with the difference, and its target
+  (low–high range or single setpoint). If the climate entity
+  itself reports an alarm or fault, the row shows a plain
+  **Heater alarm** warning beside the Seneye readings. The row
+  is hidden until a heater entity is picked. It is strictly
+  read-only: Seneye never sends the heater any command and
+  never changes its settings or safeties (overheat cut-off,
+  high/low alarms and the rest stay in the controller and its
+  own setup) — tapping the row opens the heater entity's own
+  control page. Works with any integration that exposes the
+  heater as a `climate` entity. If your heater has no
+  `climate` entity and is set up as separate hand-mapped
+  pieces instead, leave the climate pick empty and use the
+  hand-mapped picks beside it (Configure → Card look, or the
+  card editor): an optional heater switch (`switch` /
+  `input_boolean`, shown honestly as On / Off and never
+  toggled), probe temperature `sensor`, target temperature
+  (`sensor` / `number` / `input_number`, read-only, never
+  set) and alarm `binary_sensor` (on shows the **Heater
+  alarm** warning). Pick only the pieces you have; the
+  climate pick wins when both are set. The pieces show on
+  the shipped cards and generated dashboard cards; the
+  built-in dashboard forms tile only the climate pick, since
+  a switch tile there would invite toggling.
 - Alert strip, status section, buttons and in-card
   user-limit lines can each be turned off (each editor only
   offers the toggles its card actually renders). Turning the
@@ -502,12 +535,12 @@ covers the same options for hand-made cards:
 Tiles is the default look; Rings/Gauges are opt-in.
 
 **Card shows Configuration error / "Custom element doesn't
-exist"?** Update to v0.5.21 or newer, restart Home Assistant,
+exist"?** Update to v0.5.22 or newer, restart Home Assistant,
 then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.21` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.22` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -531,7 +564,7 @@ touched.
 | Section | Settings |
 | --- | --- |
 | **Dashboard** | Layout form, cards shown (status, spectrum, each reading), extra cards: out-of-limits warning, gauges, slide countdown, 30-day trends, tank compare, big spectrum |
-| **Card look** | Card set (full card / card set / compact strip), accent colour picker, theme, preset, language, tile size, look (tiles / rings / gauges), layout, tank photo, buttons, feed shortcut entity — shipped-card forms only, except the photo, which built-in forms show as a picture card |
+| **Card look** | Card set (full card / card set / compact strip), accent source + colour picker, theme, preset, language, tile size, look (tiles / rings / gauges), layout, tank photo, buttons, feed shortcut entity — shipped-card forms only, except the photo, which built-in forms show as a picture card |
 | **Readings** | Temperature unit, NH4 unit, light spectrum fetch, card reading tiles shown and their order |
 | **Graphs** | User-limit line overlay |
 | **Safety ranges** | Confirm your user limits: Reef / Freshwater / Off (numbers tweaked on the tank's device page; unconfirmed until you save a pick here) |
@@ -853,17 +886,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.21 release** — use
+import links below are pinned to the **v0.5.22 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.21%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.22%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.21/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.22/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp

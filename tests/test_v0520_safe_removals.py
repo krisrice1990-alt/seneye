@@ -66,7 +66,9 @@ class DefaultsOffTests(unittest.TestCase):
 class RemovedOptionsTests(unittest.TestCase):
     REMOVED = {
         "dashboard": {"dashboard_card_order", "dashboard_header"},
-        "card_look": {"dashboard_accent_mode"},
+        # dashboard_accent_mode returned in v0.5.22 as the
+        # accent source pick (preset / HA theme / custom).
+        "card_look": set(),
         "readings": {
             "poll_interval_minutes", "concentration_unit",
             "nh4_decimals",

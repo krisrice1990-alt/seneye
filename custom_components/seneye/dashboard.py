@@ -48,6 +48,7 @@ from .const import (
     CONF_DASHBOARD_GRAPH_HOURS,
     CONF_DASHBOARD_GAUGES,
     CONF_DASHBOARD_FEED_ENTITY,
+    CONF_DASHBOARD_HEATER_ENTITY,
     CONF_DASHBOARD_HEADER,
     CONF_DASHBOARD_LANGUAGE,
     CONF_DASHBOARD_LAYOUT,
@@ -91,6 +92,15 @@ from .const import (
     validate_dashboard_cards,
     validate_dashboard_graph_hours,
     validate_dashboard_feed_entity,
+    CONF_DASHBOARD_HEATER_ALARM_ENTITY,
+    CONF_DASHBOARD_HEATER_PROBE_ENTITY,
+    CONF_DASHBOARD_HEATER_SWITCH_ENTITY,
+    CONF_DASHBOARD_HEATER_TARGET_ENTITY,
+    validate_dashboard_heater_alarm_entity,
+    validate_dashboard_heater_entity,
+    validate_dashboard_heater_probe_entity,
+    validate_dashboard_heater_switch_entity,
+    validate_dashboard_heater_target_entity,
     validate_dashboard_header,
     validate_dashboard_language,
     validate_dashboard_layout,
@@ -286,7 +296,10 @@ class DashboardSettings:
     and in-card) only; judging is the banner/gauges/tile
     colours' own picks. Card-look picks apply to the shipped
     Seneye cards; the HA built-in forms honour only the
-    photo (a picture card) and the dashboard picks above.
+    photo (a picture card), the heater controller entity
+    (a tile under the temperature; hand-mapped heater
+    pieces ride the shipped cards only) and the dashboard
+    picks above.
     Spectrum has one default presentation per form (in-card
     curve on shipped cards, the curve picture on built-in
     forms); big_spectrum (opt-in) adds the extra
@@ -311,9 +324,10 @@ class DashboardSettings:
     # is also an integration setting, so the generated
     # dashboard can be changed without editing the card.
     # Defaults: English, dark, no preset label, medium tiles,
-    # full layout, all readings, buttons on, no photo/feed.
+    # full layout, all readings, buttons on, no photo/feed/heater.
     # accent "" = auto (preset colour, else neutral teal);
-    # a hex accent is a deliberate custom pick that wins.
+    # "theme" follows the HA theme accent live; a hex
+    # accent is a deliberate custom pick that wins.
     accent: str = ""
     accent_mode: str = "auto"
     theme: str = DEFAULT_DASHBOARD_THEME
@@ -327,6 +341,16 @@ class DashboardSettings:
     )
     buttons: bool = True
     feed_entity: str = ""
+    heater_entity: str = ""
+    # Hand-mapped heater pieces (no climate entity); the
+    # shipped cards build the same row from these. The
+    # built-in forms show a tile only for the climate pick:
+    # a switch tile there would invite toggling, and the
+    # pieces have no single entity to tile.
+    heater_switch_entity: str = ""
+    heater_probe_entity: str = ""
+    heater_target_entity: str = ""
+    heater_alarm_entity: str = ""
     # Card set pick: full (default) / set / compact.
     # card_set_explicit: the pick came from stored options
     # (or a direct caller set it), so it wins over a stale
@@ -390,7 +414,9 @@ class DashboardSettings:
             )
             == "on",
             accent=(
-                validate_dashboard_accent(
+                "theme"
+                if accent_mode == "theme"
+                else validate_dashboard_accent(
                     options.get(CONF_DASHBOARD_ACCENT)
                 )
                 if accent_mode == "custom"
@@ -424,6 +450,37 @@ class DashboardSettings:
             == "on",
             feed_entity=validate_dashboard_feed_entity(
                 options.get(CONF_DASHBOARD_FEED_ENTITY)
+            ),
+            heater_entity=validate_dashboard_heater_entity(
+                options.get(CONF_DASHBOARD_HEATER_ENTITY)
+            ),
+            heater_switch_entity=(
+                validate_dashboard_heater_switch_entity(
+                    options.get(
+                        CONF_DASHBOARD_HEATER_SWITCH_ENTITY
+                    )
+                )
+            ),
+            heater_probe_entity=(
+                validate_dashboard_heater_probe_entity(
+                    options.get(
+                        CONF_DASHBOARD_HEATER_PROBE_ENTITY
+                    )
+                )
+            ),
+            heater_target_entity=(
+                validate_dashboard_heater_target_entity(
+                    options.get(
+                        CONF_DASHBOARD_HEATER_TARGET_ENTITY
+                    )
+                )
+            ),
+            heater_alarm_entity=(
+                validate_dashboard_heater_alarm_entity(
+                    options.get(
+                        CONF_DASHBOARD_HEATER_ALARM_ENTITY
+                    )
+                )
             ),
             card_set=effective_dashboard_card_set(options),
             card_set_explicit=(
@@ -594,15 +651,46 @@ def _shown_reading(
     return settings.shows_generic()
 
 
+def _heater_card(settings: DashboardSettings) -> dict | None:
+    """Heater controller as a read-only tile, or None.
+
+    The tile shows the climate entity's state under the
+    temperature; tapping it opens that entity's own
+    controls. Seneye never changes heater settings. No
+    pick = no card at all, in any form.
+    """
+    if not settings.heater_entity:
+        return None
+    return {
+        "type": "tile",
+        "entity": settings.heater_entity,
+        "name": "Heater",
+    }
+
+
 def _reading_cards(
     device: dict, keys, settings: DashboardSettings
 ) -> list[dict]:
     entities = device["entities"]
-    return [
-        _reading_card(device, key, settings)
-        for key in keys
-        if key in entities and _shown_reading(device, key, settings)
-    ]
+    cards: list[dict] = []
+    for key in keys:
+        if key not in entities or not _shown_reading(
+            device, key, settings
+        ):
+            continue
+        cards.append(_reading_card(device, key, settings))
+        if key == "temperature":
+            # Built-in forms only (the shipped cards carry
+            # heater_entity in their own config instead):
+            # the heater tile sits right under the
+            # temperature card, once per tank view. If the
+            # temperature reading is unticked or missing,
+            # there is no temperature card to sit under, so
+            # no heater tile either.
+            heater = _heater_card(settings)
+            if heater is not None:
+                cards.append(heater)
+    return cards
 
 
 def _photo_card(device: dict, settings: DashboardSettings):
@@ -1248,6 +1336,10 @@ def _compact_views(
             and settings.shows("temperature")
             else []
         )
+        if temp_graph:
+            heater = _heater_card(settings)
+            if heater is not None:
+                temp_graph.append(heater)
         generic_tiles = tiles(generic_reading_keys(device))
         if settings.order == "water":
             cards = []
@@ -1553,7 +1645,8 @@ def _custom_card(
         ),
     }
     # Accent: omitted in auto mode so the preset colour
-    # (or neutral teal) applies; a custom colour wins.
+    # (or neutral teal) applies; "theme" follows the HA
+    # theme accent; a custom colour wins.
     if settings.accent:
         card["accent"] = settings.accent
     if settings.range_lines == "none" and kind in (
@@ -1646,6 +1739,21 @@ def _custom_card(
         card["photo"] = settings.photo
     if settings.feed_entity and kind in ("full", "status"):
         card["feed_entity"] = settings.feed_entity
+    if kind in ("full", "readings", "compact"):
+        if settings.heater_entity:
+            card["heater_entity"] = settings.heater_entity
+        for key, value in (
+            ("heater_switch_entity",
+             settings.heater_switch_entity),
+            ("heater_probe_entity",
+             settings.heater_probe_entity),
+            ("heater_target_entity",
+             settings.heater_target_entity),
+            ("heater_alarm_entity",
+             settings.heater_alarm_entity),
+        ):
+            if value:
+                card[key] = value
     if extra:
         card.update(extra)
     return card

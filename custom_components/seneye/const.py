@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.21"
+VERSION = "0.5.22"
 
 def entry_identity(entry: object) -> str:
     """Stable identity prefix for device/entity unique ids.
@@ -882,13 +882,18 @@ CONF_DASHBOARD_ACCENT_MODE = "dashboard_accent_mode"
 # Accent has one source of truth: the mode pick. "auto"
 # (default) sends no accent to the card, so a chosen preset's
 # colour applies (neutral teal with no preset); "custom"
-# sends the picked colour, which wins over the preset.
+# sends the picked colour, which wins over the preset;
+# "theme" sends accent "theme", so the card follows the
+# Home Assistant theme accent live. The stored colour is
+# kept while theme/auto is picked, so switching back to
+# custom restores the colour the user had.
 # Before the mode existed the generated card was always
 # pinned to the neutral teal, so a preset's colour was dead.
-DASHBOARD_ACCENT_MODES = ("auto", "custom")
+DASHBOARD_ACCENT_MODES = ("auto", "theme", "custom")
 DEFAULT_DASHBOARD_ACCENT_MODE = "auto"
 DASHBOARD_ACCENT_MODE_LABELS = {
-    "auto": "Use preset colour (neutral teal with no preset)",
+    "auto": "Preset colour (neutral teal with no preset)",
+    "theme": "HA theme (follow Home Assistant)",
     "custom": "Custom colour below (wins over the preset)",
 }
 # Neutral teal: the no-preset colour and the colour picker's
@@ -947,11 +952,11 @@ def dashboard_accent_rgb(value: object) -> list[int]:
 
 
 # Preset accent colours, mirroring the card's PRESETS.
-# Since v0.5.20 Configure has ONE accent pick (the colour
-# picker); the old mode+colour pair is read only to work
-# out the colour an existing entry is already showing, so
-# the picker starts on exactly that colour and saving
-# changes nothing until the user picks a different one.
+# Configure has an accent source pick (preset / HA theme /
+# custom) plus the colour picker; the picker starts on the
+# colour an existing entry is already showing (the stored
+# custom colour while theme is picked), so saving changes
+# nothing until the user picks something different.
 DASHBOARD_PRESET_ACCENTS = {
     "none": DEFAULT_DASHBOARD_ACCENT,
     "reef": DEFAULT_DASHBOARD_ACCENT,
@@ -965,12 +970,18 @@ def effective_dashboard_accent(
 ) -> str:
     """The accent colour an entry currently shows, as hex.
 
-    Custom mode with a real colour shows that colour;
-    anything else (auto, custom with no colour, legacy
+    Custom mode with a real colour shows that colour.
+    Theme mode shows the stored custom colour too — not
+    what the card renders (that follows the HA theme),
+    but the picker's starting point, so the colour is
+    still there when the user switches back to custom.
+    Anything else (auto, custom with no colour, legacy
     entries) shows the preset colour, neutral teal with
     no preset — exactly what the card renders.
     """
-    if validate_dashboard_accent_mode(mode, accent) == "custom":
+    if validate_dashboard_accent_mode(mode, accent) in (
+        "custom", "theme"
+    ):
         colour = validate_dashboard_accent(accent)
         if colour:
             return colour
@@ -1309,3 +1320,89 @@ def validate_dashboard_feed_entity(value: object) -> str:
     ):
         return text
     return DEFAULT_DASHBOARD_FEED_ENTITY
+
+
+# Optional heater controller entity shown read-only under
+# the temperature on the card/dashboard. Empty = no heater
+# controller shown. Only a climate entity is accepted;
+# anything else is dropped. Seneye never changes heater
+# settings: tapping it opens the entity's own controls.
+HEATER_ENTITY_DOMAINS = ("climate",)
+CONF_DASHBOARD_HEATER_ENTITY = "dashboard_heater_entity"
+DEFAULT_DASHBOARD_HEATER_ENTITY = ""
+
+# Hand-mapped heater setups with no climate entity: the
+# same row built from separate optional pieces instead.
+# Each empty = that piece is not shown. All read-only;
+# the switch is never toggled and the target never set.
+HEATER_SWITCH_DOMAINS = ("switch", "input_boolean")
+HEATER_PROBE_DOMAINS = ("sensor",)
+HEATER_TARGET_DOMAINS = ("sensor", "number", "input_number")
+HEATER_ALARM_DOMAINS = ("binary_sensor",)
+CONF_DASHBOARD_HEATER_SWITCH_ENTITY = (
+    "dashboard_heater_switch_entity"
+)
+CONF_DASHBOARD_HEATER_PROBE_ENTITY = (
+    "dashboard_heater_probe_entity"
+)
+CONF_DASHBOARD_HEATER_TARGET_ENTITY = (
+    "dashboard_heater_target_entity"
+)
+CONF_DASHBOARD_HEATER_ALARM_ENTITY = (
+    "dashboard_heater_alarm_entity"
+)
+HEATER_PIECE_DOMAINS = {
+    CONF_DASHBOARD_HEATER_SWITCH_ENTITY: HEATER_SWITCH_DOMAINS,
+    CONF_DASHBOARD_HEATER_PROBE_ENTITY: HEATER_PROBE_DOMAINS,
+    CONF_DASHBOARD_HEATER_TARGET_ENTITY: HEATER_TARGET_DOMAINS,
+    CONF_DASHBOARD_HEATER_ALARM_ENTITY: HEATER_ALARM_DOMAINS,
+}
+
+
+def _validate_heater_entity(value: object, domains) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = value.strip().lower()
+    domain, dot, object_id = text.partition(".")
+    if (
+        dot
+        and domain in domains
+        and domain.replace("_", "").isalnum()
+        and object_id
+        and all(c.isalnum() or c == "_" for c in object_id)
+    ):
+        return text
+    return ""
+
+
+def validate_dashboard_heater_entity(value: object) -> str:
+    """Return a safe heater entity ID from stored options."""
+    return _validate_heater_entity(value, HEATER_ENTITY_DOMAINS)
+
+
+def validate_dashboard_heater_switch_entity(
+    value: object,
+) -> str:
+    """Return a safe heater switch entity ID, or empty."""
+    return _validate_heater_entity(value, HEATER_SWITCH_DOMAINS)
+
+
+def validate_dashboard_heater_probe_entity(
+    value: object,
+) -> str:
+    """Return a safe heater probe entity ID, or empty."""
+    return _validate_heater_entity(value, HEATER_PROBE_DOMAINS)
+
+
+def validate_dashboard_heater_target_entity(
+    value: object,
+) -> str:
+    """Return a safe heater target entity ID, or empty."""
+    return _validate_heater_entity(value, HEATER_TARGET_DOMAINS)
+
+
+def validate_dashboard_heater_alarm_entity(
+    value: object,
+) -> str:
+    """Return a safe heater alarm entity ID, or empty."""
+    return _validate_heater_entity(value, HEATER_ALARM_DOMAINS)

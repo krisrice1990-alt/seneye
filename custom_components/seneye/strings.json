@@ -67,7 +67,7 @@
           "dashboard_big_spectrum": "Dashboard big spectrum"
         },
         "data_description": {
-          "dashboard_form": "The integration builds the dashboard itself and puts it in the sidebar — pick a form, nothing to set up in Home Assistant. Full card and Card set use the shipped Seneye cards and are the same pick as Card look → Card set (changing either updates the other; the Compact strip card is the third choice there). Seneye style is stacked 24h graphs like seneye.me; HA built-in compact/grouped use Home Assistant's own cards and ignore the Card look settings except the tank photo. Pick None to remove the generated dashboard (an edited dashboard is left alone).",
+          "dashboard_form": "The integration builds the dashboard itself and puts it in the sidebar — pick a form, nothing to set up in Home Assistant. Full card and Card set use the shipped Seneye cards and are the same pick as Card look → Card set (changing either updates the other; the Compact strip card is the third choice there). Seneye style is stacked 24h graphs like seneye.me; HA built-in compact/grouped use Home Assistant's own cards and ignore the Card look settings except the tank photo and heater controller entity. Pick None to remove the generated dashboard (an edited dashboard is left alone).",
           "dashboard_cards": "Tick the cards the dashboard shows, per tank. This is the master pick: unticking a reading hides its graph, tile, gauge, compare series and 30-day trend; unticking Status hides the status card and slide countdown; unticking RAW Spectrum hides every spectrum presentation. The one exception is the out-of-limits warning below — unticking a reading never silences its warning. Unticking everything leaves no reading/status/spectrum cards (extra-card toggles below still follow this pick, except the warning). Sensors still exist and record history. Generic readings Seneye reports under a new key show by default and hide when everything is unticked. Compact built-in has no spectrum presentation unless Big spectrum is on.",
           "dashboard_alert_banner": "Out-of-limits warning, presented exactly once per tank (on by default): the alert strip on the Seneye card, or a warning card at the top of each tank on the built-in forms, only visible while temperature, pH, ammonia (NH3), ammonium (NH4) or oxygen (O2) is outside your confirmed user limits. PAR/Lux/Kelvin limits and the NH3/NH4 warning zone colour tiles and graphs only — they never raise this warning, so lights-off at night stays quiet. Unticking a reading's card or tile never silences its warning. It follows your tweaked limit numbers. Until you confirm a preset in Safety ranges it says limits are unconfirmed and nothing is judged. With ranges Off there is nothing to judge against, so no warning shows.",
           "dashboard_gauges": "Dial gauges for temperature, pH, ammonia (NH3) and oxygen (O2), green inside your confirmed user limits, amber in the NH3 warning zone, red outside (off by default — it repeats the reading tiles). Only for readings ticked under Dashboard cards shown — unticking a reading hides its gauge. Colours follow your limit numbers; changing a number rebuilds the dashboard. The gauge axis extends past your limits as a display scale only. Needs confirmed limits. No NH4 gauge: its scale changes with the ppb/ppm pick.",
@@ -79,10 +79,11 @@
       },
       "card_look": {
         "title": "Card look",
-        "description": "Which Seneye cards the generated dashboard stacks, and how they look: colour, theme, preset, language, tiles, photo and buttons. Applies to the shipped-card forms (Full card, Card set, Compact strip) on every tank. The HA built-in Seneye style, compact and grouped forms use Home Assistant's own cards and ignore these settings, except the tank photo, which they show as a picture card.",
+        "description": "Which Seneye cards the generated dashboard stacks, and how they look: colour, theme, preset, language, tiles, photo and buttons. Applies to the shipped-card forms (Full card, Card set, Compact strip) on every tank. The HA built-in Seneye style, compact and grouped forms use Home Assistant's own cards and ignore these settings, except the tank photo, which they show as a picture card, and the heater controller entity, which they show as a tile under the temperature (hand-mapped heater pieces show on the shipped cards only).",
         "data": {
           "dashboard_card_set": "Card set",
-          "dashboard_accent": "Card accent colour",
+          "dashboard_accent_mode": "Card accent",
+          "dashboard_accent": "Custom accent colour",
           "dashboard_theme": "Card theme",
           "dashboard_preset": "Card preset",
           "dashboard_language": "Card language",
@@ -91,19 +92,30 @@
           "dashboard_photo": "Tank photo URL",
           "dashboard_buttons": "Card buttons",
           "dashboard_feed_entity": "Feed shortcut entity",
+          "dashboard_heater_entity": "Heater controller entity",
+          "dashboard_heater_switch_entity": "Heater switch entity (hand-mapped)",
+          "dashboard_heater_probe_entity": "Heater probe temperature entity (hand-mapped)",
+          "dashboard_heater_target_entity": "Heater target temperature entity (hand-mapped)",
+          "dashboard_heater_alarm_entity": "Heater alarm entity (hand-mapped)",
           "dashboard_card_look": "Card look (tiles / rings / gauges)"
         },
         "data_description": {
           "dashboard_card_set": "What the Seneye cards stack per tank: Full card (default) is everything in one card, Card set stacks the separate readings, light, status and graph cards, Compact is the one-line strip card (no spectrum or slide section). This is the same pick as Dashboard → Full card / Card set: changing it here switches the dashboard form to match, and changing the form there updates this pick — neither silently overrides the other. Every card shares the look settings below, and on your own dashboards you can add any of the six Seneye cards by hand.",
-          "dashboard_accent": "Accent colour for the card header line, buttons and graph lines. The picker starts on the colour your card already shows — your custom colour, or your preset colour (neutral teal with no preset) — so saving without touching it changes nothing. Pick a different colour to override the preset.",
+          "dashboard_accent_mode": "Where the card accent colour (header line, buttons, graph lines) comes from: your preset colour (neutral teal with no preset), your Home Assistant theme — follows theme changes live — or a custom colour below. Your custom colour is kept while preset or HA theme is picked, so switching back restores it.",
+          "dashboard_accent": "Custom accent colour, used when Card accent is set to Custom. The picker starts on the colour your card already shows, so saving without touching it changes nothing.",
           "dashboard_theme": "Dark is the default. Light for bright dashboards, or Auto to follow your Home Assistant theme.",
-          "dashboard_preset": "None (default, no preset label), Reef, Freshwater or Pond: the card icon and label. The accent colour is the picker above; it starts on the preset colour until you pick your own.",
+          "dashboard_preset": "None (default, no preset label), Reef, Freshwater or Pond: the card icon and label. The accent colour follows the Card accent pick above.",
           "dashboard_language": "Language for the card labels. English is the default; Auto follows your Home Assistant language. Integration settings stay English.",
           "dashboard_tile_size": "Size of the reading tiles on the card: small, medium (default) or large.",
           "dashboard_layout": "Full (default) shows the spectrum curve and slide life in the card. Compact shows tiles and buttons only — no spectrum curve or slide bar in the card; the spectrum picture/history below it follows Big spectrum.",
           "dashboard_photo": "Optional photo shown behind the tank name on the Seneye card (on the first card of a card set, never repeated), and as a picture card at the top of each tank on the HA built-in forms. Paste an image link (http or https) or a Home Assistant /local/ path; leave empty for no photo.",
           "dashboard_buttons": "Maintenance toggle, Activate slide and feed shortcut buttons on the full/status cards (on by default). In a card set with Status unticked, the status card stays as the buttons host only — no status, slide or problem section. Built-in forms have no card buttons.",
           "dashboard_feed_entity": "Optional feeder entity shown as a Feed button on the card. Only button, switch, input_boolean, script or timer entities — anything else is ignored, never toggled. Leave empty for no feed button.",
+          "dashboard_heater_entity": "Optional climate entity for the heater controller, shown read-only on the card and generated dashboard under the temperature. Tap it to open its own controls; Seneye never changes heater settings or safeties. If your heater has no climate entity and is set up as separate pieces instead, leave this empty and use the hand-mapped picks below. Leave all empty for no heater row.",
+          "dashboard_heater_switch_entity": "Hand-mapped setups only: optional switch or input_boolean for the heater, shown read-only as On/Off on the heater row. Seneye never toggles it. Leave empty if you picked a climate entity above.",
+          "dashboard_heater_probe_entity": "Hand-mapped setups only: optional temperature sensor for the heater probe, shown next to the Seneye temperature with the difference. Leave empty if you picked a climate entity above.",
+          "dashboard_heater_target_entity": "Hand-mapped setups only: optional sensor, number or input_number holding the heater target temperature, shown read-only; Seneye never sets it. Leave empty if you picked a climate entity above.",
+          "dashboard_heater_alarm_entity": "Hand-mapped setups only: optional binary_sensor that turns on when the heater alarms; the row then shows a Heater alarm warning. Leave empty if you picked a climate entity above.",
           "dashboard_card_look": "How readings draw on the card: Tiles (default), Rings (coloured ring per reading, green/amber/red against your confirmed user limits (amber in the NH3/NH4 warning zone), slide ring empties on an assumed 30-day scale and warns in the last 7 days), or Gauges (value in the middle). Ring fill is position between your limits (or fraction of a single limit), Light percent of 100%, or no fill where no limit is set up. Rings/gauges design inspired by Elwinmage ha-reef-card."
         }
       },

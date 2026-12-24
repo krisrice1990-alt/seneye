@@ -64,6 +64,7 @@ from .const import (
     CONF_DASHBOARD_TILE_SIZE,
     CONF_DASHBOARD_CARDS,
     CONF_DASHBOARD_FEED_ENTITY,
+    CONF_DASHBOARD_HEATER_ENTITY,
     CONF_DASHBOARD_FORM,
     CONF_DASHBOARD_LANGUAGE,
     CONF_DASHBOARD_LAYOUT,
@@ -84,6 +85,7 @@ from .const import (
     DASHBOARD_LAYOUT_LABELS,
     DASHBOARD_LAYOUTS,
     DASHBOARD_FORMS,
+    HEATER_ENTITY_DOMAINS,
     DASHBOARD_RANGE_LINE_CHOICES,
     DASHBOARD_PRESET_LABELS,
     DASHBOARD_PRESETS,
@@ -107,6 +109,8 @@ from .const import (
     NH4_UNITS,
     TEMPERATURE_UNITS,
     REQUEST_TIMEOUT,
+    DASHBOARD_ACCENT_MODE_LABELS,
+    DASHBOARD_ACCENT_MODES,
     dashboard_accent_rgb,
     effective_dashboard_accent,
     effective_dashboard_card_set,
@@ -118,6 +122,19 @@ from .const import (
     validate_dashboard_card_set,
     validate_dashboard_cards,
     validate_dashboard_feed_entity,
+    CONF_DASHBOARD_HEATER_ALARM_ENTITY,
+    CONF_DASHBOARD_HEATER_PROBE_ENTITY,
+    CONF_DASHBOARD_HEATER_SWITCH_ENTITY,
+    CONF_DASHBOARD_HEATER_TARGET_ENTITY,
+    HEATER_ALARM_DOMAINS,
+    HEATER_PROBE_DOMAINS,
+    HEATER_SWITCH_DOMAINS,
+    HEATER_TARGET_DOMAINS,
+    validate_dashboard_heater_alarm_entity,
+    validate_dashboard_heater_entity,
+    validate_dashboard_heater_probe_entity,
+    validate_dashboard_heater_switch_entity,
+    validate_dashboard_heater_target_entity,
     validate_dashboard_form,
     validate_dashboard_language,
     validate_dashboard_layout,
@@ -136,6 +153,24 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Optional hand-mapped heater pieces (no climate entity):
+# switch / probe / target / alarm picks beside the climate
+# pick in Card look. All read-only, empty = not shown.
+_HEATER_PIECES = (
+    (CONF_DASHBOARD_HEATER_SWITCH_ENTITY,
+     validate_dashboard_heater_switch_entity,
+     HEATER_SWITCH_DOMAINS),
+    (CONF_DASHBOARD_HEATER_PROBE_ENTITY,
+     validate_dashboard_heater_probe_entity,
+     HEATER_PROBE_DOMAINS),
+    (CONF_DASHBOARD_HEATER_TARGET_ENTITY,
+     validate_dashboard_heater_target_entity,
+     HEATER_TARGET_DOMAINS),
+    (CONF_DASHBOARD_HEATER_ALARM_ENTITY,
+     validate_dashboard_heater_alarm_entity,
+     HEATER_ALARM_DOMAINS),
+)
 
 # Bridges validation plus the gap between a flow returning
 # create/update and HA making the entry visible to another
@@ -704,7 +739,7 @@ def _invalid_option_picks(
     A missing required field is an error too: a partial
     submit must not silently reset that pick to its
     default. Only fields named in ``optional`` (the form's
-    genuinely optional photo/feed picks) may be absent.
+    genuinely optional photo/feed/heater picks) may be absent.
     Spec value: allowed iterable, "bool", "list:<allowed>"
     via tuple ("list", allowed), or a validator callable
     returning True when acceptable.
@@ -923,15 +958,25 @@ class SeneyeOptionsFlow(OptionsFlow):
             accent_missing = (
                 user_input.get(CONF_DASHBOARD_ACCENT) is None
             )
+            accent_mode_missing = (
+                user_input.get(CONF_DASHBOARD_ACCENT_MODE) is None
+            )
             user_input = self._with_stored_picks(user_input, {
                 CONF_DASHBOARD_CARD_SET: (
                     effective_dashboard_card_set(options)
                 ),
-                # One accent pick since v0.5.20: the colour
-                # picker starts on the colour this entry
-                # already shows (custom colour, else preset
-                # colour), so saving untouched changes
+                # Accent source + colour picker: the picker
+                # starts on the colour this entry already
+                # shows (custom colour, else preset colour;
+                # the stored custom colour while HA theme
+                # is picked), so saving untouched changes
                 # nothing.
+                CONF_DASHBOARD_ACCENT_MODE: (
+                    validate_dashboard_accent_mode(
+                        options.get(CONF_DASHBOARD_ACCENT_MODE),
+                        options.get(CONF_DASHBOARD_ACCENT),
+                    )
+                ),
                 CONF_DASHBOARD_ACCENT: dashboard_accent_rgb(
                     effective_dashboard_accent(
                         options.get(CONF_DASHBOARD_ACCENT_MODE),
@@ -968,9 +1013,14 @@ class SeneyeOptionsFlow(OptionsFlow):
                         options.get(CONF_DASHBOARD_BUTTONS)
                     ) == "on"
                 ),
+                # Heater/feed/photo picks are not in this
+                # dict on purpose: clearing the optional
+                # picker in the UI sends absent/null, and
+                # that must clear the stored pick.
             })
             errors = _invalid_option_picks(user_input, {
                 CONF_DASHBOARD_CARD_SET: DASHBOARD_CARD_SETS,
+                CONF_DASHBOARD_ACCENT_MODE: DASHBOARD_ACCENT_MODES,
                 CONF_DASHBOARD_THEME: DASHBOARD_THEMES,
                 CONF_DASHBOARD_PRESET: DASHBOARD_PRESETS,
                 CONF_DASHBOARD_LANGUAGE: lambda v: (
@@ -996,25 +1046,44 @@ class SeneyeOptionsFlow(OptionsFlow):
                     or validate_dashboard_feed_entity(v)
                     == str(v).strip().lower()
                 ),
+                CONF_DASHBOARD_HEATER_ENTITY: lambda v: (
+                    not v
+                    or validate_dashboard_heater_entity(v)
+                    == str(v).strip().lower()
+                ),
+                **{
+                    conf: (
+                        lambda v, check=check: not v
+                        or check(v) == str(v).strip().lower()
+                    )
+                    for conf, check, _domains in _HEATER_PIECES
+                },
                 CONF_DASHBOARD_ACCENT: lambda v: (
                     validate_dashboard_accent(v) != ""
                 ),
             }, optional=(
                 CONF_DASHBOARD_PHOTO,
                 CONF_DASHBOARD_FEED_ENTITY,
+                CONF_DASHBOARD_HEATER_ENTITY,
+                *(conf for conf, _c, _d in _HEATER_PIECES),
             ))
             if errors:
                 self._pending_option_errors = errors
                 return await self.async_step_card_look(None)
-            # Resolve the one accent pick back to the stored
+            # Resolve the accent picks to the stored
             # mode+colour pair the dashboard reads. A partial
-            # submit with no colour keeps the stored pair
-            # exactly. Otherwise the picked colour is the
-            # accent (custom), except: an entry that followed
-            # its preset, saved with the picker still on the
-            # old preset colour while the preset itself
-            # changed, follows to the new preset colour —
-            # the look it would have had before the merge.
+            # submit with neither pick keeps the stored pair
+            # exactly. An explicit source pick wins: theme
+            # and auto keep the picked colour stored (so
+            # switching back to custom restores it), custom
+            # uses it. With no source pick (older partial
+            # submits) the picked colour is the accent
+            # (custom), except: an entry that followed its
+            # preset, saved with the picker still on the old
+            # preset colour while the preset itself changed,
+            # follows to the new preset colour; and an entry
+            # on HA theme stays on HA theme, the colour
+            # just updating the stored custom colour.
             old_mode = validate_dashboard_accent_mode(
                 options.get(CONF_DASHBOARD_ACCENT_MODE),
                 options.get(CONF_DASHBOARD_ACCENT),
@@ -1025,10 +1094,33 @@ class SeneyeOptionsFlow(OptionsFlow):
             new_preset = validate_dashboard_preset(
                 user_input.get(CONF_DASHBOARD_PRESET)
             )
-            if accent_missing:
+            if accent_missing and accent_mode_missing:
                 accent_mode = old_mode
                 accent_value = validate_dashboard_accent(
                     options.get(CONF_DASHBOARD_ACCENT)
+                )
+            elif not accent_mode_missing:
+                accent_mode = validate_dashboard_accent_mode(
+                    user_input.get(CONF_DASHBOARD_ACCENT_MODE),
+                    options.get(CONF_DASHBOARD_ACCENT),
+                )
+                accent_value = validate_dashboard_accent(
+                    user_input.get(CONF_DASHBOARD_ACCENT)
+                )
+                if accent_mode == "auto" and old_mode == "auto":
+                    # Untouched auto entry: keep the stored
+                    # pair shape exactly (no colour pin).
+                    accent_value = validate_dashboard_accent(
+                        options.get(CONF_DASHBOARD_ACCENT)
+                    ) if accent_value == effective_dashboard_accent(
+                        options.get(CONF_DASHBOARD_ACCENT_MODE),
+                        options.get(CONF_DASHBOARD_ACCENT),
+                        old_preset,
+                    ) else accent_value
+            elif old_mode == "theme":
+                accent_mode = "theme"
+                accent_value = validate_dashboard_accent(
+                    user_input.get(CONF_DASHBOARD_ACCENT)
                 )
             else:
                 accent_mode = "custom"
@@ -1106,6 +1198,17 @@ class SeneyeOptionsFlow(OptionsFlow):
                         user_input.get(CONF_DASHBOARD_FEED_ENTITY)
                     )
                 ),
+                CONF_DASHBOARD_HEATER_ENTITY: (
+                    validate_dashboard_heater_entity(
+                        user_input.get(
+                            CONF_DASHBOARD_HEATER_ENTITY
+                        )
+                    )
+                ),
+                **{
+                    conf: check(user_input.get(conf))
+                    for conf, check, _domains in _HEATER_PIECES
+                },
             })
         options = self._options
         photo = validate_dashboard_photo(
@@ -1114,6 +1217,13 @@ class SeneyeOptionsFlow(OptionsFlow):
         feed = validate_dashboard_feed_entity(
             options.get(CONF_DASHBOARD_FEED_ENTITY)
         )
+        heater = validate_dashboard_heater_entity(
+            options.get(CONF_DASHBOARD_HEATER_ENTITY)
+        )
+        heater_pieces = {
+            conf: check(options.get(conf))
+            for conf, check, _domains in _HEATER_PIECES
+        }
         return self.async_show_form(
             step_id="card_look",
             errors=self._take_pending_option_errors(),
@@ -1123,6 +1233,16 @@ class SeneyeOptionsFlow(OptionsFlow):
                     default=effective_dashboard_card_set(options),
                 ): _select(
                     DASHBOARD_CARD_SETS, DASHBOARD_CARD_SET_LABELS
+                ),
+                vol.Required(
+                    CONF_DASHBOARD_ACCENT_MODE,
+                    default=validate_dashboard_accent_mode(
+                        options.get(CONF_DASHBOARD_ACCENT_MODE),
+                        options.get(CONF_DASHBOARD_ACCENT),
+                    ),
+                ): _select(
+                    DASHBOARD_ACCENT_MODES,
+                    DASHBOARD_ACCENT_MODE_LABELS,
                 ),
                 vol.Required(
                     CONF_DASHBOARD_ACCENT,
@@ -1204,6 +1324,30 @@ class SeneyeOptionsFlow(OptionsFlow):
                         ]
                     )
                 ),
+                vol.Optional(
+                    CONF_DASHBOARD_HEATER_ENTITY,
+                    description={
+                        "suggested_value": heater or None
+                    },
+                ): EntitySelector(
+                    EntitySelectorConfig(
+                        domain=list(HEATER_ENTITY_DOMAINS)
+                    )
+                ),
+                **{
+                    vol.Optional(
+                        conf,
+                        description={
+                            "suggested_value":
+                                heater_pieces[conf] or None
+                        },
+                    ): EntitySelector(
+                        EntitySelectorConfig(
+                            domain=list(domains)
+                        )
+                    )
+                    for conf, _check, domains in _HEATER_PIECES
+                },
             }),
         )
 
