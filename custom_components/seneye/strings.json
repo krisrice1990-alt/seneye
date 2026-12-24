@@ -102,7 +102,7 @@
           "dashboard_card_look": "Card look (tiles / rings / gauges)"
         },
         "data_description": {
-          "dashboard_card_set": "What the Seneye cards stack per tank: Full card (default) is everything in one card, Card set stacks the separate readings, light, status and graph cards, Compact is the one-line strip card (no spectrum or slide section). This is the same pick as Dashboard → Full card / Card set: changing it here switches the dashboard form to match, and changing the form there updates this pick — neither silently overrides the other. Every card shares the look settings below, and on your own dashboards you can add any of the six Seneye cards by hand.",
+          "dashboard_card_set": "What the Seneye cards stack per tank: Full card (default) is everything in one card, Card set stacks the separate readings, light and status cards (graphs follow the Graphs section's graph style), Compact is the one-line strip card (no spectrum or slide section). This is the same pick as Dashboard → Full card / Card set: changing it here switches the dashboard form to match, and changing the form there updates this pick — neither silently overrides the other. Every card shares the look settings below, and on your own dashboards you can add any of the six Seneye cards by hand.",
           "dashboard_accent_mode": "Where the card accent colour comes from: your preset colour (neutral teal with no preset), your Home Assistant theme, or a custom colour below. HA theme uses your theme's primary colour for the top border, chips and buttons and your theme's border/divider colours for the card and tile borders, following theme changes live — set Card theme to Auto as well for the full Home Assistant look. Your custom colour is kept while preset or HA theme is picked, so switching back restores it.",
           "dashboard_accent": "Custom accent colour, used when Card accent is set to Custom. The picker starts on the colour your card already shows, so saving without touching it changes nothing.",
           "dashboard_theme": "Dark is the default. Light for bright dashboards, or Auto to follow your Home Assistant theme.",
@@ -137,16 +137,18 @@
           "temperature_unit": "Unit for the temperature reading. Seneye reports Celsius; Fahrenheit converts the value.",
           "nh4_unit": "Unit for ammonium (NH4). Seneye sends ppb; pick ppm to divide by 1000 so NH4 reads 1:1 with NH3.",
           "spectrum": "Blue/green/red spectrum curve from the seneye.me website (the official API sends no colour data), titled PAR or Lux by the widget that supplied them. The curve connects Seneye's three reported B/G/R percentages only — no wavelength data is sent, so it is not a measured wavelength spectrum. On by default for tanks reporting PAR or lux (Home/Pond: lux only). This uses the website login and may break if Seneye changes the site; your other readings are never affected. Pick Off to never log in to the website.",
-          "dashboard_readings": "Tick the reading tiles the Seneye card shows, in the order you tick them (shipped-card forms only; built-in graphs follow Dashboard cards shown). Unticking hides the tile only; the sensor, its history graph below the card and its out-of-limits warning stay. The spectrum curve follows the RAW Spectrum card tick in Dashboard."
+          "dashboard_readings": "Tick the reading tiles the Seneye card shows, in the order you tick them (shipped-card forms only; built-in graphs follow Dashboard cards shown). Unticking hides the tile only; the sensor, its graph below the card and its out-of-limits warning stay. The spectrum curve follows the RAW Spectrum card tick in Dashboard."
         }
       },
       "graphs": {
         "title": "Graphs",
-        "description": "Which history graphs draw the user-limit lines. The Seneye graph card has its own 24h/7d picker.",
+        "description": "How the generated dashboard shows graphs, and which graphs draw the user-limit lines. The Seneye graph card has its own 24h/7d picker.",
         "data": {
+          "dashboard_graph_style": "Dashboard graph style",
           "dashboard_range_lines": "Dashboard range lines"
         },
         "data_description": {
+          "dashboard_graph_style": "Graphs section under the top card on the shipped-card forms (Full card, Card set, Compact strip), per tank: Panel (default) is one Seneye graph card per ticked reading — temperature, pH, NH3, NH4, O2, PAR, Lux, Kelvin, Light, plus RAW RGB and RAW when RAW Spectrum is ticked — each showing just that reading, no buttons row. Single is one graph card with its reading buttons. Off is no graphs section. Unticking a reading under Dashboard cards shown removes its graph either way; the out-of-limits warning is never silenced by this pick. The HA built-in Seneye style, compact and grouped forms keep their own graphs and ignore this pick. A dashboard you edited yourself is never overwritten.",
           "dashboard_range_lines": "Which graphs draw the user-limit lines: all graphs (default) or none — built-in graphs and the Seneye card's in-card graph alike. This controls the lines only: hiding them does not turn off the out-of-limits warning, gauges or tile colours (those have their own picks), and your limit settings and tweaked numbers stay. Unconfirmed limits draw grey and judge nothing. Water and PAR/Lux/Kelvin graphs have lines; NH3/NH4 also draw their warning line."
         }
       },

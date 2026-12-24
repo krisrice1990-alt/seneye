@@ -332,10 +332,23 @@ Pick the layout in **Settings → Devices & services → Seneye →
 Configure → Dashboard**:
 
 - **Full card** (default) — the Seneye card (below), everything
-  in one card, with the built-in 24-hour history graphs under
-  it. One tab per tank.
-- **Card set** — the separate Seneye readings, light, status
-  and graph cards stacked, history graphs under them.
+  in one card, with a graphs panel under it: one Seneye graph
+  card per ticked reading (temperature, pH, NH3, NH4, O2, PAR,
+  Lux, Kelvin, Light, plus RAW RGB and RAW when RAW Spectrum
+  is ticked), each showing just that reading with no buttons
+  row. One tab per tank.
+- **Card set** — the separate Seneye readings, light and status
+  cards stacked, the same graphs panel under them.
+
+The graphs section follows **Configure → Graphs → Dashboard
+graph style**: **Panel** (default, one graph per reading),
+**Single** (one graph card with its reading buttons) or
+**Off** (no graphs section). It applies to the shipped-card
+forms (Full card, Card set, Compact strip) on every tank;
+unticking a reading under **Dashboard cards shown** removes
+its graph, and the accent pick applies to the panel cards
+like every Seneye card. The HA built-in forms below keep
+their own graphs and ignore this pick.
 - **Seneye style** — stacked full-width graphs, one per
   reading, last 24 hours, like seneye.me, with status and problem
   sensors at the top. One tab per tank.
@@ -407,8 +420,10 @@ hand. There are six, all sharing the same look settings:
   graphs even if it is also in `hidden_readings`.
   Limit colours: dodger blue
   below your limit min, green inside your limits, amber in
-  the NH3/NH4 warning zone, red above your limit max, with
-  the dashed limit lines (warning line included).
+  the NH3/NH4 warning zone, red above your limit max. The
+  dashed limit lines themselves are green for your limit
+  min, red for your limit max and orange for the warning
+  line (grey while limits are unconfirmed).
 
 Missing or unavailable readings, problems and slide data
 show a placeholder with the real reason (entity not picked,
@@ -449,7 +464,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.24**) so a stale cached card file
+version (**Seneye cards v0.5.25**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -646,12 +661,12 @@ cards:
 Tiles is the default look; Rings/Gauges are opt-in.
 
 **Card shows Configuration error / "Custom element doesn't
-exist"?** Update to v0.5.24 or newer, restart Home Assistant,
+exist"?** Update to v0.5.25 or newer, restart Home Assistant,
 then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.24` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.25` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -677,7 +692,7 @@ touched.
 | **Dashboard** | Layout form, cards shown (status, spectrum, each reading), extra cards: out-of-limits warning, gauges, slide countdown, 30-day trends, tank compare, big spectrum |
 | **Card look** | Card set (full card / card set / compact strip), accent source + colour picker, theme, preset, language, tile size, look (tiles / rings / gauges), layout, tank photo + which tank it belongs to, buttons, feed shortcut entity + which tank it belongs to, heater controller entity (or hand-mapped heater pieces) + which tank the heater belongs to — shipped-card forms only, except the photo (built-in forms show it as a picture card) and the heater climate entity (built-in forms tile it under the temperature; hand-mapped pieces show on shipped cards only) |
 | **Readings** | Temperature unit, NH4 unit, light spectrum fetch, card reading tiles shown and their order |
-| **Graphs** | User-limit line overlay |
+| **Graphs** | Dashboard graph style (panel / single / off), user-limit line overlay |
 | **Safety ranges** | Confirm your user limits: Reef / Freshwater / Off (numbers tweaked on the tank's device page; unconfirmed until you save a pick here) |
 
 Card look defaults are clean: full card, English, dark theme,
@@ -718,6 +733,15 @@ More detail on the Dashboard and Graphs picks.
   show by default and hide when everything is unticked.
   Compact built-in has no spectrum presentation unless Big
   spectrum is on.
+- **Dashboard graph style** — Panel (default): one Seneye
+  graph card per ticked reading under the top card, each
+  showing just that reading, no buttons row, header or top
+  border — a panel of graphs in the generated dashboard.
+  Single: one graph card with its reading buttons. Off: no
+  graphs section. Shipped-card forms only (Full card, Card
+  set, Compact strip); the built-in forms keep their own
+  graphs. Unticking a reading removes its graph; the
+  out-of-limits warning is never silenced by this pick.
 - **Dashboard range lines** — user-limit lines on all graphs
   (default) or none, on the built-in graphs and the Seneye
   card's in-card graph alike, NH3/NH4 warning lines
@@ -855,8 +879,9 @@ Good to know:
 
 - Home Assistant's built-in graph card cannot draw shaded
   bands, so on the built-in forms your limits are lines
-  only (Your limit min / max and Your warning; grey
-  Unconfirmed lines while unconfirmed). The bundled Seneye
+  only (Your limit min in green, Your limit max in red,
+  Your warning in orange; grey Unconfirmed lines while
+  unconfirmed). The bundled Seneye
   cards shade their in-card graphs by value against your
   limits — dodger blue below min, green inside, amber in
   the warning zone, red above max — with the same dashed
@@ -1016,17 +1041,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.24 release** — use
+import links below are pinned to the **v0.5.25 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.24%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.25%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.24/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.25/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp

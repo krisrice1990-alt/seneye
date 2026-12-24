@@ -948,6 +948,7 @@ class WiringTests(unittest.TestCase):
                 "spectrum", "dashboard_readings",
             },
             "graphs": {
+                "dashboard_graph_style",
                 "dashboard_range_lines",
             },
             "safety": {"graph_ranges"},
@@ -1019,7 +1020,8 @@ class WiringTests(unittest.TestCase):
                 "spectrum": "BooleanSelector",
                 "dashboard_readings": "SelectSelector",
             },
-            "graphs": {"dashboard_range_lines": "SelectSelector"},
+            "graphs": {"dashboard_graph_style": "SelectSelector",
+                       "dashboard_range_lines": "SelectSelector"},
             "safety": {"graph_ranges": "SelectSelector"},
         }
         for step, fields in expected.items():
@@ -2102,17 +2104,26 @@ class DashboardTests(unittest.TestCase):
         ):
             self.assertIn(key, entities)
         self.assertNotIn("spectrum_curve", entities)
-        # Big spectrum off: spectrum shows once (in-card
-        # curve); no duplicate picture or RGB history below.
-        # History graphs below, plain titled.
+        # Big spectrum off: no duplicate picture below.
+        # Graphs panel below (v0.5.25 default): one graph
+        # card per shown reading plus RGB/RAW, chip row,
+        # header and top border hidden.
         graphs = cards[1:]
-        self.assertTrue(
-            all(c["type"] == "history-graph" for c in graphs)
+        self.assertTrue(all(
+            c["type"] == "custom:seneye-graph-card"
+            for c in graphs
+        ))
+        self.assertEqual(
+            [c["reading"] for c in graphs],
+            # No model on this fixture device, so Light
+            # shows too (model filtering has its own test).
+            ["temperature", "ph", "nh3", "nh4", "o2",
+             "light", "lux", "par", "kelvin", "rgb", "raw"],
         )
-        self.assertEqual(graphs[0]["title"], "Temperature")
-        self.assertNotIn(
-            "RAW Spectrum RGB", [c["title"] for c in graphs]
-        )
+        self.assertTrue(all(
+            c["hide_chip_row"] and c["hide_header"]
+            and c["hide_top_border"] for c in graphs
+        ))
         self.assertTrue(dashboard_mod._is_managed(config, "entry-1"))
 
     def test_card_form_respects_settings(self):
@@ -2145,15 +2156,16 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(card["show_spectrum"])
         graphs = cards[1:]
         self.assertEqual(
-            [c["title"] for c in graphs], ["Temperature", "pH"]
+            [c["reading"] for c in graphs],
+            ["temperature", "ph"],
         )
-        self.assertTrue(
-            all(c["hours_to_show"] == 48 for c in graphs)
-        )
-        # No range lines overlaid when overlay is none.
-        self.assertTrue(
-            all(len(c["entities"]) == 1 for c in graphs)
-        )
+        # No range lines when overlay is none; spectrum
+        # unticked, so no RGB/RAW panel cards either.
+        self.assertTrue(all(
+            c["show_range_lines"] is False
+            and "temperature_safe_min" not in c["entities"]
+            for c in graphs
+        ))
 
     def test_card_form_appearance_settings(self):
         # Every card-look setting in Configure reaches the
@@ -2272,12 +2284,15 @@ class DashboardTests(unittest.TestCase):
             ]
             return config, cards, custom
 
-        # Default stays the one full card.
+        # Default stays the one full card on top (graphs
+        # panel below it since v0.5.25).
         _, _, custom = top_types({})
-        self.assertEqual(
-            [c["type"] for c in custom], ["custom:seneye-card"]
-        )
-        # Card set form stacks readings/light/status/graph,
+        self.assertEqual(custom[0]["type"], "custom:seneye-card")
+        self.assertTrue(all(
+            c["type"] == "custom:seneye-graph-card"
+            for c in custom[1:]
+        ))
+        # Card set form stacks readings/light/status,
         # shared look. The Card look pick alone does it too
         # when no form overrides it (checked below).
         _, cards, custom = top_types({
@@ -2286,15 +2301,15 @@ class DashboardTests(unittest.TestCase):
             "dashboard_accent": [255, 0, 128],
         }, form="card_set")
         self.assertEqual(
-            [c["type"] for c in custom],
+            [c["type"] for c in custom[:3]],
             [
                 "custom:seneye-readings-card",
                 "custom:seneye-light-card",
                 "custom:seneye-status-card",
-                "custom:seneye-graph-card",
             ],
         )
-        readings, light, status, graph = custom
+        readings, light, status = custom[:3]
+        graph = custom[3]
         self.assertEqual(
             readings["readings"],
             ["temperature", "ph", "nh3", "nh4", "o2"],
@@ -2322,27 +2337,29 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(card["accent"], "#ff0080")
             self.assertEqual(card["theme"], "dark")
             self.assertNotIn("preset", card)
-        # History graphs still below the set.
-        self.assertTrue(
+        # Graphs panel below the set, no history graphs.
+        self.assertFalse(
             any(c["type"] == "history-graph" for c in cards)
         )
+        self.assertTrue(all(
+            c["type"] == "custom:seneye-graph-card"
+            for c in custom[3:]
+        ))
         # Group 8A: an explicit card-set pick is never
         # overridden by a stale Full card form value (the
         # options flow keeps the two in sync on save).
         _, _, custom = top_types({"dashboard_card_set": "set"})
         self.assertEqual(
-            [c["type"] for c in custom],
+            [c["type"] for c in custom[:3]],
             [
                 "custom:seneye-readings-card",
                 "custom:seneye-light-card",
                 "custom:seneye-status-card",
-                "custom:seneye-graph-card",
             ],
         )
         _, _, custom = top_types({"dashboard_card_set": "compact"})
         self.assertEqual(
-            [c["type"] for c in custom],
-            ["custom:seneye-compact-card"],
+            custom[0]["type"], "custom:seneye-compact-card"
         )
         self.assertEqual(custom[0]["layout"], "compact")
         # Corrupt pick falls back to full.
@@ -2362,16 +2379,21 @@ class DashboardTests(unittest.TestCase):
             [
                 "custom:seneye-readings-card",
                 "custom:seneye-graph-card",
+                "custom:seneye-graph-card",
             ],
         )
         self.assertEqual(custom[0]["readings"], ["ph", "temperature"])
-        self.assertEqual(custom[1]["reading"], "ph")
+        # Panel follows the shown readings, seneye.me order.
+        self.assertEqual(
+            [c["reading"] for c in custom[1:]],
+            ["temperature", "ph"],
+        )
 
     def test_dashboard_model_metric_sets(self):
         # Reef: PAR/Lux/Kelvin, no Light. Home: Light, no
         # PAR; lux/kelvin only when that tank reports them.
         # Ticked unsupported metrics never reach the card,
-        # compact strip, or history graphs.
+        # compact strip, or graphs panel.
         def device(name, slug, model, type_code, keys):
             return {
                 "name": name,
@@ -2405,12 +2427,12 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             card["readings"],
             ["temperature", "par", "lux", "kelvin"])
-        titles = [
-            c.get("title")
+        panel = [
+            c.get("reading")
             for c in config["views"][0]["cards"][1:]
         ]
-        self.assertNotIn("Light", titles)
-        self.assertIn("PAR", titles)
+        self.assertNotIn("light", panel)
+        self.assertIn("par", panel)
 
         home = device(
             "Home", "home", "Seneye Home", "1", all_keys)
@@ -2424,11 +2446,12 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             card["readings"],
             ["temperature", "light", "lux", "kelvin"])
-        titles = [
-            c.get("title")
+        panel = [
+            c.get("reading")
             for c in config["views"][0]["cards"][1:]
         ]
-        self.assertNotIn("PAR", titles)
+        self.assertNotIn("par", panel)
+        self.assertIn("light", panel)
 
         # Home without lux/kelvin entities: ticked lux/kelvin
         # are not offered to the compact strip either.
@@ -2466,8 +2489,8 @@ class DashboardTests(unittest.TestCase):
             manifest["dependencies"], ["frontend", "http"]
         )
         self.assertEqual(manifest["after_dependencies"], ["lovelace"])
-        self.assertEqual(manifest["version"], "0.5.24")
-        self.assertEqual(const.VERSION, "0.5.24")
+        self.assertEqual(manifest["version"], "0.5.25")
+        self.assertEqual(const.VERSION, "0.5.25")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -2513,7 +2536,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.24",
+            "/seneye-card/seneye-card.js?v=0.5.25",
         )
 
         registered = []
@@ -2566,13 +2589,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(registered[0].url_path, "/seneye-card")
         self.assertTrue(registered[0].path.endswith("frontend"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.24"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.25"]
         )
         # Lovelace module resource created for dashboards.
         self.assertEqual(
             resources.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.24"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.25"}],
         )
         # Second call: static path once per run, no duplicate
         # resource (extra-JS stub appends; real HA dedupes).
@@ -2598,11 +2621,11 @@ class DashboardTests(unittest.TestCase):
             {"id": "c", "res_type": "module",
              "url": "/hacsfiles/other/other.js"},
             {"id": "d", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.24"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.25"},
             {"id": "e", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.24"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.25"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.24"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.25"},
             {"id": "g", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=custom"},
         ])
@@ -2625,7 +2648,7 @@ class DashboardTests(unittest.TestCase):
             {"id": "a", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=0.5.1"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.24"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.25"},
         ])
         hass2b.data["lovelace"] = _Lovelace(different)
         self.assertTrue(
@@ -2635,7 +2658,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             different.updated,
             [("a", {"res_type": "module",
-                    "url": "/seneye-card/seneye-card.js?v=0.5.24"})],
+                    "url": "/seneye-card/seneye-card.js?v=0.5.25"})],
         )
         self.assertEqual(different.deleted, [])
 

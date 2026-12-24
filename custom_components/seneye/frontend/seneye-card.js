@@ -356,7 +356,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.24";
+const SENEYE_CARD_VERSION = "0.5.25";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -1425,15 +1425,19 @@ function historySvg(points, min, max, accent,
     `<line x1="${left}" y1="${py(v)}" x2="${w - right}" y2="${py(v)}" class="grid"/>
      <text x="${left - 6}" y="${py(v) + 5}" class="tick" text-anchor="end">${fmt(v)}</text>`
   ).join("");
-  const lineColour = confirmed ? "#43a047" : "#9e9e9e";
-  const lineText = confirmed ? "#66bb6a" : "#bdbdbd";
+  // Limit line colours (reporter ask): min line green,
+  // max line red, warning line orange. Unconfirmed
+  // limits stay grey — they judge nothing. The value
+  // shading above is separate and unchanged.
   const rangeLine = (v, label) => {
     if (v === null) return "";
     const isWarning = label === "warning";
-    const stroke = isWarning && confirmed
-      ? "#fb8c00" : lineColour;
-    const text = isWarning && confirmed
-      ? "#ffb74d" : lineText;
+    const stroke = !confirmed ? "#9e9e9e"
+      : label === "max" ? "#e53935"
+      : isWarning ? "#fb8c00" : "#43a047";
+    const text = !confirmed ? "#bdbdbd"
+      : label === "max" ? "#ef5350"
+      : isWarning ? "#ffb74d" : "#66bb6a";
     const name = isWarning
       ? (confirmed ? "Your warning" : "Unconfirmed warning")
       : (confirmed

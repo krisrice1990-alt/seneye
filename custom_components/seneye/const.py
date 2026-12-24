@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.24"
+VERSION = "0.5.25"
 
 def entry_identity(entry: object) -> str:
     """Stable identity prefix for device/entity unique ids.
@@ -829,6 +829,38 @@ def validate_dashboard_range_lines(value: object) -> str:
         value
         if value in DASHBOARD_RANGE_LINE_CHOICES
         else DEFAULT_DASHBOARD_RANGE_LINES
+    )
+
+
+# Dashboard graph style (v0.5.25): how the shipped-card
+# forms (Full card / Card set / Compact strip) present
+# graphs under the top card. "panel" (default) is one
+# Seneye graph card per shown reading, chip row hidden —
+# the reporter's panel moved into the generated
+# dashboard. "single" is one graph card with its reading
+# chips. "off" is no graphs section. The HA built-in
+# forms keep their own graphs and ignore this pick. An
+# edited dashboard is never overwritten either way, so
+# the new default only reaches dashboards still exactly
+# as generated.
+CONF_DASHBOARD_GRAPH_STYLE = "dashboard_graph_style"
+DASHBOARD_GRAPH_STYLES = ("panel", "single", "off")
+DEFAULT_DASHBOARD_GRAPH_STYLE = "panel"
+DASHBOARD_GRAPH_STYLE_LABELS = {
+    "panel": "Panel — one graph per reading (default)",
+    "single": "Single graph card with reading buttons",
+    "off": "Off — no graphs section",
+}
+
+
+def validate_dashboard_graph_style(value: object) -> str:
+    """Return a safe dashboard graph-style pick."""
+    if isinstance(value, str):
+        value = value.strip().lower()
+    return (
+        value
+        if value in DASHBOARD_GRAPH_STYLES
+        else DEFAULT_DASHBOARD_GRAPH_STYLE
     )
 
 

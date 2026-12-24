@@ -73,6 +73,7 @@ from .const import (
     CONF_DASHBOARD_LAYOUT,
     CONF_DASHBOARD_PHOTO,
     CONF_DASHBOARD_PRESET,
+    CONF_DASHBOARD_GRAPH_STYLE,
     CONF_DASHBOARD_RANGE_LINES,
     CONF_DASHBOARD_READINGS,
     CONF_GRAPH_RANGES,
@@ -89,6 +90,8 @@ from .const import (
     DASHBOARD_LAYOUTS,
     DASHBOARD_FORMS,
     HEATER_ENTITY_DOMAINS,
+    DASHBOARD_GRAPH_STYLE_LABELS,
+    DASHBOARD_GRAPH_STYLES,
     DASHBOARD_RANGE_LINE_CHOICES,
     DASHBOARD_PRESET_LABELS,
     DASHBOARD_PRESETS,
@@ -143,6 +146,7 @@ from .const import (
     validate_dashboard_layout,
     validate_dashboard_photo,
     validate_dashboard_preset,
+    validate_dashboard_graph_style,
     validate_dashboard_range_lines,
     validate_dashboard_readings,
     validate_dashboard_theme,
@@ -1579,7 +1583,7 @@ class SeneyeOptionsFlow(OptionsFlow):
     async def async_step_graphs(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Safe-line overlay on the history graphs.
+        """Dashboard graph style + safe-line overlay.
 
         Graph hours has no pick since v0.5.20 (the graph
         card has its own 24h/7d picker); a window stored
@@ -1589,6 +1593,11 @@ class SeneyeOptionsFlow(OptionsFlow):
         if user_input is not None:
             options = self._options
             user_input = self._with_stored_picks(user_input, {
+                CONF_DASHBOARD_GRAPH_STYLE: (
+                    validate_dashboard_graph_style(
+                        options.get(CONF_DASHBOARD_GRAPH_STYLE)
+                    )
+                ),
                 CONF_DASHBOARD_RANGE_LINES: (
                     validate_dashboard_range_lines(
                         options.get(CONF_DASHBOARD_RANGE_LINES)
@@ -1596,6 +1605,8 @@ class SeneyeOptionsFlow(OptionsFlow):
                 ),
             })
             errors = _invalid_option_picks(user_input, {
+                CONF_DASHBOARD_GRAPH_STYLE:
+                    DASHBOARD_GRAPH_STYLES,
                 CONF_DASHBOARD_RANGE_LINES:
                     DASHBOARD_RANGE_LINE_CHOICES,
             })
@@ -1603,6 +1614,13 @@ class SeneyeOptionsFlow(OptionsFlow):
                 self._pending_option_errors = errors
                 return await self.async_step_graphs(None)
             return self._save({
+                CONF_DASHBOARD_GRAPH_STYLE: (
+                    validate_dashboard_graph_style(
+                        user_input.get(
+                            CONF_DASHBOARD_GRAPH_STYLE
+                        )
+                    )
+                ),
                 CONF_DASHBOARD_RANGE_LINES: (
                     validate_dashboard_range_lines(
                         user_input.get(CONF_DASHBOARD_RANGE_LINES)
@@ -1614,6 +1632,15 @@ class SeneyeOptionsFlow(OptionsFlow):
             step_id="graphs",
             errors=self._take_pending_option_errors(),
             data_schema=vol.Schema({
+                vol.Required(
+                    CONF_DASHBOARD_GRAPH_STYLE,
+                    default=validate_dashboard_graph_style(
+                        options.get(CONF_DASHBOARD_GRAPH_STYLE)
+                    ),
+                ): _select(
+                    DASHBOARD_GRAPH_STYLES,
+                    DASHBOARD_GRAPH_STYLE_LABELS,
+                ),
                 vol.Required(
                     CONF_DASHBOARD_RANGE_LINES,
                     default=validate_dashboard_range_lines(

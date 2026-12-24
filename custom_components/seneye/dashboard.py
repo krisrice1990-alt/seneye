@@ -46,6 +46,7 @@ from .const import (
     CONF_DASHBOARD_CARD_ORDER,
     CONF_DASHBOARD_CARDS,
     CONF_DASHBOARD_GRAPH_HOURS,
+    CONF_DASHBOARD_GRAPH_STYLE,
     CONF_DASHBOARD_GAUGES,
     CONF_DASHBOARD_FEED_ENTITY,
     CONF_DASHBOARD_HEATER_ENTITY,
@@ -95,6 +96,7 @@ from .const import (
     validate_dashboard_card_order,
     validate_dashboard_cards,
     validate_dashboard_graph_hours,
+    validate_dashboard_graph_style,
     validate_dashboard_feed_entity,
     CONF_DASHBOARD_HEATER_ALARM_ENTITY,
     CONF_DASHBOARD_HEATER_PROBE_ENTITY,
@@ -379,6 +381,11 @@ class DashboardSettings:
     card_set: str = DEFAULT_DASHBOARD_CARD_SET
     card_set_explicit: bool = False
     card_look: str = DEFAULT_DASHBOARD_CARD_LOOK
+    # Graphs section under the top card on shipped-card
+    # forms: panel (one graph card per reading, default) /
+    # single (one card, chips) / off. Built-in forms keep
+    # their own graphs and ignore this.
+    graph_style: str = "panel"
 
     @classmethod
     def from_options(cls, options: dict | None) -> "DashboardSettings":
@@ -520,6 +527,9 @@ class DashboardSettings:
             card_look=validate_dashboard_card_look(
                 options.get(CONF_DASHBOARD_CARD_LOOK)
             ),
+            graph_style=validate_dashboard_graph_style(
+                options.get(CONF_DASHBOARD_GRAPH_STYLE)
+            ),
         )
 
     def shows(self, key: str) -> bool:
@@ -544,10 +554,12 @@ def dashboard_url_path(entry_id: str) -> str:
     return f"seneye-{str(entry_id)[:8].lower()}"
 
 
-# User-limit line colours on the graphs: green only for
-# confirmed user limits; an unconfirmed suggestion draws grey
-# and is named as such, never as a safe zone.
-_RANGE_LINE_COLOR = "#43a047"
+# User-limit line colours on the graphs (reporter ask):
+# confirmed min line green, max line red, warning line
+# orange; an unconfirmed suggestion draws grey and is
+# named as such, never as a safe zone.
+_RANGE_MIN_COLOR = "#43a047"
+_RANGE_MAX_COLOR = "#e53935"
 _RANGE_WARNING_COLOR = "#fb8c00"
 _RANGE_LINE_UNCONFIRMED_COLOR = "#9e9e9e"
 
@@ -589,9 +601,11 @@ def _history_card(
                 else f"Unconfirmed limit {suffix} (not judging)"
             )
             color = (
-                _RANGE_LINE_COLOR
-                if range_confirmed
-                else _RANGE_LINE_UNCONFIRMED_COLOR
+                _RANGE_MAX_COLOR
+                if suffix == "max"
+                else _RANGE_MIN_COLOR
+            ) if range_confirmed else (
+                _RANGE_LINE_UNCONFIRMED_COLOR
             )
         entities.append(
             {"entity": line_entity_id, "name": name, "color": color}
@@ -1837,7 +1851,7 @@ def _card_set_cards(
     """Top cards per tank for the card-set pick.
 
     full: the one all-in-one card (default). set: readings,
-    light, status and graph cards stacked, each only when
+    light and status cards stacked, each only when
     its content is shown. compact: the one-line strip.
     Nothing shown = no shell card at all (unticking every
     card must not leave an empty full card behind); the
@@ -1941,29 +1955,10 @@ def _card_set_cards(
                     include_photo=False,
                 )
             )
-        graph_reading = next(
-            (
-                key
-                for key in picked
-                if key in entities
-                and settings.shows(key)
-                and _supported_key(device, key)
-            ),
-            generic[0] if generic else None,
-        )
-        if graph_reading is not None and (
-            shown_picked or generic
-        ):
-            cards.append(
-                _custom_card(
-                    device,
-                    settings,
-                    card_type="custom:seneye-graph-card",
-                    show_alert=False,
-                    extra={"reading": graph_reading},
-                    include_photo=False,
-                )
-            )
+        # No graph card in the set itself since v0.5.25:
+        # the graphs section below the top cards (graph
+        # style panel/single/off) is the one graphs
+        # presentation, so the set never duplicates it.
     if (
         cards
         and settings.photo
@@ -1973,63 +1968,123 @@ def _card_set_cards(
     return cards
 
 
+def _graph_parameters(
+    device: dict, settings: DashboardSettings
+) -> list[str]:
+    """Graph-card parameters for one tank, in panel order.
+
+    Shown readings the tank actually reports (master
+    Dashboard cards tick; generic readings included),
+    plus RGB and RAW when RAW Spectrum is ticked and the
+    spectrum entities exist. Card order picks the order,
+    spectrum graphs ride with the light readings.
+    """
+    entities = device["entities"]
+    generic = generic_reading_keys(device)
+
+    def shown(keys):
+        return [
+            key
+            for key in keys
+            if key in entities
+            and _shown_reading(device, key, settings)
+            and _supported_key(device, key)
+        ]
+
+    spectrum = []
+    if settings.shows("spectrum") and any(
+        key in entities and _supported_key(device, key)
+        for key in SPECTRUM_KEYS + LUX_SPECTRUM_KEYS
+    ):
+        spectrum = ["rgb", "raw"]
+    if settings.order == "water":
+        return (
+            shown(WATER_KEYS) + shown(generic)
+            + shown(LIGHT_KEYS) + spectrum
+        )
+    if settings.order == "light":
+        return (
+            shown(LIGHT_KEYS) + spectrum
+            + shown(WATER_KEYS) + shown(generic)
+        )
+    return shown(READING_TITLES) + shown(generic) + spectrum
+
+
+def _graph_section_cards(
+    device: dict, settings: DashboardSettings
+) -> list[dict]:
+    """Graphs section under the top card (v0.5.25).
+
+    panel: one Seneye graph card per parameter, chip row,
+    header and top border hidden so the stack reads as
+    one panel of graphs; each card still carries the
+    full entity map, so limits, spectrum and the accent
+    pick all apply, and opening one in the editor shows
+    the usual graph-card options. single: one graph card
+    with its reading chips, opening on the first
+    parameter. off: no graphs section. Unticked readings
+    get no graph either way (the warning banner is the
+    one exception, handled by the caller).
+    """
+    if settings.graph_style == "off":
+        return []
+    parameters = _graph_parameters(device, settings)
+    if not parameters:
+        return []
+    if settings.graph_style == "single":
+        return [
+            _custom_card(
+                device,
+                settings,
+                card_type="custom:seneye-graph-card",
+                show_alert=False,
+                extra={"reading": parameters[0]},
+                include_photo=False,
+            )
+        ]
+    return [
+        _custom_card(
+            device,
+            settings,
+            card_type="custom:seneye-graph-card",
+            show_alert=False,
+            extra={
+                "reading": key,
+                "hide_chip_row": True,
+                "hide_header": True,
+                "hide_top_border": True,
+            },
+            include_photo=False,
+        )
+        for key in parameters
+    ]
+
+
 def _card_views(
     devices: list[dict], settings: DashboardSettings
 ) -> list[dict]:
-    """Shipped-card forms: custom cards + history graphs.
+    """Shipped-card forms: custom cards + graphs section.
 
     The card-set pick decides the top cards: the full card,
-    the separate readings/light/status/graph cards stacked,
-    or the compact strip. Spectrum's one default
-    presentation here is the in-card curve (full/light);
-    the compact strip and compact layout show none. Big
-    spectrum opts into the extra picture/tiles/RGB-history
-    presentation below the top cards. Built-in history
-    graphs stay below for the shown readings (plain titled
-    -- the card already shows current values, so no header
-    tile; the header pick is built-in-forms only). The
-    warning is presented exactly once: the alert strip on
-    the first alert-bearing card, or the conditional banner
-    card when no such card is present (e.g. every reading
-    unticked, or a set with only light/status/graph).
+    the separate readings/light/status cards stacked, or
+    the compact strip. Spectrum's one default presentation
+    here is the in-card curve (full/light); the compact
+    strip and compact layout show none. Big spectrum opts
+    into the extra picture/tiles/RGB-history presentation
+    below the top cards. The graphs section below follows
+    the graph-style pick (panel of one graph card per
+    reading by default, single card with chips, or off).
+    The warning is presented exactly once: the alert strip
+    on the first alert-bearing card, or the conditional
+    banner card when no such card is present (e.g. every
+    reading unticked, or a set with only light/status).
     Gauges/countdown extras sit on top when picked and
     their data is ticked. Card order picks graph order.
     """
     views = []
     for index, device in enumerate(devices):
-        entities = device["entities"]
-
-        def graphs(keys):
-            return [
-                _history_card(
-                    _reading_title(key),
-                    entities[key],
-                    settings.hours,
-                    _range_entities(device, key)
-                    if settings.overlays_lines(key)
-                    else (),
-                    range_confirmed=bool(
-                        device.get("range_confirmed")
-                    ),
-                )
-                for key in keys
-                if key in entities
-                and _shown_reading(device, key, settings)
-            ]
-
         generic = generic_reading_keys(device)
-        if settings.order == "water":
-            below = (
-                graphs(WATER_KEYS) + graphs(generic)
-                + graphs(LIGHT_KEYS)
-            )
-        elif settings.order == "light":
-            below = (
-                graphs(LIGHT_KEYS) + graphs(WATER_KEYS)
-                + graphs(generic)
-            )
-        else:
-            below = graphs(READING_TITLES) + graphs(generic)
+        below = _graph_section_cards(device, settings)
         extras = _gauge_cards(device, settings)
         countdown = _slide_countdown_card(device, settings)
         if countdown is not None:
