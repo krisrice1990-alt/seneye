@@ -365,7 +365,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.27";
+const SENEYE_CARD_VERSION = "0.5.28";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -1732,8 +1732,11 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   getGridOptions() {
-    return { columns: this.kind === "compact" ? 12 : 6,
-      min_columns: 3 };
+    // Hand-added cards default to a full section column
+    // (12 units) with a 6-unit floor, so a graph card
+    // dropped into a sections view is never squeezed
+    // into a narrow strip with wrapping titles.
+    return { columns: 12, min_columns: 6 };
   }
 
   // Which readings this card shows by default (no pick made).

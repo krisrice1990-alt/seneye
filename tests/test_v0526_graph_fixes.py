@@ -133,7 +133,7 @@ function pointsGraph(points, config = {}, hours = 24) {
     [[t0, 0], [t0 + 0.5 * H, 0], [t0 + H, 0],
      [t0 + 1.5 * H, 10], [t0 + 2 * H, 20]]);
   // One missed 30-min sample joins; two missed (1.5h
-  // silent) step-hold since v0.5.27 — change-only history
+  // silent) step-hold since v0.5.28 — change-only history
   // means silent is usually just an unchanged value.
   out.oneMissed = pointsGraph(
     [...cluster(0, 5, 24), ...cluster(3, 5, 26)]);
@@ -325,7 +325,7 @@ class GraphFixTests(unittest.TestCase):
 
     def test_gap_threshold_follows_spacing(self):
         self.assertEqual(len(_lines(self.out["oneMissed"])), 1)
-        # v0.5.27: a 1.5h silent gap step-holds, one line.
+        # v0.5.28: a 1.5h silent gap step-holds, one line.
         self.assertEqual(len(_lines(self.out["twoMissed"])), 1)
         # Sparse-but-regular series still joins.
         self.assertEqual(len(_lines(self.out["sparse"])), 1)

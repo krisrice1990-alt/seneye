@@ -379,16 +379,20 @@ added to your Seneye account gets its own tab automatically.
 Every generated view is a Home Assistant **sections view**, so
 the panel graphs are all the same size (temperature included,
 never one huge first graph) and cards sit on a grid.
-**Configure → Dashboard → Dashboard columns** picks how many
-graph cards sit side by side: **Auto** (default — Home
-Assistant fits it to the screen, panel graphs two across),
-**2**, **3** or **4**. On the HA built-in forms Auto keeps
-their stacked graphs; an explicit 2, 3 or 4 puts those side
-by side too. You can also drag and resize cards yourself with
-Home Assistant's dashboard editor — once you edit the
-generated dashboard it is yours: the integration never
-overwrites it and dashboard options stop applying to it
-(delete it to get the generated one back).
+**Settings → Devices & services → Seneye → Configure →
+Dashboard → Dashboard columns** picks how many graph cards
+sit side by side: **Auto** (default — up to **3** across on
+a wide screen, fewer as the screen narrows, every panel
+graph the same size), **2**, **3** or **4**. On the HA
+built-in forms Auto keeps their stacked graphs; an explicit
+2, 3 or 4 puts those side by side too. To drag or resize
+cards yourself, open the Seneye dashboard and tap the
+**pencil icon at the top right** to enter edit mode, then
+drag cards by their handle or resize them on the grid. Once
+you edit the generated dashboard it is yours: the
+integration never overwrites it and dashboard options stop
+applying to it (delete that dashboard and the generated one
+comes back).
 
 A clearly **unused tank** — no slide and no real readings,
 only placeholder values (for example 20 degrees, pH 8 and
@@ -518,7 +522,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.27**) so a stale cached card file
+version (**Seneye cards v0.5.28**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -730,12 +734,12 @@ cards:
 Tiles is the default look; Rings/Gauges are opt-in.
 
 **Card shows Configuration error / "Custom element doesn't
-exist"?** Update to v0.5.27 or newer, restart Home Assistant,
+exist"?** Update to v0.5.28 or newer, restart Home Assistant,
 then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.27` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.28` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -837,15 +841,18 @@ More detail on the Dashboard and Graphs picks.
   readings, it never appears in Compare, and an only tank
   stays shown, marked unused.
 - **Dashboard columns** — **Auto** (default), **2**, **3**
-  or **4** (**Configure → Dashboard**): how many graph
-  cards sit side by side in the generated sections view.
-  Auto lets Home Assistant fit it to the screen with panel
-  graphs two across and every panel graph the same size;
-  on the built-in forms Auto keeps their stacked graphs and
-  only an explicit 2/3/4 puts them side by side. Dragging
-  or resizing cards in Home Assistant's editor makes the
-  dashboard yours — it is then never overwritten, and
-  deleting it brings the generated one back.
+  or **4** (**Settings → Devices & services → Seneye →
+  Configure → Dashboard**): how many graph cards sit side
+  by side in the generated sections view. Auto shows up to
+  3 across on a wide screen and fewer as it narrows, every
+  panel graph the same size; on the built-in forms Auto
+  keeps their stacked graphs and only an explicit 2/3/4
+  puts them side by side. To drag or resize cards, open
+  the Seneye dashboard, tap the pencil icon at the top
+  right for edit mode, and drag or resize on the grid.
+  Editing makes the dashboard yours — it is then never
+  overwritten, and deleting it brings the generated one
+  back.
 - **Dashboard range lines** — user-limit lines on all graphs
   (default) or none, on the built-in graphs and the Seneye
   card's in-card graph alike, NH3/NH4 warning lines
@@ -1176,17 +1183,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.27 release** — use
+import links below are pinned to the **v0.5.28 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.27%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.28%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.27/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.28/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp

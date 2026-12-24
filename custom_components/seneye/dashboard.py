@@ -144,7 +144,7 @@ CONF_DASHBOARD_COLUMNS = "dashboard_columns"
 CONF_DASHBOARD_GRAPH_STATS = "dashboard_graph_stats"
 DASHBOARD_COLUMNS_CHOICES = ("auto", "2", "3", "4")
 DASHBOARD_COLUMNS_LABELS = {
-    "auto": "Auto — Home Assistant fits it to the screen (default)",
+    "auto": "Auto — up to 3 across, fits the screen (default)",
     "2": "2 columns",
     "3": "3 columns",
     "4": "4 columns",
@@ -575,8 +575,8 @@ class DashboardSettings:
     # unused. Entities/data are never deleted either way.
     show_unused_tanks: bool = False
     # Sections-view columns: auto/2/3/4 (see
-    # _sections_view). Auto lets HA fit the view to the
-    # screen (max 4) with panel graphs two across.
+    # _sections_view). Auto caps at three graph cards
+    # across; HA fits fewer on narrower screens.
     dashboard_columns: str = "auto"
     # Graph panel/single cards carry show_stats: true.
     graph_stats: bool = False
@@ -2407,41 +2407,67 @@ def _unused_note_card(device: dict, only_tank: bool) -> dict:
     }
 
 
+def _dashboard_layout(
+    settings: DashboardSettings,
+) -> tuple[int, int]:
+    """(max_columns, graphs_across) for the columns pick.
+
+    Auto caps at three graph cards across — wide enough
+    for titles, controls and the chart — and HA fits
+    fewer on narrower screens. An explicit 2/3/4 pick is
+    honoured as stored.
+    """
+    pick = validate_dashboard_columns(
+        settings.dashboard_columns
+    )
+    if pick == "auto":
+        return 3, 3
+    return int(pick), int(pick)
+
+
 def _grid_options(
     card: dict, settings: DashboardSettings, form: str
 ) -> dict:
     """HA sections grid size for one generated card.
 
-    Card columns are on HA's 12-unit section grid.
-    Every panel graph card (hide_chip_row) gets exactly
-    the same columns and rows — Temperature included —
-    so the panel is equal-size instead of uneven
-    masonry. The top/full card is full width with auto
-    height (no rows), a normal header size, never the
-    huge first masonry column. dashboard_columns picks
-    how many graph cards sit across: auto/2 = two
-    across (HA fits the section to the screen), 3 =
-    three, 4 = four. Built-in forms keep their stacked
-    identity on auto (graph cards full width) and only
-    go multi-column on an explicit 2/3/4 pick.
+    HA sections mechanics (the v0.5.28 squeeze fix): a
+    grid section spanning N view columns has an inner
+    grid 12*N units wide, not 12. The old code spanned
+    4 with 6-unit graph cards, so HA packed eight graph
+    cards across (titles wrapping, controls stacking)
+    and the 12-unit top card took only a quarter width.
+    Every size below is therefore scaled by the span:
+    full width is 12*span units (or "full"), and a
+    panel graph is 12*span/across units, so exactly
+    `across` graphs sit side by side on a wide screen.
+    As the screen narrows HA collapses section columns
+    and the inner grid shrinks with it, so the same
+    cards reflow to fewer across, then one across on a
+    phone, never narrower than one section column.
+    Built-in forms keep stacked full-width graphs on
+    Auto; only an explicit 2/3/4 puts them side by side.
     """
-    columns_pick = validate_dashboard_columns(
+    span, across = _dashboard_layout(settings)
+    total = 12 * span
+    pick = validate_dashboard_columns(
         settings.dashboard_columns
     )
-    if columns_pick == "auto":
-        graph_columns = (
-            12
-            if form in ("seneye", "compact", "grouped")
-            else 6
-        )
+    if pick == "auto" and form in (
+        "seneye", "compact", "grouped"
+    ):
+        graph_columns = total
     else:
-        graph_columns = 12 // int(columns_pick)
+        graph_columns = total // across
     card_type = str(card.get("type") or "")
     if card_type == "custom:seneye-graph-card":
         if card.get("hide_chip_row"):
-            return {"columns": graph_columns, "rows": 5}
+            return {
+                "columns": graph_columns,
+                "rows": 5,
+                "min_columns": 6,
+            }
         # Single graph card with chips: full width.
-        return {"columns": 12, "rows": 5}
+        return {"columns": "full", "rows": 5}
     if card_type in (
         "custom:seneye-card",
         "custom:seneye-compact-card",
@@ -2449,7 +2475,7 @@ def _grid_options(
         "markdown",
         "grid",
     ):
-        return {"columns": 12}
+        return {"columns": "full"}
     if card_type in (
         "custom:seneye-readings-card",
         "custom:seneye-light-card",
@@ -2459,7 +2485,7 @@ def _grid_options(
         "tile",
         "picture",
     ):
-        return {"columns": min(graph_columns, 6)}
+        return {"columns": min(graph_columns, 6 * span)}
     if card_type in (
         "history-graph",
         "statistics-graph",
@@ -2478,22 +2504,18 @@ def _sections_view(
 ) -> dict:
     """One generated view as an HA sections view.
 
-    Sections (not masonry) so HA's dashboard editor
-    drags/resizes cards on the grid and the columns
-    pick has something to apply to: one full-width grid
-    section per tank view, max_columns from the pick
-    (auto = up to 4, HA fits it to the screen), every
-    card carrying grid_options (see _grid_options).
-    Editing the result in HA makes it the user's
-    dashboard as always: the marker hash stops matching
-    and the integration never overwrites it again.
+    One grid section spanning the whole view width
+    (column_span == max_columns; Auto caps max_columns
+    at 3), every card carrying span-scaled grid_options
+    (see _grid_options for the 12*span inner-grid rule).
+    HA's dashboard editor (pencil, top right) drags and
+    resizes cards on this grid. Editing the result in
+    HA makes it the user's dashboard as always: the
+    marker hash stops matching and the integration
+    never overwrites it again — deleting that dashboard
+    lets the generated one come back.
     """
-    columns_pick = validate_dashboard_columns(
-        settings.dashboard_columns
-    )
-    max_columns = (
-        4 if columns_pick == "auto" else int(columns_pick)
-    )
+    max_columns, _across = _dashboard_layout(settings)
     cards = []
     for card in view.get("cards") or []:
         sized = dict(card)

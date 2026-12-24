@@ -431,17 +431,17 @@ class LayoutTests(unittest.TestCase):
         config = _build([_device()])
         view = config["views"][0]
         self.assertEqual(view["type"], "sections")
-        self.assertEqual(view["max_columns"], 4)
+        self.assertEqual(view["max_columns"], 3)  # v0.5.28 Auto cap
         self.assertNotIn("cards", view)
         self.assertEqual(len(view["sections"]), 1)
         section = view["sections"][0]
         self.assertEqual(section["type"], "grid")
-        self.assertEqual(section["column_span"], 4)
+        self.assertEqual(section["column_span"], 3)
         cards = _cards(view)
         # Top card: full width, auto height, normal size.
         self.assertEqual(cards[0]["type"], "custom:seneye-card")
         self.assertEqual(
-            cards[0]["grid_options"], {"columns": 12}
+            cards[0]["grid_options"], {"columns": "full"}
         )
         panel = _panel(view)
         self.assertEqual(panel[0]["reading"], "temperature")
@@ -450,18 +450,25 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(
             {json.dumps(c["grid_options"], sort_keys=True)
              for c in panel},
-            {'{"columns": 6, "rows": 5}'},
+            # v0.5.28: section spans 3 view columns, so
+            # its inner grid is 36 units; 12-unit graphs
+            # sit exactly 3 across.
+            {'{"columns": 12, "min_columns": 6, "rows": 5}'},
         )
 
     def test_dashboard_columns_picks(self):
+        # v0.5.28 span-scaled: inner grid is
+        # 12*max_columns units, panel graph is
+        # 12*max_columns/across = 12 units in every
+        # pick, so exactly `across` sit side by side.
         expected = {
-            "auto": (4, 6),
-            "2": (2, 6),
-            "3": (3, 4),
-            "4": (4, 3),
-            3: (3, 4),
-            "bogus": (4, 6),
-            None: (4, 6),
+            "auto": (3, 12),
+            "2": (2, 12),
+            "3": (3, 12),
+            "4": (4, 12),
+            3: (3, 12),
+            "bogus": (3, 12),
+            None: (3, 12),
         }
         for pick, (max_columns, panel_columns) in (
             expected.items()
@@ -481,7 +488,8 @@ class LayoutTests(unittest.TestCase):
             for card in _panel(view):
                 self.assertEqual(
                     card["grid_options"],
-                    {"columns": panel_columns, "rows": 5},
+                    {"columns": panel_columns, "rows": 5,
+                     "min_columns": 6},
                     pick,
                 )
         validate = dashboard_mod.validate_dashboard_columns
@@ -498,8 +506,10 @@ class LayoutTests(unittest.TestCase):
             if c["type"] == "vertical-stack"
         ]
         self.assertTrue(stacks)
+        # Auto built-in: stacked full width of the
+        # 36-unit (span 3) inner grid.
         self.assertTrue(all(
-            c["grid_options"]["columns"] == 12
+            c["grid_options"]["columns"] == 36
             for c in stacks
         ))
         config = _build(
@@ -511,7 +521,7 @@ class LayoutTests(unittest.TestCase):
             if c["type"] == "vertical-stack"
         ]
         self.assertTrue(all(
-            c["grid_options"] == {"columns": 4, "rows": 6}
+            c["grid_options"] == {"columns": 12, "rows": 6}
             for c in stacks
         ))
 
@@ -524,7 +534,7 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(len(panel), 1)
         self.assertEqual(
             panel[0]["grid_options"],
-            {"columns": 12, "rows": 5},
+            {"columns": "full", "rows": 5},
         )
 
 
