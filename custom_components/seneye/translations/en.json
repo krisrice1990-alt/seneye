@@ -137,13 +137,15 @@
           "temperature_unit": "Temperature unit",
           "nh4_unit": "NH4 unit",
           "spectrum": "RAW Spectrum",
-          "dashboard_readings": "Card readings shown"
+          "dashboard_readings": "Card readings shown",
+          "debug_logger": "Debug logger"
         },
         "data_description": {
           "temperature_unit": "Unit for the temperature reading. Seneye reports Celsius; Fahrenheit converts the value.",
           "nh4_unit": "Unit for ammonium (NH4). Seneye sends ppb; pick ppm to divide by 1000 so NH4 reads 1:1 with NH3.",
           "spectrum": "Blue/green/red spectrum curve from the seneye.me website (the official API sends no colour data), titled PAR or Lux by the widget that supplied them. The curve connects Seneye's three reported B/G/R percentages only — no wavelength data is sent, so it is not a measured wavelength spectrum. On by default for tanks reporting PAR or lux (Home/Pond: lux only). This uses the website login and may break if Seneye changes the site; your other readings are never affected. Pick Off to never log in to the website.",
-          "dashboard_readings": "Tick the reading tiles the Seneye card shows, in the order you tick them (shipped-card forms only; built-in graphs follow Dashboard cards shown). Unticking hides the tile only; the sensor, its graph below the card and its out-of-limits warning stay. The spectrum curve follows the RAW Spectrum card tick in Dashboard."
+          "dashboard_readings": "Tick the reading tiles the Seneye card shows, in the order you tick them (shipped-card forms only; built-in graphs follow Dashboard cards shown). Unticking hides the tile only; the sensor, its graph below the card and its out-of-limits warning stay. The spectrum curve follows the RAW Spectrum card tick in Dashboard.",
+          "debug_logger": "Off by default. Turn on only when asked for a log: recent polls and spectrum fetches (raw Seneye answers, parsed readings, errors) are captured with credentials, emails, device ids, tank names and slide serials redacted, and included in the diagnostics download. Wait two polls with the problem happening, download diagnostics (three-dot menu on the Seneye page), attach it to the issue, then turn this off. Turning it off keeps the capture until restart/reload."
         }
       },
       "graphs": {

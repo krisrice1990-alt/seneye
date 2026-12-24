@@ -560,7 +560,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.32**) so a stale cached card file
+version (**Seneye cards v0.5.33**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -785,7 +785,7 @@ then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.32` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.33` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -1241,17 +1241,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.32 release** — use
+import links below are pinned to the **v0.5.33 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.32%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.33%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.32/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.33/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp
@@ -1387,20 +1387,37 @@ means two pollers against a rate-limited API.
 
 ## Something wrong, or testing it? Get debug logs in 1 minute
 
-1. **Settings → Devices & services → Seneye**
-2. Three-dot menu → **Enable debug logging**
-3. Wait a few minutes, or make the problem happen
-4. Same menu → **Disable debug logging** — Home Assistant offers the
-   log file for download
-5. Same menu → **Download diagnostics**
-6. Attach both files to a GitHub issue
+The integration has its own debug logger — no Home Assistant
+debug logging hunt:
 
-Your password is never written to the log, and the diagnostics file
-has your email and password removed, along with tank names and slide
-serials. It states where credentials live (the config entry). The
-diagnostics tool also lists the field names Seneye sent for each
-device, names only, so missing readings can be found.
-Check the log before posting anyway, as with any log.
+1. **Settings → Devices & services → Seneye → Configure →
+   Readings → Debug logger** — turn it **on** and save
+2. Wait two polls (about 10 minutes) with the problem
+   happening — for example lights off
+3. Back on the Seneye page, three-dot menu → **Download
+   diagnostics**
+4. Attach that file to a GitHub issue
+5. Turn **Debug logger** back **off** in Configure → Readings
+
+While on, recent polls and spectrum fetches are captured
+into diagnostics: the raw answers Seneye sent, the parsed
+readings (including raw red/green/blue percentages and when
+they were measured), and any errors. The capture is bounded
+(last 20 entries), lives in memory only, and is cleared on
+restart/reload; turning the logger off keeps it until then.
+Diagnostics also always carries the current raw B/G/R
+percentages, logger on or off.
+
+Your password is never written to the log, and the diagnostics
+file has your email and password removed, along with tokens,
+device/board ids, tank names and slide serials. It states
+where credentials live (the config entry). The diagnostics
+tool also lists the field names Seneye sent for each device,
+names only, so missing readings can be found.
+Check the file before posting anyway, as with any log.
+
+Home Assistant's own debug logging (three-dot menu →
+**Enable debug logging**) still works too if asked for it.
 
 <details>
 <summary>Manual logger setup (only if the integration will not start)</summary>

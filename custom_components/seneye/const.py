@@ -3,7 +3,7 @@
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.32"
+VERSION = "0.5.33"
 
 def entry_identity(entry: object) -> str:
     """Stable identity prefix for device/entity unique ids.
@@ -680,6 +680,26 @@ def validate_spectrum(value: object) -> str:
     if isinstance(value, bool):
         return "on" if value else "off"
     return value if value in SPECTRUM_CHOICES else DEFAULT_SPECTRUM
+
+# Built-in debug logger (v0.5.33): Configure -> Readings
+# toggle, default off. While on, recent polls/spectrum
+# fetches are captured (redacted, bounded) into the
+# diagnostics download. Applied live, never a reload, so
+# turning it off does not wipe the capture before download.
+CONF_DEBUG_LOGGER = "debug_logger"
+DEBUG_LOGGER_CHOICES = ("on", "off")
+DEFAULT_DEBUG_LOGGER = "off"
+
+
+def validate_debug_logger(value: object) -> str:
+    """Return a safe debug-logger pick from stored options."""
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    return (
+        value
+        if value in DEBUG_LOGGER_CHOICES
+        else DEFAULT_DEBUG_LOGGER
+    )
 
 # Dashboard settings (v0.4.0). Every default reproduces the
 # v0.3.9 dashboard exactly; changing one rebuilds the generated

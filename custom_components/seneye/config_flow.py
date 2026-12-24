@@ -79,6 +79,7 @@ from .const import (
     CONF_DASHBOARD_READINGS,
     CONF_GRAPH_RANGES,
     CONF_GRAPH_RANGES_CONFIRMED,
+    CONF_DEBUG_LOGGER,
     CONF_SPECTRUM,
     DASHBOARD_CARD_KEYS,
     DASHBOARD_CARD_LABELS,
@@ -155,6 +156,7 @@ from .const import (
     validate_dashboard_tank_pick,
     validate_dashboard_tile_size,
     validate_dashboard_toggle,
+    validate_debug_logger,
     validate_graph_ranges,
     validate_nh4_unit,
     validate_spectrum,
@@ -1562,6 +1564,9 @@ class SeneyeOptionsFlow(OptionsFlow):
                 CONF_SPECTRUM: validate_spectrum(
                     options.get(CONF_SPECTRUM)
                 ) == "on",
+                CONF_DEBUG_LOGGER: validate_debug_logger(
+                    options.get(CONF_DEBUG_LOGGER)
+                ) == "on",
                 CONF_DASHBOARD_READINGS: list(
                     validate_dashboard_readings(
                         options.get(CONF_DASHBOARD_READINGS)
@@ -1572,6 +1577,7 @@ class SeneyeOptionsFlow(OptionsFlow):
                 CONF_TEMPERATURE_UNIT: TEMPERATURE_UNITS,
                 CONF_NH4_UNIT: NH4_UNITS,
                 CONF_SPECTRUM: "bool",
+                CONF_DEBUG_LOGGER: "bool",
                 CONF_DASHBOARD_READINGS: (
                     "list", DASHBOARD_READING_KEYS
                 ),
@@ -1588,6 +1594,9 @@ class SeneyeOptionsFlow(OptionsFlow):
                 ),
                 CONF_SPECTRUM: validate_spectrum(
                     user_input.get(CONF_SPECTRUM)
+                ),
+                CONF_DEBUG_LOGGER: validate_debug_logger(
+                    user_input.get(CONF_DEBUG_LOGGER)
                 ),
                 CONF_DASHBOARD_READINGS: list(
                     validate_dashboard_readings(
@@ -1616,6 +1625,12 @@ class SeneyeOptionsFlow(OptionsFlow):
                     CONF_SPECTRUM,
                     default=validate_spectrum(
                         options.get(CONF_SPECTRUM)
+                    ) == "on",
+                ): BooleanSelector(),
+                vol.Required(
+                    CONF_DEBUG_LOGGER,
+                    default=validate_debug_logger(
+                        options.get(CONF_DEBUG_LOGGER)
                     ) == "on",
                 ): BooleanSelector(),
                 vol.Required(

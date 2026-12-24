@@ -136,6 +136,11 @@ def build_diagnostics_payload(
             snapshot.get("spectrum", {}), email, password
         ),
         "devices": _scrub_any(snapshot.get("devices"), email, password),
+        # Built-in debug logger capture (already redacted at
+        # capture time; scrubbed again here as a second line).
+        "debug_logger": _scrub_any(
+            snapshot.get("debug_logger", {}), email, password
+        ),
         # TEMPORARY (2026-12-21): remove once readings are proven.
         "debug_temporary": _scrub_any(
             snapshot.get("debug_temporary", {}), email, password

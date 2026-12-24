@@ -6,9 +6,10 @@ the primary list did not report (see api.py). Readings only
 change every 30 minutes on the device and the API is
 rate-limited, so the default poll is 5 minutes.
 
-Debugging: enable debug logging (Settings -> Devices & services ->
-Seneye -> three-dot menu -> Enable debug logging) and every poll
-logs one summary line. The account email and password never appear
+Debugging: Configure -> Readings -> Debug logger captures
+recent polls (redacted) into the diagnostics download; HA's
+own debug logging also works and every poll logs one summary
+line. The account email and password never appear
 in any log line or in the stored error text; errors are scrubbed in
 api.py before they get here, and scrubbed again here as a second
 line of defence.
@@ -37,6 +38,7 @@ from .api import (
     SlideActivation,
     scrub_secrets,
 )
+from .debug_logger import DebugLogger
 from .ranges import seed_range_tweaks
 from .const import (
     CONF_EMAIL,
@@ -101,6 +103,50 @@ def _device_snapshot(device: SeneyeDevice) -> dict[str, Any]:
 
 
 
+def _spectrum_snapshot(reading: Any) -> dict[str, Any]:
+    """Current raw B/G/R for diagnostics, logger on or off.
+
+    Values exactly as Seneye reported them (percent), with
+    the widget they rode in on and when they were measured:
+    the lights-off 100% red/green question is answered from
+    diagnostics alone, no debug capture needed.
+    """
+    lux = getattr(reading, "lux_reading", None)
+    return {
+        "source": getattr(reading, "source", None),
+        "red_percent": getattr(reading, "red", None),
+        "green_percent": getattr(reading, "green", None),
+        "blue_percent": getattr(reading, "blue", None),
+        "source_value": getattr(reading, "source_value", None),
+        "measured_at": (
+            reading.measured_at.isoformat()
+            if getattr(reading, "measured_at", None) is not None
+            else None
+        ),
+        "fetched_at": (
+            reading.fetched_at.isoformat()
+            if getattr(reading, "fetched_at", None) is not None
+            else None
+        ),
+        "values_unchanged_since": (
+            reading.values_unchanged_since.isoformat()
+            if getattr(reading, "values_unchanged_since", None)
+            is not None
+            else None
+        ),
+        "kelvin_colour": getattr(reading, "kelvin_colour", None),
+        "kelvin_measured_at": (
+            reading.kelvin_measured_at.isoformat()
+            if getattr(reading, "kelvin_measured_at", None)
+            is not None
+            else None
+        ),
+        "lux_reading": (
+            _spectrum_snapshot(lux) if lux is not None else None
+        ),
+    }
+
+
 class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
     """Poll all Seneye devices on one cloud account."""
 
@@ -113,6 +159,7 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         *,
         spectrum_enabled: bool = False,
         web_client: SeneyeWebClient | None = None,
+        debug_logger_enabled: bool = False,
     ) -> None:
         super().__init__(
             hass,
@@ -174,6 +221,13 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         # keep polling with the old password forever. Held
         # in memory only, like the clients' own copies.
         self.data_snapshot: dict[str, Any] = dict(entry.data)
+        # Built-in debug logger (Configure -> Readings).
+        self.debug_logger = DebugLogger(
+            entry.data.get(CONF_EMAIL),
+            entry.data.get(CONF_PASSWORD),
+            enabled=debug_logger_enabled,
+        )
+        self.apply_debug_logger(debug_logger_enabled)
 
     @property
     def consecutive_failures(self) -> int:
@@ -185,6 +239,36 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             self.entry.data.get(CONF_EMAIL),
             self.entry.data.get(CONF_PASSWORD),
         )
+
+    def apply_debug_logger(self, enabled: bool) -> None:
+        """Apply the Configure toggle live, no reload.
+
+        Capture flags on both clients plus the integration
+        logger at debug while on. Turning off keeps the
+        captured entries for the diagnostics download.
+        """
+        self.debug_logger.set_enabled(enabled)
+        self.client.debug_capture_enabled = bool(enabled)
+        if self.web_client is not None:
+            self.web_client.debug_capture_enabled = bool(enabled)
+        logging.getLogger("custom_components.seneye").setLevel(
+            logging.DEBUG if enabled else logging.NOTSET
+        )
+        if enabled:
+            # Spectrum normally fetches every 30 minutes;
+            # make the next poll fetch it so a two-poll
+            # capture includes the raw board/widget answers.
+            self._spectrum_next_attempt = None
+            if self.data:
+                self._maybe_schedule_spectrum(self.data)
+
+    def _record_debug(self, entry: dict[str, Any]) -> None:
+        try:
+            self.debug_logger.record(entry)
+        except Exception:  # capture must never break polling
+            _LOGGER.debug(
+                "Seneye debug capture skipped", exc_info=True
+            )
 
     def debug_snapshot(self) -> dict[str, Any]:
         """Plain-data snapshot for diagnostics. No credentials, ever."""
@@ -245,7 +329,14 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                     else None
                 ),
                 "last_error": self.spectrum_last_error,
+                # Current raw B/G/R per tank (no ids/names),
+                # always present, debug logger on or off.
+                "current": [
+                    _spectrum_snapshot(reading)
+                    for reading in self.spectrum.values()
+                ],
             },
+            "debug_logger": self.debug_logger.snapshot(),
             "devices": [
                 _device_snapshot(device)
                 for device in (self.data or {}).values()
@@ -277,6 +368,17 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             self.update_interval = timedelta(minutes=backoff)
             self.last_error_type = type(err).__name__
             self.last_error = self._scrub(str(err))
+            self._record_debug({
+                "type": "poll_error",
+                "attempted_at": self.last_attempt_time.isoformat(),
+                "endpoint": self.client.endpoint,
+                "auth_method": self.client.auth_method,
+                "error_type": self.last_error_type,
+                "error": self.last_error,
+                "raw_payloads": list(
+                    getattr(self.client, "debug_payloads", [])
+                ),
+            })
             self._start_reauth("API")
             raise ConfigEntryAuthFailed(self.last_error) from None
         except SeneyeError as err:
@@ -289,6 +391,17 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             self.update_interval = timedelta(minutes=backoff)
             self.last_error_type = type(err).__name__
             self.last_error = self._scrub(str(err))
+            self._record_debug({
+                "type": "poll_error",
+                "attempted_at": self.last_attempt_time.isoformat(),
+                "endpoint": self.client.endpoint,
+                "auth_method": self.client.auth_method,
+                "error_type": self.last_error_type,
+                "error": self.last_error,
+                "raw_payloads": list(
+                    getattr(self.client, "debug_payloads", [])
+                ),
+            })
             _LOGGER.debug(
                 "Seneye poll failed (%s: %s); %d failure(s) in a row, "
                 "next try in %.0f min",
@@ -318,6 +431,23 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             self._base_interval_minutes,
         )
         result = {device.device_id: device for device in devices}
+        self._record_debug({
+            "type": "poll",
+            "attempted_at": self.last_attempt_time.isoformat(),
+            "endpoint": self.client.endpoint,
+            "auth_method": self.client.auth_method,
+            "connection_method": self.client.connection_method,
+            "raw_payloads": list(
+                getattr(self.client, "debug_payloads", [])
+            ),
+            "devices": [
+                _device_snapshot(device) for device in devices
+            ],
+            "spectrum_current": [
+                _spectrum_snapshot(reading)
+                for reading in self.spectrum.values()
+            ],
+        })
         self._reauth_started = False
         self._cleanup_removed_devices(result)
         self._maybe_schedule_spectrum(result)
@@ -555,6 +685,20 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                 self.spectrum_last_error,
                 backoff.total_seconds() / 60,
             )
+            self._record_debug({
+                "type": "spectrum_error",
+                "error": self.spectrum_last_error,
+                "boards_found": self.spectrum_boards,
+                "raw_payloads": list(
+                    getattr(
+                        self.web_client, "debug_payloads", []
+                    )
+                ) if self.web_client is not None else [],
+                "devices": [
+                    _device_snapshot(device)
+                    for device in (self.data or {}).values()
+                ],
+            })
             self._notify_listeners()
             return
         self._spectrum_failures = 0
@@ -611,6 +755,23 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         _LOGGER.debug(
             "Seneye spectrum ok: %d tank(s)", len(spectrum)
         )
+        self._record_debug({
+            "type": "spectrum",
+            "fetched_at": self.spectrum_last_success.isoformat(),
+            "boards_found": self.spectrum_boards,
+            "unassigned_tanks": self.spectrum_unassigned,
+            "raw_payloads": list(
+                getattr(self.web_client, "debug_payloads", [])
+            ) if self.web_client is not None else [],
+            "spectrum_current": [
+                _spectrum_snapshot(reading)
+                for reading in spectrum.values()
+            ],
+            "devices": [
+                _device_snapshot(device)
+                for device in (self.data or {}).values()
+            ],
+        })
         self._notify_listeners()
 
     def spectrum_status(self, device_id: str) -> str:

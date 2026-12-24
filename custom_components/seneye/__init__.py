@@ -25,6 +25,7 @@ from homeassistant.helpers.storage import Store
 
 from .api import SeneyeClient
 from .const import (
+    CONF_DEBUG_LOGGER,
     CONF_EMAIL,
     CONF_PASSWORD,
     CONF_SPECTRUM,
@@ -33,6 +34,7 @@ from .const import (
     REQUEST_TIMEOUT,
     entry_identity,
     parse_device_identifier,
+    validate_debug_logger,
     validate_poll_interval,
     validate_spectrum,
     validate_temperature_unit,
@@ -154,6 +156,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         poll_minutes,
         spectrum_enabled=spectrum_enabled,
         web_client=web_client,
+        debug_logger_enabled=(
+            validate_debug_logger(
+                entry.options.get(CONF_DEBUG_LOGGER)
+            ) == "on"
+        ),
     )
 
     # Partial-setup cleanup: any failure below closes the
@@ -256,6 +263,14 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
             if previous.get(key) != current.get(key)
         }
         coordinator.options_snapshot = current
+    if coordinator is not None and CONF_DEBUG_LOGGER in changed:
+        # Debug logger applies live, never a reload: a
+        # reload would wipe the capture before download.
+        coordinator.apply_debug_logger(
+            validate_debug_logger(
+                current.get(CONF_DEBUG_LOGGER)
+            ) == "on"
+        )
     if coordinator is not None and isinstance(previous, dict):
         if not data_changed and not (
             changed & _RELOAD_OPTION_KEYS

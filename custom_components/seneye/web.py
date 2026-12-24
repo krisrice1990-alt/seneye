@@ -1136,6 +1136,11 @@ class SeneyeWebClient:
         # Counts only (no names/ids): diagnostics for a
         # spectrum that could not be matched to a tank.
         self.last_assignment: dict[str, int] = {}
+        # Built-in debug logger capture: raw board/widget
+        # payloads of the current spectrum fetch, only
+        # while capture is on; redacted by the logger.
+        self.debug_capture_enabled = False
+        self.debug_payloads: list[dict[str, Any]] = []
 
     def _scrub(self, text: str) -> str:
         return scrub_secrets(text, self._email, self._password)
@@ -1412,6 +1417,12 @@ class SeneyeWebClient:
             raise SeneyeWebError(
                 "seneye.me board answer was not JSON"
             ) from None
+        if self.debug_capture_enabled:
+            self.debug_payloads.append({
+                "kind": "board_init",
+                "status": status,
+                "payload": payload,
+            })
         board = _Board(board_id=board_id or "", name=name)
         board.widgets = parse_board_widgets(payload)
         board.identity_ids, board.identity_names = _board_identity(
@@ -1444,11 +1455,18 @@ class SeneyeWebClient:
                 f"seneye.me widget request failed (HTTP {status})"
             )
         try:
-            return json.loads(body)
+            payload = json.loads(body)
         except ValueError:
             raise SeneyeWebError(
                 "seneye.me widget answer was not JSON"
             ) from None
+        if self.debug_capture_enabled:
+            self.debug_payloads.append({
+                "kind": f"widget_{widget.kind or 'unknown'}",
+                "status": status,
+                "payload": payload,
+            })
+        return payload
 
     async def _async_fetch_boards(
         self,
@@ -1542,6 +1560,8 @@ class SeneyeWebClient:
         is attempted if the session has expired; never more.
         """
         async with self._lock:
+            if self.debug_capture_enabled:
+                self.debug_payloads = []
             try:
                 return await self._async_fetch_once(devices)
             except SeneyeWebAuthError:

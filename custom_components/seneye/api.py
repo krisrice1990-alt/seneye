@@ -1398,6 +1398,13 @@ class SeneyeClient:
         # of the last payload Seneye sent, field names only, no
         # values. Remove once owner testing proves readings.
         self.debug_shape: dict[str, Any] = {}
+        # Built-in debug logger capture (coordinator-owned
+        # toggle): raw payloads of the current fetch, only
+        # collected while capture is on, redacted by the
+        # logger before storage. Never credentials: request
+        # headers/params are not captured, only answers.
+        self.debug_capture_enabled = False
+        self.debug_payloads: list[dict[str, Any]] = []
 
     @property
     def endpoint(self) -> str | None:
@@ -1496,6 +1503,13 @@ class SeneyeClient:
             ) as response:
                 status = response.status
                 if status != 200:
+                    if self.debug_capture_enabled:
+                        self.debug_payloads.append({
+                            "endpoint": endpoint,
+                            "auth_method": method,
+                            "status": status,
+                            "payload": None,
+                        })
                     return status, None
                 try:
                     payload = await self._async_read_json(response)
@@ -1503,6 +1517,14 @@ class SeneyeClient:
                     raise
                 except Exception:
                     payload = None
+                if self.debug_capture_enabled:
+                    self.debug_payloads.append({
+                        "endpoint": endpoint,
+                        "auth_method": method,
+                        "status": status,
+                        "per_device": device_id is not None,
+                        "payload": payload,
+                    })
                 return status, payload
         except SeneyeInvalidResponseError:
             raise
@@ -1535,6 +1557,8 @@ class SeneyeClient:
         ID, subject to the supplemental cooldowns. Fields still
         missing after that stay None (unknown), never invented.
         """
+        if self.debug_capture_enabled:
+            self.debug_payloads = []
         if self._cooldown_active(self._auth_blocked_until):
             # Same credentials were just rejected on every
             # route: answer from the backoff, no network.

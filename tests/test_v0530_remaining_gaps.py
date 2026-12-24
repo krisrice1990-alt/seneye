@@ -256,9 +256,9 @@ class RemainingGapTests(unittest.TestCase):
         manifest = json.loads(
             (ROOT / "custom_components" / "seneye"
              / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.5.32")
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.32"', self.js)
-        self.assertIn("Seneye cards v0.5.32", README)
+        self.assertEqual(manifest["version"], "0.5.33")
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.33"', self.js)
+        self.assertIn("Seneye cards v0.5.33", README)
 
 
 if __name__ == "__main__":

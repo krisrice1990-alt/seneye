@@ -330,16 +330,16 @@ class DashboardBarsTests(unittest.TestCase):
             (ROOT / "custom_components" / "seneye"
              / "manifest.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(manifest["version"], "0.5.32")
+        self.assertEqual(manifest["version"], "0.5.33")
         const = (
             ROOT / "custom_components" / "seneye" / "const.py"
         ).read_text(encoding="utf-8")
-        self.assertIn('VERSION = "0.5.32"', const)
+        self.assertIn('VERSION = "0.5.33"', const)
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.32"',
+            'SENEYE_CARD_VERSION = "0.5.33"',
             CARD_JS.read_text(encoding="utf-8"),
         )
-        self.assertIn("Seneye cards v0.5.32", README)
+        self.assertIn("Seneye cards v0.5.33", README)
         self.assertIn("spectrum_style: bars", README)
 
 
