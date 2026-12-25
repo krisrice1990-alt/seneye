@@ -1,4 +1,4 @@
-"""v0.5.37 oxygen graph drawing (simulated, no HA).
+"""v0.5.38 oxygen graph drawing (simulated, no HA).
 
 Reporter: dissolved oxygen only ever reports 7.8/7.7 ppm;
 Home Assistant zooms in and draws square steps, while the
@@ -212,9 +212,9 @@ class O2GraphTests(unittest.TestCase):
         manifest = json.loads(
             (ROOT / "custom_components" / "seneye"
              / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.5.37")
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.37"', self.js)
-        self.assertIn("Seneye cards v0.5.37", README)
+        self.assertEqual(manifest["version"], "0.5.38")
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.38"', self.js)
+        self.assertIn("Seneye cards v0.5.38", README)
         self.assertIn("square steps", README)
 
 

@@ -228,7 +228,7 @@ class CardFixTests(unittest.TestCase):
     def test_two_line_header_warning_colours(self):
         good = self.out["headerGood"]
         self.assertIn(
-            '<span class="graph-now-title">Temperature:</span>',
+            '<span class="graph-now-title">Temperature: <button',
             good,
         )
         self.assertIn(
@@ -265,7 +265,7 @@ class CardFixTests(unittest.TestCase):
         self.assertIn("width:61%", bars)
         self.assertIn("84%", bars)
         # Disclaimer parity kept on bars.
-        self.assertIn("spectrum-info", bars)
+        self.assertIn("graph-info-btn", bars)
 
 
 def _device():
@@ -330,16 +330,16 @@ class DashboardBarsTests(unittest.TestCase):
             (ROOT / "custom_components" / "seneye"
              / "manifest.json").read_text(encoding="utf-8")
         )
-        self.assertEqual(manifest["version"], "0.5.37")
+        self.assertEqual(manifest["version"], "0.5.38")
         const = (
             ROOT / "custom_components" / "seneye" / "const.py"
         ).read_text(encoding="utf-8")
-        self.assertIn('VERSION = "0.5.37"', const)
+        self.assertIn('VERSION = "0.5.38"', const)
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.37"',
+            'SENEYE_CARD_VERSION = "0.5.38"',
             CARD_JS.read_text(encoding="utf-8"),
         )
-        self.assertIn("Seneye cards v0.5.37", README)
+        self.assertIn("Seneye cards v0.5.38", README)
         self.assertIn("spectrum_style: bars", README)
 
 

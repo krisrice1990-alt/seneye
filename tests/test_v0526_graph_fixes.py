@@ -343,7 +343,7 @@ class GraphFixTests(unittest.TestCase):
         self.assertEqual(rgb.count('class="rgb-shade"'), 3)
 
     def test_duplicate_timestamps_collapse(self):
-        # v0.5.37 square steps repeat an x at each jump, so
+        # v0.5.38 square steps repeat an x at each jump, so
         # collapse now means x never goes backwards and
         # every segment is horizontal or vertical.
         for line in _lines(self.out["duplicate"]):
@@ -401,18 +401,17 @@ class GraphFixTests(unittest.TestCase):
 
     # 3. RAW RGB disclaimer parity.
     def test_rgb_disclaimer_matches_raw(self):
-        def disclaimer(html):
-            match = re.search(
-                r'class="spectrum-info"[^>]*title="([^"]+)"',
-                html)
-            return match.group(1) if match else None
-        rgb = disclaimer(self.out["rgb"])
-        raw = disclaimer(self.out["raw"])
-        self.assertIsNotNone(rgb)
-        self.assertEqual(rgb, raw)
-        self.assertIn("Seneye reports only B/G/R %", rgb)
+        # v0.5.38: no mouseover title; both graphs carry a
+        # tap info button opening the modal, and the RAW
+        # caption stays visible under the curve.
+        self.assertIn('data-graph-info="rgb"', self.out["rgb"])
+        self.assertIn('data-graph-info="raw"', self.out["raw"])
+        self.assertNotIn('class="spectrum-info"', self.out["rgb"])
+        self.assertIn("Seneye reports only B/G/R %",
+                      self.out["raw"])
         self.assertIn(
-            "not a measured wavelength spectrum", rgb)
+            "not a measured wavelength spectrum",
+            self.out["raw"])
 
     # 4. Spectrum note wraps inside the card.
     def test_spectrum_note_wraps(self):

@@ -31,7 +31,7 @@ class Multigraph(unittest.TestCase):
     def test_raw_spectrum_and_rgb_graph(self):
         self.assertIn("RAW Spectrum (PAR)", JS)
         self.assertIn("RAW Spectrum (Lux)", JS)
-        self.assertIn('class="spectrum-info"', JS)
+        self.assertIn('class="graph-info-btn"', JS)
         self.assertIn("rgbHistorySvg", JS)
         self.assertIn('"RAW RGB"', JS)
         self.assertIn("_chipLabel", JS)

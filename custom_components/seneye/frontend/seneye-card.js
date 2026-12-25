@@ -371,7 +371,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.37";
+const SENEYE_CARD_VERSION = "0.5.38";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -767,7 +767,14 @@ const I18N = {
     loading: "Loading graph…",
     no_history: "No history in this range yet.",
     history_error: "History could not be loaded.",
-    more_info: "More info", connected: "Connected",
+    more_info: "More info", graph_info: "Graph info",
+    measured: "Measured", calculated: "Calculated by Seneye",
+    reported: "Reported by Seneye",
+    recommended_ranges: "Recommended ranges",
+    tropical: "Tropical", marine: "Marine",
+    no_recommended_range: "No recommended range set",
+    current_value: "Current", close: "Close",
+    connected: "Connected",
     disconnected: "Disconnected", out_of_water: "Out of water",
     wrong_slide: "Wrong slide", slide_expired: "Slide expired",
     stale_readings: "Stale readings", unavailable: "unavailable",
@@ -1037,13 +1044,59 @@ function seneyeRgbValue(channel, text) {
   return `<span class="rgb-value" ` +
     `data-rgb-value="${channel}">${text}</span>`;
 }
-// The little "i" disclaimer beside a RAW title, shared by
-// the RAW Spectrum curve and the RAW RGB header so both
-// carry the same spectrum disclaimer.
+// Graph info (v0.5.38, reporter ask): every graph gets
+// the little "i" button the RAW graph had, and tapping it
+// opens a modal instead of a mouseover title (tablets).
+// Measured/calculated is honest per reading: temperature,
+// pH and light are measured; NH3/NH4/O2 are calculated by
+// Seneye; lux/PAR/Kelvin/RGB are Seneye-reported light
+// values. Ranges mirror RANGE_PRESET_VALUES in const.py
+// exactly (Marine = Reef preset, Tropical = Freshwater
+// preset; the integration sets no Pond preset, so Pond
+// says so instead of inventing numbers). Canonical units.
+const SENEYE_READING_INFO = {
+  temperature: { kind: "measured", unit: "°C",
+    marine: [24, 27], tropical: [23, 26] },
+  ph: { kind: "measured", unit: "pH",
+    marine: [7.8, 8.5], tropical: [6.5, 7.5] },
+  nh3: { kind: "calculated", unit: "ppm",
+    marine: [null, 0.02], tropical: [null, 0.02] },
+  nh4: { kind: "calculated", unit: "ppm",
+    marine: [null, 0.25], tropical: [null, 0.25] },
+  o2: { kind: "calculated", unit: "ppm",
+    marine: [6.5, null], tropical: [6, null] },
+  light: { kind: "measured", unit: "%" },
+  lux: { kind: "reported", unit: "lx",
+    marine: [1200, 3000], tropical: [1000, 4000] },
+  par: { kind: "reported", unit: "µmol/s·m²",
+    marine: [30, 50], tropical: [20, 60] },
+  kelvin: { kind: "reported", unit: "K",
+    marine: [5000, 7500], tropical: [4500, 6500] },
+  rgb: { kind: "reported", unit: "%" },
+  raw: { kind: "reported", unit: "%" },
+};
+function seneyeGraphInfoButton(key, label) {
+  return ` <button type="button" class="graph-info-btn" ` +
+    `data-graph-info="${esc(key)}" ` +
+    `aria-label="${esc(label || "Graph info")}">i</button>`;
+}
 function seneyeSpectrumInfo(disclaimer) {
-  return disclaimer
-    ? ` <span class="spectrum-info" tabindex="0" role="note" title="${esc(disclaimer)}" aria-label="${esc(disclaimer)}">i</span>`
-    : "";
+  // Kept name for existing callers; now a real button
+  // opening the RAW graph info modal, no mouseover title.
+  return disclaimer ? seneyeGraphInfoButton("raw") : "";
+}
+// Nearest reported point to a timestamp (historic hover):
+// null gaps never count, ties take the earlier point.
+function seneyeNearestPoint(points, t) {
+  let best = null;
+  for (const point of points || []) {
+    if (!point || point[1] === null ||
+        !Number.isFinite(point[0]) ||
+        !Number.isFinite(point[1])) continue;
+    if (!best || Math.abs(point[0] - t) <
+        Math.abs(best[0] - t)) best = point;
+  }
+  return best;
 }
 
 function spectrumCaption(rgb) {
@@ -1215,7 +1268,7 @@ function spectrumCurveSvg(rgb, title, note, labels, disclaimer,
       <defs><linearGradient id="seneye-spectrum-gradient" x1="${left}" y1="0" x2="${w - right}" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#7e57c2"/><stop offset="0.167" stop-color="#42a5f5"/><stop offset="0.433" stop-color="#66bb6a"/><stop offset="0.6" stop-color="#fdd835"/><stop offset="0.867" stop-color="#ef5350"/><stop offset="1" stop-color="#b71c1c"/></linearGradient></defs>
       ${grid}${curve}${anchors}${marks}
     </svg>
-    ${note ? `<p class="spectrum-note">${esc(note)}</p>` : ""}
+    ${[note, disclaimer].filter(Boolean).length ? `<p class="spectrum-note">${esc([note, disclaimer].filter(Boolean).join(" · "))}</p>` : ""}
     </figure>`;
 }
 // YAML config normalisation: hand-written YAML shapes are
@@ -1707,7 +1760,7 @@ function historySvg(points, min, max, accent,
   };
   const last = numeric[numeric.length - 1];
   const timeLabel = (t) => seneyeAxisLabel(t, t0, t1);
-  return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="history graph">
+  return `<svg class="history-graph" data-history-svg="reading" data-t0="${t0}" data-t1="${t1}" data-y0="${y0}" data-y1="${y1}" data-left="${left}" data-pw="${pw}" data-top="${top}" data-ph="${ph}" viewBox="0 0 ${w} ${h}" role="img" aria-label="history graph">
     <defs><linearGradient id="seneye-history-gradient" x1="0" y1="${py(y0).toFixed(1)}" x2="0" y2="${py(y1).toFixed(1)}" gradientUnits="userSpaceOnUse">${gradientStops}</linearGradient></defs>
     ${grid}
     ${rangeLine(min, "min")}${rangeLine(warning, "warning")}${rangeLine(max, "max")}
@@ -1718,6 +1771,7 @@ function historySvg(points, min, max, accent,
     <text x="${left}" y="${h - 8}" class="tick">${esc(timeLabel(t0))}</text>
     <text x="${left + pw / 2}" y="${h - 8}" class="tick" text-anchor="middle">${esc(timeLabel(t0 + (t1 - t0) / 2))}</text>
     <text x="${w - right}" y="${h - 8}" class="tick" text-anchor="end">${esc(timeLabel(t1))}</text>
+    <g class="history-hover" hidden><line class="history-hover-line" y1="${top}" y2="${top + ph}"/><circle class="history-hover-dot" r="6"/><text class="history-hover-text" text-anchor="middle"></text></g>
   </svg>`;
 }
 function rgbHistorySvg(series, windowStart, windowEnd) {
@@ -1783,11 +1837,12 @@ function rgbHistorySvg(series, windowStart, windowEnd) {
   ).join("");
   const timeLabel = (t) =>
     seneyeAxisLabel(t, windowStart, windowEnd);
-  return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="RAW RGB history graph">
+  return `<svg class="history-graph" data-history-svg="rgb" data-t0="${windowStart}" data-t1="${windowEnd}" data-y0="${lo}" data-y1="${hi}" data-left="${left}" data-pw="${pw}" data-top="${top}" data-ph="${ph}" viewBox="0 0 ${w} ${h}" role="img" aria-label="RAW RGB history graph">
     ${legend}${grid}${paths}
     <text x="${left}" y="${h - 8}" class="tick">${esc(timeLabel(windowStart))}</text>
     <text x="${left + pw / 2}" y="${h - 8}" class="tick" text-anchor="middle">${esc(timeLabel(windowStart + (windowEnd - windowStart) / 2))}</text>
     <text x="${w - right}" y="${h - 8}" class="tick" text-anchor="end">${esc(timeLabel(windowEnd))}</text>
+    <g class="history-hover" hidden><line class="history-hover-line" y1="${top}" y2="${top + ph}"/><circle class="history-hover-dot" r="6"/><text class="history-hover-text" text-anchor="middle"></text></g>
   </svg>`;
 }
 class SeneyeBaseCard extends HTMLElement {
@@ -2686,7 +2741,7 @@ class SeneyeBaseCard extends HTMLElement {
         (channel) => cleared.has(`${prefix}${channel}`));
       if (prefix !== "light_" || allCleared) return "";
       const title = this._spectrumTitle([]);
-      return `<figure class="spectrum-curve"><figcaption>${hideTitle ? "" : esc(title)}</figcaption>
+      return `<figure class="spectrum-curve"><figcaption>${hideTitle ? "" : esc(title)}${seneyeGraphInfoButton("raw", this._t("graph_info"))}</figcaption>
              <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))} — spectrum entities are not set up for this tank yet. Check RAW Spectrum is on in Configure → Readings and the spectrum sensors on the device page; diagnostics show why.</p>
              </figure>`;
     }
@@ -2717,7 +2772,7 @@ class SeneyeBaseCard extends HTMLElement {
       const reason = states
         .map((state) => state?.attributes?.spectrum_status)
         .find((value) => value && value !== "ok");
-      return `<figure class="spectrum-curve"><figcaption>${hideTitle ? "" : esc(title)}</figcaption>
+      return `<figure class="spectrum-curve"><figcaption>${hideTitle ? "" : esc(title)}${seneyeGraphInfoButton("raw", this._t("graph_info"))}</figcaption>
              <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}${reason ? ` — ${esc(reason)}` : ""}</p>
              </figure>`;
     }
@@ -3367,6 +3422,201 @@ class SeneyeBaseCard extends HTMLElement {
     return "";
   }
 
+  // Graph info modal (v0.5.38): tap the i on any graph.
+  // Historic hover/touch (v0.5.38, reporter ask): moving
+  // over or touching a history graph shows the nearest
+  // reported point (marker + value/time) and the graph
+  // header reading changes to that point in time; leaving
+  // restores the current reading. Pointer events cover
+  // mouse and touch; no re-render while scrubbing.
+  _bindHistoryHover() {
+    const key = this._historyKey;
+    if (!key || key === "raw") return;
+    this.shadowRoot.querySelectorAll("[data-history-svg]")
+      .forEach((svg) => {
+        const marker = svg.querySelector(".history-hover");
+        const line = svg.querySelector(".history-hover-line");
+        const dot = svg.querySelector(".history-hover-dot");
+        const text = svg.querySelector(".history-hover-text");
+        const header = this.shadowRoot
+          .querySelector(".graph-now-value");
+        const headValue = this.shadowRoot
+          .querySelector("[data-history-value]");
+        const savedHeader = header ? header.innerHTML : null;
+        const savedHead = headValue
+          ? headValue.innerHTML : null;
+        const num = (name) => Number(svg.dataset[name]);
+        const restore = () => {
+          if (marker) marker.hidden = true;
+          if (header && savedHeader !== null) {
+            header.innerHTML = savedHeader;
+          }
+          if (headValue && savedHead !== null) {
+            headValue.innerHTML = savedHead;
+          }
+        };
+        const show = (event) => {
+          const rect = svg.getBoundingClientRect?.();
+          if (!rect || !rect.width) return;
+          const viewW = 640;
+          const x = (event.clientX - rect.left) /
+            rect.width * viewW;
+          const left = num("left"), pw = num("pw");
+          const t0 = num("t0"), t1 = num("t1");
+          const t = t0 + Math.min(1, Math.max(0,
+            (x - left) / pw)) * (t1 - t0);
+          let point = null;
+          let label = "";
+          if (key === "rgb") {
+            const series = this._history?.series || {};
+            const parts = [];
+            for (const channel of ["red", "green", "blue"]) {
+              const p = seneyeNearestPoint(series[channel], t);
+              if (p) {
+                parts.push(`${channel[0].toUpperCase()} ${seneyeFormatGraphValue(p[1])}%`);
+                if (!point || Math.abs(p[0] - t) <
+                    Math.abs(point[0] - t)) point = p;
+              }
+            }
+            if (!point) return;
+            label = parts.join(" · ");
+          } else {
+            point = seneyeNearestPoint(
+              this._history?.points, t);
+            if (!point) return;
+            const unit = this._state(key)?.unit || "";
+            label = `${seneyeFormatGraphValue(point[1])}` +
+              (unit ? ` ${unit}` : "");
+          }
+          const px = left + (point[0] - t0) /
+            Math.max(1, t1 - t0) * pw;
+          const y0 = num("y0"), y1 = num("y1");
+          const top = num("top"), ph = num("ph");
+          const py = top + (y1 - point[1]) /
+            Math.max(1e-9, y1 - y0) * ph;
+          if (marker) marker.hidden = false;
+          line?.setAttribute("x1", px.toFixed(1));
+          line?.setAttribute("x2", px.toFixed(1));
+          dot?.setAttribute("cx", px.toFixed(1));
+          dot?.setAttribute("cy", py.toFixed(1));
+          if (text) {
+            text.setAttribute("x",
+              Math.min(600, Math.max(70, px)).toFixed(1));
+            text.setAttribute("y",
+              Math.max(14, py - 12).toFixed(1));
+            text.textContent =
+              `${label} · ${seneyeAxisLabel(point[0], t0, t1)}`;
+          }
+          const shown = `${esc(label)} <small>${esc(seneyeAxisLabel(point[0], t0, t1))}</small>`;
+          if (header) header.innerHTML = shown;
+          if (headValue) headValue.innerHTML = shown;
+        };
+        svg.addEventListener("pointermove", show);
+        svg.addEventListener("pointerdown", show);
+        svg.addEventListener("pointerleave", restore);
+        svg.addEventListener("pointercancel", restore);
+        svg.addEventListener("pointerup", (e) => {
+          if (e.pointerType === "touch") restore();
+        });
+      });
+  }
+
+  _graphInfoRangeText(key, range) {
+    if (!range) return this._t("no_recommended_range");
+    const info = SENEYE_READING_INFO[key] || {};
+    let [lo, hi] = range;
+    let unit = info.unit || "";
+    // Show ranges in the unit the reading displays in.
+    const shownUnit = this._state(key)?.unit || "";
+    if (key === "temperature" && shownUnit === "°F") {
+      lo = lo === null ? null : lo * 9 / 5 + 32;
+      hi = hi === null ? null : hi * 9 / 5 + 32;
+      unit = "°F";
+    }
+    if (key === "nh4" && shownUnit === "ppb") {
+      lo = lo === null ? null : lo * 1000;
+      hi = hi === null ? null : hi * 1000;
+      unit = "ppb";
+    }
+    const fmt = (v) => seneyeFormatGraphValue(v)
+      .replace(/\.0$/, "");
+    const text = lo !== null && hi !== null
+      ? `${fmt(lo)}–${fmt(hi)}`
+      : hi !== null ? `≤ ${fmt(hi)}` : `≥ ${fmt(lo)}`;
+    return unit ? `${text} ${unit}` : text;
+  }
+
+  _graphInfoModal() {
+    const key = this._graphInfoKey;
+    if (!key) return "";
+    const info = SENEYE_READING_INFO[key] || {};
+    const kindText = info.kind === "measured"
+      ? this._t("measured")
+      : info.kind === "calculated"
+        ? this._t("calculated")
+        : info.kind === "reported"
+          ? this._t("reported")
+          : this._t("reported");
+    let current = "";
+    if (key === "rgb") current = this._rgbNowText();
+    else if (key === "raw") {
+      current = this._rawNowText();
+    } else {
+      const state = this._state(key);
+      current = state && state.value !== null
+        ? `${state.raw}${state.unit ? ` ${state.unit}` : ""}`
+        : (this._missingReason(key) || "no data");
+    }
+    const note = (key === "rgb" || key === "raw")
+      ? `<p class="graph-info-note">${esc(spectrumCaption(this._rgbValues()))}</p>`
+      : key === "kelvin"
+        ? `<p class="graph-info-note">0 means darkness (lights off), not a measured colour temperature.</p>`
+        : "";
+    const rows = [["tropical", info.tropical],
+      ["pond", null], ["marine", info.marine]]
+      .map(([name, range]) =>
+        `<div class="graph-info-row"><span>${esc(this._t(name))}</span><strong>${esc(this._graphInfoRangeText(key, range))}</strong></div>`)
+      .join("");
+    return `<div class="graph-info-backdrop" data-graph-info-backdrop>
+      <div class="graph-info-modal" role="dialog" aria-modal="true" aria-label="${esc(this._title(key))} ${esc(this._t("graph_info"))}" tabindex="-1">
+        <div class="graph-info-head"><h3>${esc(this._title(key))}</h3>
+        <button type="button" class="graph-info-close" data-graph-info-close aria-label="${esc(this._t("close"))}">✕</button></div>
+        <p class="graph-info-kind">${esc(kindText)}</p>
+        <p class="graph-info-current">${esc(this._t("current_value"))}: <strong>${esc(current)}</strong></p>
+        ${note}
+        <h4>${esc(this._t("recommended_ranges"))}</h4>
+        ${rows}
+      </div></div>`;
+  }
+
+  _rgbValues() {
+    const prefix = this._rgbPrefix();
+    const values = {};
+    for (const channel of ["red", "green", "blue"]) {
+      const state = prefix
+        ? this._state(`${prefix}${channel}`) : null;
+      values[channel] = state && state.value !== null
+        ? state.value : null;
+    }
+    return values;
+  }
+
+  _rgbNowText() {
+    const values = this._rgbValues();
+    return ["red", "green", "blue"].map((c) =>
+      `${c[0].toUpperCase()} ${values[c] === null ? "no data" : `${values[c]}%`}`)
+      .join(" · ");
+  }
+
+  _rawNowText() {
+    const { prefix } = this._spectrumPrefix();
+    return ["blue", "green", "red"].map((channel) => {
+      const state = prefix
+        ? this._state(`${prefix}${channel}`) : null;
+      return `${channel[0].toUpperCase()} ${state && state.value !== null ? `${state.raw}%` : "no data"}`;
+    }).join(" · ");
+  }
+
   _historyPanel() {
     const key = this._historyKey;
     if (!key) return "";
@@ -3422,8 +3672,14 @@ class SeneyeBaseCard extends HTMLElement {
         })()
       : "";
     const hours = this._historyHours || 24;
+    const headState = key !== "rgb" ? this._state(key) : null;
+    const headValue = key === "rgb"
+      ? esc(this._rgbNowText())
+      : headState && headState.value !== null
+        ? `${esc(headState.raw)}${headState.unit ? ` ${esc(headState.unit)}` : ""}`
+        : "";
     return `<div class="history">
-      <div class="history-head"><span class="range-picker" role="group" aria-label="Graph range">
+      <div class="history-head"><span class="history-head-title">${esc(this._title(key))}${seneyeGraphInfoButton(key, this._t("graph_info"))} <span class="history-head-value" data-history-value>${headValue}</span></span><span class="range-picker" role="group" aria-label="Graph range">
           <button class="action range ${hours === 24 ? "active" : ""}" data-history-hours="24" aria-pressed="${hours === 24}">24h</button>
           <button class="action range ${hours === 168 ? "active" : ""}" data-history-hours="168" aria-pressed="${hours === 168}">7d</button>
         </span>
@@ -4585,7 +4841,7 @@ class SeneyeBaseCard extends HTMLElement {
     // carries it in its figcaption; the RGB history graph
     // has no figcaption, so it sits in this header).
     const rgbHeader = seneyeRgbDots(["red", "green", "blue"]) +
-      rgbNow + seneyeSpectrumInfo(spectrumCaption(rgbValues));
+      rgbNow + seneyeGraphInfoButton("rgb", this._t("graph_info"));
     const rawHeader = seneyeRgbDots(["blue", "green", "red"]) +
       this._rawNow();
     // Two-line graph header on every graph card (reporter
@@ -4620,7 +4876,7 @@ class SeneyeBaseCard extends HTMLElement {
     const graphNow = kind === "graph" && !graphKey
       ? `<div class="graph-now graph-missing" data-graph-key=""><span class="graph-now-title">${esc(this._t("all_graph_hidden"))}</span><span class="graph-now-value unknown">—</span></div>`
       : kind === "graph" && graphKey
-      ? `<div class="graph-now" data-graph-key="${graphKey}"><span class="graph-now-title">${esc(this._title(graphKey))}:</span><span class="graph-now-value ${graphValueClass}">${graphKey === "rgb"
+      ? `<div class="graph-now" data-graph-key="${graphKey}"><span class="graph-now-title">${esc(this._title(graphKey))}:${seneyeGraphInfoButton(graphKey, this._t("graph_info"))}</span><span class="graph-now-value ${graphValueClass}">${graphKey === "rgb"
           ? rgbHeader
           : graphKey === "raw"
           ? rawHeader
@@ -4885,7 +5141,24 @@ class SeneyeBaseCard extends HTMLElement {
         overflow-wrap: anywhere; line-height: 1.45; }
       .spectrum-empty { margin: 8px 0 4px; }
       .spectrum-note { margin: 2px 0 4px; font-size: 12px; }
-      .spectrum-info { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 6px; border: 1px solid currentColor; border-radius: 50%; font-size: 11px; font-style: italic; font-weight: 700; opacity: .75; vertical-align: middle; cursor: help; }
+      .spectrum-info, .graph-info-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; min-width: 22px; margin-left: 6px; padding: 0; border: 1px solid currentColor; border-radius: 50%; background: transparent; color: inherit; font-size: 12px; font-style: italic; font-weight: 700; opacity: .8; vertical-align: middle; cursor: pointer; }
+      .graph-info-btn:focus-visible, .graph-info-close:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+      .history-head-title { font-weight: 750; display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+      .history-head-value { font-weight: 800; }
+      .history-head-value small, .graph-now-value small { font-size: .8rem; opacity: .75; }
+      svg.history-graph { touch-action: pan-y; cursor: crosshair; }
+      .history-hover-line { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 4; }
+      .history-hover-dot { fill: var(--accent); stroke: #fff; stroke-width: 2; }
+      .history-hover-text { fill: currentColor; font-size: 14px; font-weight: 750; paint-order: stroke; stroke: rgba(0,0,0,.45); stroke-width: 3px; }
+      .graph-info-backdrop { position: fixed; inset: 0; z-index: 999; display: flex; align-items: center; justify-content: center; padding: 18px; box-sizing: border-box; background: rgba(0,0,0,.55); }
+      .graph-info-modal { width: min(420px, 100%); max-height: 90vh; overflow: auto; box-sizing: border-box; border-radius: 18px; padding: 18px; background: var(--ha-card-background, var(--card-background-color, #161b26)); color: var(--primary-text-color, #e8edf5); border: 1px solid var(--seneye-line-strong); box-shadow: 0 18px 50px rgba(0,0,0,.45); }
+      .graph-info-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      .graph-info-head h3 { margin: 0; font-size: 1.25rem; }
+      .graph-info-close { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--seneye-line-strong); background: transparent; color: inherit; font-size: 1rem; cursor: pointer; }
+      .graph-info-kind { font-weight: 800; color: var(--accent); margin: 10px 0 4px; }
+      .graph-info-current, .graph-info-note { margin: 4px 0; line-height: 1.45; }
+      .graph-info-modal h4 { margin: 16px 0 6px; }
+      .graph-info-row { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--seneye-line); }
       .spectrum-graphs { display: grid; gap: 12px; margin-top: 10px;
         grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); }
       figure.spectrum-curve { margin: 0; padding: 10px 8px 2px; border-radius: 16px;
@@ -5077,6 +5350,7 @@ class SeneyeBaseCard extends HTMLElement {
       ${problemPills}
       ${this._buttons()}
       ${lastFooter}
+      ${this._graphInfoModal()}
     </div>`;
 
     // Tap a tile (or strip item): its 24h graph opens in-card.
@@ -5117,6 +5391,33 @@ class SeneyeBaseCard extends HTMLElement {
           detail: { entityId: more.dataset.moreInfo },
         }));
       }));
+    // Graph info modal: tap i on any graph (tablet
+    // friendly), close button / backdrop / Escape.
+    this.shadowRoot.querySelectorAll("[data-graph-info]")
+      .forEach((btn) => btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this._graphInfoKey = btn.dataset.graphInfo;
+        this._render();
+        this.shadowRoot.querySelector(".graph-info-modal")
+          ?.focus?.();
+      }));
+    const closeInfo = () => {
+      this._graphInfoKey = null;
+      this._render();
+    };
+    this.shadowRoot.querySelectorAll("[data-graph-info-close]")
+      .forEach((btn) => btn.addEventListener("click", closeInfo));
+    const backdrop = this.shadowRoot
+      .querySelector("[data-graph-info-backdrop]");
+    if (backdrop) {
+      backdrop.addEventListener("click", (e) => {
+        if (e.target === backdrop) closeInfo();
+      });
+      backdrop.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") closeInfo();
+      });
+    }
+    this._bindHistoryHover();
     this.shadowRoot.querySelectorAll("[data-heater-mode]")
       .forEach((btn) => btn.addEventListener("click", () =>
         this._heaterSetMode(btn.dataset.heaterMode)));

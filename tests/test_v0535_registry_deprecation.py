@@ -1,4 +1,4 @@
-"""v0.5.37 device/entity registry deprecation warning fix."""
+"""v0.5.38 device/entity registry deprecation warning fix."""
 
 import pathlib
 import types
@@ -120,18 +120,18 @@ class RegistryDeprecationTests(unittest.TestCase):
         self.assertIn("device_registry_entries(", coord)
 
     def test_version_pins(self):
-        self.assertEqual(const.VERSION, "0.5.37")
+        self.assertEqual(const.VERSION, "0.5.38")
         self.assertIn(
-            '"version": "0.5.37"',
+            '"version": "0.5.38"',
             (SRC / "manifest.json").read_text(),
         )
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.37"',
+            'SENEYE_CARD_VERSION = "0.5.38"',
             (SRC / "frontend" / "seneye-card.js").read_text(),
         )
         readme = (ROOT / "README.md").read_text()
-        self.assertIn("Seneye cards v0.5.37", readme)
-        self.assertIn("seneye/v0.5.37/blueprints", readme)
+        self.assertIn("Seneye cards v0.5.38", readme)
+        self.assertIn("seneye/v0.5.38/blueprints", readme)
 
 
 if __name__ == "__main__":
