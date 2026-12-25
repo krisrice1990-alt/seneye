@@ -200,6 +200,14 @@ Good to know:
   Kelvin graph runs along the bottom overnight, its
   Min/Avg/Max stats describe the lit readings only, and
   0 is never coloured or warned as below your limit.
+- **History graphs draw square steps** — each reported
+  value holds flat until the next report, then jumps
+  straight to it, like Home Assistant's own graph.
+  Readings such as oxygen (reported in 0.1 steps) no
+  longer slope through values Seneye never reported.
+  The axis fits the readings first; a limit far from
+  the readings draws as a dashed line on the graph edge
+  labelled below/above instead of squashing the graph.
 - **Zero tanks / last tank removed:** a login-proven account
   with no tanks yet is accepted and keeps retrying until a
   tank appears (a wrong password still fails as a login
@@ -560,7 +568,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.36**) so a stale cached card file
+version (**Seneye cards v0.5.37**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -785,7 +793,7 @@ then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.36` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.37` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -1241,17 +1249,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.36 release** — use
+import links below are pinned to the **v0.5.37 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.36%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.37%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.36/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.37/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp

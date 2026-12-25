@@ -371,7 +371,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.36";
+const SENEYE_CARD_VERSION = "0.5.37";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -1525,6 +1525,26 @@ function seneyeFormatGraphValue(v) {
     : Math.abs(v) >= 10 ? v.toFixed(1)
     : v.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
 }
+// Step-after path for a history segment: hold each
+// reported value flat until the next reported point, then
+// jump straight to it. Seneye readings are sampled and
+// held between polls — oxygen only ever reports 7.8/7.7,
+// lux/PAR/Kelvin/RGB are whole numbers, the rest are
+// quantized too — so a diagonal between points invents
+// in-between values that were never reported and turned
+// oxygen steps into sloped notches (v0.5.37). This is
+// how Home Assistant draws the same series.
+function seneyeStepPath(seg, px, py) {
+  let d = `M${px(seg[0][0]).toFixed(1)} ` +
+    `${py(seg[0][1]).toFixed(1)}`;
+  for (let i = 1; i < seg.length; i++) {
+    d += ` L${px(seg[i][0]).toFixed(1)} ` +
+      `${py(seg[i - 1][1]).toFixed(1)}` +
+      ` L${px(seg[i][0]).toFixed(1)} ` +
+      `${py(seg[i][1]).toFixed(1)}`;
+  }
+  return d;
+}
 function historySvg(points, min, max, accent,
     confirmed = true, windowStart = null, windowEnd = null,
     warning = null) {
@@ -1539,12 +1559,34 @@ function historySvg(points, min, max, accent,
   const pw = w - left - right, ph = h - top - bottom;
   const numeric = points.filter((point) => point[1] !== null);
   const values = numeric.map((point) => point[1]);
-  const lo = Math.min(...values,
-    ...(min !== null ? [min] : []),
-    ...(warning !== null ? [warning] : []));
-  const hi = Math.max(...values, ...(max !== null ? [max] : []));
+  // Axis fits the data first (v0.5.37, reporter O2 graph):
+  // forcing a far-away limit into the scale squashed a
+  // 7.7-7.8 ppm oxygen series into a 5.8-8.0 axis, so its
+  // 0.1 steps drew as shallow notches while Home Assistant
+  // zoomed in and showed square steps. A limit joins the
+  // axis only when it lies within twice the data span of
+  // the data; a farther limit draws as a dashed edge line
+  // labelled below/above the graph instead (rangeLine),
+  // so it is still shown, just not at the cost of hiding
+  // the readings. A near-flat series gets a minimum span
+  // of 1% of its level so tiny noise is not a cliff.
+  const dataLo = Math.min(...values);
+  const dataHi = Math.max(...values);
+  const mid = (dataLo + dataHi) / 2;
+  const effSpan = Math.max(dataHi - dataLo,
+    Math.abs(mid) * 0.01, 1e-9);
+  const reach = effSpan * 2;
+  let lo = mid - effSpan / 2, hi = mid + effSpan / 2;
+  for (const limit of [min, warning]) {
+    if (limit !== null && limit >= dataLo - reach) {
+      lo = Math.min(lo, limit);
+    }
+  }
+  if (max !== null && max <= dataHi + reach) {
+    hi = Math.max(hi, max);
+  }
   const span = hi - lo || 1;
-  const pad = span * 0.12;
+  const pad = span * 0.08;
   const y0 = lo - pad, y1 = hi + pad;
   const t1 = windowEnd ?? points[points.length - 1][0];
   const t0 = windowStart ?? (t1 - 86400000);
@@ -1569,6 +1611,23 @@ function historySvg(points, min, max, accent,
     const loLim = confirmed ? min : null;
     const hiLim = confirmed ? max : null;
     const warnLim = confirmed ? warning : null;
+    // Whole axis on one side of a limit (far limit kept
+    // off the axis, v0.5.37): solid judging colour, never
+    // a gradient implying the limit is just off-screen.
+    if (loLim !== null && y1 <= loLim) {
+      return [[0, "#1e90ff"], [1, "#1e90ff"]];
+    }
+    if (hiLim !== null && y0 >= hiLim) {
+      return [[0, "#e53935"], [1, "#e53935"]];
+    }
+    if (loLim === null && warnLim === null &&
+        hiLim !== null && y1 <= hiLim) {
+      return [[0, "#43a047"], [1, "#66bb6a"]];
+    }
+    if (warnLim !== null && hiLim !== null &&
+        y1 <= warnLim) {
+      return [[0, "#43a047"], [1, "#66bb6a"]];
+    }
     if (warnLim !== null && hiLim !== null) {
       return [[0, "#43a047"], [offsetOf(warnLim), "#fb8c00"],
         [offsetOf((warnLim + hiLim) / 2), "#f57c00"],
@@ -1596,9 +1655,7 @@ function historySvg(points, min, max, accent,
     if (seg.length === 1) {
       return `<circle class="history-isolated" cx="${px(seg[0][0]).toFixed(1)}" cy="${py(seg[0][1]).toFixed(1)}" r="5" fill="url(#seneye-history-gradient)"/>`;
     }
-    const line = seg.map(([t, v], i) =>
-      `${i ? "L" : "M"}${px(t).toFixed(1)} ${py(v).toFixed(1)}`
-    ).join(" ");
+    const line = seneyeStepPath(seg, px, py);
     // Shade only a segment wide enough to read as an area:
     // closing a near-vertical sliver to the baseline drew
     // as a solid vertical bar (reporter screenshot).
@@ -1636,10 +1693,17 @@ function historySvg(points, min, max, accent,
       ? (confirmed ? "Your warning" : "Unconfirmed warning")
       : (confirmed
         ? `Your limit ${label}` : `Unconfirmed limit ${label}`);
-    return `<line x1="${left}" y1="${py(v)}" x2="${w - right}" y2="${py(v)}"
+    // Far limit kept off the axis (v0.5.37): dashed line
+    // on the nearer edge, labelled which way it lies, so
+    // the limit is still shown without squashing the data.
+    const off = v < y0 ? "below" : v > y1 ? "above" : null;
+    const lineY = off === "below" ? top + ph
+      : off === "above" ? top : py(v);
+    const labelY = off === "above" ? lineY + 16 : lineY - 5;
+    return `<line x1="${left}" y1="${lineY}" x2="${w - right}" y2="${lineY}"
        stroke="${stroke}" stroke-width="2" stroke-dasharray="7 5"/>
-     <text x="${left + 6}" y="${py(v) - 5}" fill="${text}" font-size="13"
-       font-weight="700" text-anchor="start">${name} ${v}</text>`;
+     <text x="${left + 6}" y="${labelY}" fill="${text}" font-size="13"
+       font-weight="700" text-anchor="start">${name} ${v}${off ? ` (${off} graph)` : ""}</text>`;
   };
   const last = numeric[numeric.length - 1];
   const timeLabel = (t) => seneyeAxisLabel(t, t0, t1);
@@ -1691,9 +1755,7 @@ function rgbHistorySvg(series, windowStart, windowEnd) {
         `<circle class="rgb-point" cx="${px(t).toFixed(1)}" cy="${py(v).toFixed(1)}" ` +
         `r="3.5" fill="${colour}"/>`).join("");
       if (seg.length === 1) return dots;
-      const line = seg.map(([t, v], i) =>
-        `${i ? "L" : "M"}${px(t).toFixed(1)} ${py(v).toFixed(1)}`
-      ).join(" ");
+      const line = seneyeStepPath(seg, px, py);
       // No shade on a near-vertical sliver: closing it to
       // the baseline drew as a solid vertical bar.
       const wide = px(seg[seg.length - 1][0]) - px(seg[0][0]) >= 12;

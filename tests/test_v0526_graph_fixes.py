@@ -343,9 +343,18 @@ class GraphFixTests(unittest.TestCase):
         self.assertEqual(rgb.count('class="rgb-shade"'), 3)
 
     def test_duplicate_timestamps_collapse(self):
+        # v0.5.37 square steps repeat an x at each jump, so
+        # collapse now means x never goes backwards and
+        # every segment is horizontal or vertical.
         for line in _lines(self.out["duplicate"]):
             _, xs = _x_span(line)
-            self.assertEqual(len(xs), len(set(xs)))
+            self.assertEqual(xs, sorted(xs))
+            points = [
+                (float(x), float(y)) for x, y in
+                re.findall(r"[ML]([\d.]+) ([\d.]+)", line)
+            ]
+            for (x1, y1), (x2, y2) in zip(points, points[1:]):
+                self.assertTrue(x1 == x2 or y1 == y2)
 
     def test_rgb_gap_breaks_per_channel(self):
         # Silent stretches step-hold per channel: one line
