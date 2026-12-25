@@ -123,6 +123,9 @@ from .const import (
     validate_nh4_unit,
     validate_spectrum,
     validate_temperature_unit,
+    call_in_loop_threadsafe,
+    loop_defer_needed,
+    schedule_background_task,
 )
 from .ranges import range_value, to_display
 
@@ -3786,13 +3789,18 @@ def async_schedule_dashboard_sync(hass, entry, coordinator) -> None:
     it logs and returns instead of touching sensor setup.
     """
     try:
+        # Listener/task registration is loop-only; hop over
+        # when reached from another thread.
+        if loop_defer_needed(hass):
+            call_in_loop_threadsafe(
+                hass, async_schedule_dashboard_sync,
+                hass, entry, coordinator,
+            )
+            return
         # Lovelace may load after this entry: do not give up
         # here. The sync itself reports not-ready and the
         # retry loop below keeps trying (capped) until it
         # lands or the entry unloads.
-        create_task = getattr(hass, "async_create_task", None)
-        if create_task is None:
-            return
         existing = getattr(
             coordinator, "_dashboard_sync_state", None
         )
@@ -3807,6 +3815,8 @@ def async_schedule_dashboard_sync(hass, entry, coordinator) -> None:
             "signature": _device_signature(coordinator, hass, entry),
             "task": None,
             "pending": False,
+            "scheduled": False,
+            "cancelled": False,
         }
         coordinator._dashboard_sync_state = state
 
@@ -3837,13 +3847,35 @@ def async_schedule_dashboard_sync(hass, entry, coordinator) -> None:
 
         def _start() -> None:
             state["pending"] = True
+            state["cancelled"] = False
             task = state["task"]
-            if task is None or task.done():
-                state["task"] = create_task(_run())
+            if state["scheduled"] or (
+                task is not None and not task.done()
+            ):
+                return
+            state["scheduled"] = True
+
+            def _created(new_task) -> None:
+                state["scheduled"] = False
+                state["task"] = new_task
+                if state["cancelled"] and not new_task.done():
+                    new_task.cancel()
+
+            try:
+                schedule_background_task(
+                    hass, _run, on_created=_created,
+                    entry=entry, name="seneye dashboard sync",
+                )
+            except Exception:
+                state["scheduled"] = False
+                raise
 
         state["start"] = _start
 
         def _check_signature() -> None:
+            if loop_defer_needed(hass):
+                call_in_loop_threadsafe(hass, _check_signature)
+                return
             signature = _device_signature(coordinator, hass, entry)
             if signature != state["signature"]:
                 state["signature"] = signature
@@ -3865,6 +3897,7 @@ def async_schedule_dashboard_sync(hass, entry, coordinator) -> None:
                 entry.async_on_unload(unsubscribe)
 
         def _cancel() -> None:
+            state["cancelled"] = True
             task = state["task"]
             if task is not None and not task.done():
                 task.cancel()

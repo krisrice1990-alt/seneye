@@ -1,9 +1,92 @@
 """Constants for the Seneye integration."""
 
+import asyncio
+
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.35"
+VERSION = "0.5.36"
+def in_event_loop(hass: object) -> bool:
+    """True when called from HA's event-loop thread."""
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    loop = getattr(hass, "loop", None)
+    return loop is None or running is loop
+
+
+def loop_defer_needed(hass: object) -> bool:
+    """True off-loop when a real HA loop exists to hop to.
+
+    With no loop at all (test fakes) there is no HA frame
+    warning to avoid, so callers run directly as before.
+    """
+    return (
+        getattr(hass, "loop", None) is not None
+        and not in_event_loop(hass)
+    )
+
+
+def call_in_loop_threadsafe(hass: object, func, *args) -> bool:
+    """Run func in the event loop; True if it ran/deferred.
+
+    HA frame helpers warn when loop-only APIs (task creation,
+    listener registration, reauth) are called from another
+    thread. Anything that can be reached off-loop hops over
+    with call_soon_threadsafe instead of calling directly.
+    """
+    if in_event_loop(hass):
+        func(*args)
+        return True
+    loop = getattr(hass, "loop", None)
+    if loop is None:
+        func(*args)
+        return True
+    loop.call_soon_threadsafe(func, *args)
+    return True
+
+
+def schedule_background_task(
+    hass: object, coro_factory, on_created=None,
+    entry: object = None, name: str = "seneye",
+):
+    """Create a background task on the loop, from any thread.
+
+    ``hass.async_create_task`` must only be called in the
+    event-loop thread (HA warns otherwise); off-loop callers
+    defer creation with call_soon_threadsafe. The coroutine
+    is built by ``coro_factory`` inside the loop, so nothing
+    is created (or leaked) in the wrong thread. Returns the
+    task when created immediately, else None -- ``on_created``
+    receives it either way. Entry background tasks are used
+    when available so unload cancels them.
+    """
+    def _create():
+        coro = coro_factory()
+        background = getattr(
+            entry, "async_create_background_task", None
+        )
+        if callable(background):
+            task = background(hass, coro, name)
+        else:
+            creator = getattr(hass, "async_create_task", None)
+            if callable(creator):
+                task = creator(coro)
+            else:
+                task = asyncio.ensure_future(coro)
+        if on_created is not None:
+            on_created(task)
+        return task
+
+    if in_event_loop(hass):
+        return _create()
+    loop = getattr(hass, "loop", None)
+    if loop is None:
+        return _create()
+    loop.call_soon_threadsafe(_create)
+    return None
+
 
 def entry_identity(entry: object) -> str:
     """Stable identity prefix for device/entity unique ids.

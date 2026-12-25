@@ -48,6 +48,9 @@ from .const import (
     device_owner_entry_ids,
     device_registry_entries,
     parse_device_identifier,
+    call_in_loop_threadsafe,
+    loop_defer_needed,
+    schedule_background_task,
 )
 from .web import (
     SeneyeWebAuthError,
@@ -208,6 +211,7 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         self._spectrum_failures = 0
         self._spectrum_next_attempt: datetime | None = None
         self._spectrum_task: asyncio.Task | None = None
+        self._spectrum_scheduled = False
         self._closed = False
         self._reauth_started = False
         # Missing-tank tracking: device_id -> consecutive
@@ -457,6 +461,11 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
 
     def _start_reauth(self, reason: str) -> None:
         """Ask HA for a reauth flow once until a poll succeeds."""
+        if loop_defer_needed(self.hass):
+            call_in_loop_threadsafe(
+                self.hass, self._start_reauth, reason
+            )
+            return
         if self._reauth_started:
             return
         self._reauth_started = True
@@ -609,8 +618,9 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             if not self.spectrum_enabled or self.web_client is None:
                 self.spectrum = {}
                 return
-            if self._spectrum_task is not None and not (
-                self._spectrum_task.done()
+            if self._spectrum_scheduled or (
+                self._spectrum_task is not None
+                and not self._spectrum_task.done()
             ):
                 return
             now = datetime.now(timezone.utc)
@@ -633,12 +643,27 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             ]
             if not eligible:
                 return
-            create_task = getattr(self.hass, "async_create_task", None)
-            if create_task is None:
-                create_task = asyncio.ensure_future
-            self._spectrum_task = create_task(
-                self._async_update_spectrum(eligible)
-            )
+            # Task creation is loop-only in HA; this can be
+            # reached off-loop (options/debug toggle), so hop.
+            self._spectrum_scheduled = True
+
+            def _created(task) -> None:
+                self._spectrum_scheduled = False
+                self._spectrum_task = task
+                if self._closed and not task.done():
+                    task.cancel()
+
+            try:
+                schedule_background_task(
+                    self.hass,
+                    lambda: self._async_update_spectrum(eligible),
+                    on_created=_created,
+                    entry=self.entry,
+                    name="seneye spectrum",
+                )
+            except Exception:
+                self._spectrum_scheduled = False
+                raise
         except Exception:  # spectrum must never break core polling
             _LOGGER.warning(
                 "Seneye spectrum scheduling failed; readings "
@@ -822,6 +847,7 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         if self._closed:
             return
         self._closed = True
+        self._spectrum_scheduled = False
         task, self._spectrum_task = self._spectrum_task, None
         if task is not None and not task.done():
             task.cancel()
