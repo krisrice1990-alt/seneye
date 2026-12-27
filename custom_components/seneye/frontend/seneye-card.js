@@ -371,7 +371,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.41";
+const SENEYE_CARD_VERSION = "0.5.42";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -1888,7 +1888,7 @@ class SeneyeBaseCard extends HTMLElement {
 
   getCardSize() {
     return { full: 8, readings: 4, light: 6, status: 4,
-      compact: 2, graph: 5 }[this.kind] || 8;
+      compact: 2, graph: 7 }[this.kind] || 8;
   }
 
   getGridOptions() {
@@ -4453,6 +4453,7 @@ class SeneyeBaseCard extends HTMLElement {
           `${alarmText ? ` ${esc(alarmText)}` : ""}">
         <span class="heater-title">${esc(title)}</span>
         <span class="heater-state">${esc(shown)}</span>
+        <span class="heater-detail">${esc(entityId)}</span>
         ${alarmSpan}
       </button>`;
     }
@@ -4928,6 +4929,7 @@ class SeneyeBaseCard extends HTMLElement {
     <style>
       :host { display: block; --accent: ${accent}; }
       .card {
+        box-sizing: border-box; max-width: 100%;
         --seneye-card-border:
           var(--divider-color, rgba(127,127,127,.25));
         --seneye-line: rgba(127,127,127,.3);
@@ -5142,7 +5144,7 @@ class SeneyeBaseCard extends HTMLElement {
       .tile-title { font-size: .82rem; opacity: .78; font-weight: 650; }
       .section { margin-top: 20px; font-size: .82rem; font-weight: 800;
         letter-spacing: .12em; text-transform: uppercase; opacity: .68; }
-      .history { min-height: 180px; margin-top: 16px; padding: 14px; border-radius: 16px;
+      .history { box-sizing: border-box; max-width: 100%; min-height: 180px; margin-top: 16px; padding: 14px; border-radius: 16px;
         border: 1px solid var(--accent); background: rgba(127,127,127,.07); }
       .history-head { display: flex; justify-content: space-between;
         align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -5210,7 +5212,7 @@ class SeneyeBaseCard extends HTMLElement {
         border-radius: inherit; }
       .spectrum-bar-value { flex: 0 0 4.5rem; text-align: right;
         font-weight: 750; }
-      svg { width: 100%; height: auto; display: block; }
+      svg { width: 100%; max-width: 100%; height: auto; display: block; }
       svg .grid { stroke: rgba(127,127,127,.35); stroke-width: 1; }
       svg .tick { fill: #c3cad6; font-size: 13px; }
       .slide { margin-top: 18px; }

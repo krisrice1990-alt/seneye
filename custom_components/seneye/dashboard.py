@@ -2498,6 +2498,11 @@ def _grid_options(
     phone, never narrower than one section column.
     Built-in forms keep stacked full-width graphs on
     Auto; only an explicit 2/3/4 puts them side by side.
+    No fixed "rows" anywhere (v0.5.42): a graph card's
+    real height (heading + controls + stats + chart)
+    exceeds five HA grid rows, and a fixed row count
+    made the next row of cards overlap the graph.
+    Omitting rows lets HA size each card to its content.
     """
     span, across = _dashboard_layout(settings)
     total = 12 * span
@@ -2515,11 +2520,10 @@ def _grid_options(
         if card.get("hide_chip_row"):
             return {
                 "columns": graph_columns,
-                "rows": 5,
                 "min_columns": 6,
             }
         # Single graph card with chips: full width.
-        return {"columns": "full", "rows": 5}
+        return {"columns": "full"}
     if card_type in (
         "custom:seneye-card",
         "custom:seneye-compact-card",
@@ -2543,11 +2547,11 @@ def _grid_options(
         "statistics-graph",
         "picture-entity",
     ):
-        return {"columns": graph_columns, "rows": 5}
+        return {"columns": graph_columns}
     if card_type == "vertical-stack":
         # Reading stack (tile over graph) or the
         # big-spectrum stack: graph-sized, equal widths.
-        return {"columns": graph_columns, "rows": 6}
+        return {"columns": graph_columns}
     return {"columns": graph_columns}
 
 

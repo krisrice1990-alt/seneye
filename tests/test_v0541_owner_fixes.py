@@ -146,10 +146,10 @@ class OwnerFixesTests(unittest.TestCase):
             "seneyeGraphInfoButton(graphKey,", JS)
 
     def test_version(self):
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.41"', JS)
-        self.assertIn('VERSION = "0.5.41"', CONST)
-        self.assertIn('"version": "0.5.41"', MANIFEST)
-        self.assertIn("Seneye cards v0.5.41", README)
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.42"', JS)
+        self.assertIn('VERSION = "0.5.42"', CONST)
+        self.assertIn('"version": "0.5.42"', MANIFEST)
+        self.assertIn("Seneye cards v0.5.42", README)
 
 
 if __name__ == "__main__":

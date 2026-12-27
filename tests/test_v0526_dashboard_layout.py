@@ -453,7 +453,9 @@ class LayoutTests(unittest.TestCase):
             # v0.5.28: section spans 3 view columns, so
             # its inner grid is 36 units; 12-unit graphs
             # sit exactly 3 across.
-            {'{"columns": 12, "min_columns": 6, "rows": 5}'},
+            # v0.5.42: no fixed rows — fixed height made
+            # the next card row overlap the graph.
+            {'{"columns": 12, "min_columns": 6}'},
         )
 
     def test_dashboard_columns_picks(self):
@@ -488,7 +490,7 @@ class LayoutTests(unittest.TestCase):
             for card in _panel(view):
                 self.assertEqual(
                     card["grid_options"],
-                    {"columns": panel_columns, "rows": 5,
+                    {"columns": panel_columns,
                      "min_columns": 6},
                     pick,
                 )
@@ -521,7 +523,7 @@ class LayoutTests(unittest.TestCase):
             if c["type"] == "vertical-stack"
         ]
         self.assertTrue(all(
-            c["grid_options"] == {"columns": 12, "rows": 6}
+            c["grid_options"] == {"columns": 12}
             for c in stacks
         ))
 
@@ -534,7 +536,7 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(len(panel), 1)
         self.assertEqual(
             panel[0]["grid_options"],
-            {"columns": "full", "rows": 5},
+            {"columns": "full"},
         )
 
 
