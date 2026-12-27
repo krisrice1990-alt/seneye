@@ -140,9 +140,9 @@ class GraphInfoTests(unittest.TestCase):
 
     def test_measured_calculated_honest(self):
         info = self.out["info"]
-        for key in ("temperature", "ph", "light"):
+        for key in ("temperature", "ph", "light", "nh3"):
             self.assertEqual(info[key]["kind"], "measured", key)
-        for key in ("nh3", "nh4", "o2"):
+        for key in ("nh4", "o2"):
             self.assertEqual(info[key]["kind"], "calculated", key)
         for key in ("lux", "par", "kelvin", "rgb", "raw"):
             self.assertEqual(info[key]["kind"], "reported", key)
@@ -173,7 +173,8 @@ class GraphInfoTests(unittest.TestCase):
         self.assertIn("No recommended range set", temp)
         self.assertIn("data-graph-info-close", temp)
         nh3 = self.out["nh3Modal"]
-        self.assertIn("Calculated by Seneye", nh3)
+        self.assertIn("Measured", nh3)
+        self.assertNotIn("Calculated by Seneye", nh3)
         self.assertIn("≤ 0.02 ppm", nh3)
         rgb = self.out["rgbModal"]
         self.assertIn("Reported by Seneye", rgb)
@@ -187,7 +188,6 @@ class GraphInfoTests(unittest.TestCase):
         # Every graph surface carries the button.
         for marker in ('seneyeGraphInfoButton(key,',
                        'seneyeGraphInfoButton(graphKey,',
-                       'seneyeGraphInfoButton("rgb",',
                        'seneyeGraphInfoButton("raw",'):
             self.assertIn(marker, JS)
         self.assertIn("data-graph-info-backdrop", JS)
@@ -208,8 +208,8 @@ class GraphInfoTests(unittest.TestCase):
             self.assertIn(marker, JS)
 
     def test_version(self):
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.40"', JS)
-        self.assertIn('VERSION = "0.5.40"', CONST)
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.41"', JS)
+        self.assertIn('VERSION = "0.5.41"', CONST)
 
 
 if __name__ == "__main__":

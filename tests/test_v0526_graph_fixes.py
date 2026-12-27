@@ -402,16 +402,21 @@ class GraphFixTests(unittest.TestCase):
     # 3. RAW RGB disclaimer parity.
     def test_rgb_disclaimer_matches_raw(self):
         # v0.5.38: no mouseover title; both graphs carry a
-        # tap info button opening the modal, and the RAW
-        # caption stays visible under the curve.
+        # tap info button opening the modal. v0.5.41: the
+        # RGB blurb lives in that modal only, not written
+        # under the graph, and exactly one info i each.
         self.assertIn('data-graph-info="rgb"', self.out["rgb"])
         self.assertIn('data-graph-info="raw"', self.out["raw"])
         self.assertNotIn('class="spectrum-info"', self.out["rgb"])
-        self.assertIn("Seneye reports only B/G/R %",
-                      self.out["raw"])
-        self.assertIn(
+        self.assertNotIn("Seneye reports only B/G/R %",
+                         self.out["raw"])
+        self.assertNotIn(
             "not a measured wavelength spectrum",
             self.out["raw"])
+        self.assertEqual(
+            self.out["rgb"].count('data-graph-info="rgb"'), 1)
+        self.assertEqual(
+            self.out["raw"].count('data-graph-info="raw"'), 1)
 
     # 4. Spectrum note wraps inside the card.
     def test_spectrum_note_wraps(self):

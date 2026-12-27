@@ -444,8 +444,8 @@ out.spectrum = {
       && html.includes("B 83%")
       && html.indexOf("B 83%") < html.indexOf("G 100%")
       && html.indexOf("G 100%") < html.indexOf("R 50%")
-      && html.includes("curve connects those three reported points")
-      && html.includes("not a measured wavelength spectrum")
+      && !html.includes("curve connects those three reported points")
+      && !html.includes("not a measured wavelength spectrum")
       && !html.includes("polyline") && !html.includes(">550<")
       && !html.includes("#e8e8e8")
       && html.includes("seneye-spectrum-gradient");
@@ -505,7 +505,8 @@ out.spectrumAnchors = (() => {
     fullShade: count(full, 'class="spectrum-shade"'),
     fullShadeFill: full.includes(
       'fill="url(#seneye-spectrum-gradient)" fill-opacity="0.28"'),
-    fullCaption: full.includes(
+    // v0.5.41: caption blurb moved to the info modal.
+    fullCaption: !full.includes(
       "edges anchor at 0; points at representative wavelengths"),
     // Colour word over nm on the x-axis; extreme anchors
     // violet (400 nm end) and deep red (700 nm end).
@@ -516,14 +517,14 @@ out.spectrumAnchors = (() => {
       && full.includes('fill="#b71c1c"'),
     noBlueAnchors: count(noBlue, 'class="spectrum-anchor"'),
     noBlueLeft: noBlue.includes('cx="30.0"'),
-    noBlueCaption: noBlue.includes("right edge anchors at 0")
+    noBlueCaption: !noBlue.includes("right edge anchors at 0")
       && !noBlue.includes("left edge anchors"),
     noRedAnchors: count(noRed, 'class="spectrum-anchor"'),
     noRedRight: noRed.includes('cx="312.0"'),
-    noRedCaption: noRed.includes("left edge anchors at 0"),
+    noRedCaption: !noRed.includes("left edge anchors at 0"),
     noGreenAnchors: count(noGreen, 'class="spectrum-anchor"'),
     noGreenShade: count(noGreen, 'class="spectrum-shade"'),
-    noGreenCaption: noGreen.includes(
+    noGreenCaption: !noGreen.includes(
       "no curve across the missing channel"),
     zeroAnchors: count(zero, 'class="spectrum-anchor"'),
     zeroShade: count(zero, 'class="spectrum-shade"'),
@@ -581,7 +582,8 @@ out.spectrumSource = (() => {
     age: /measured 1[12] min ago/.test(luxOnly),
     partialExact: partial.includes("R 50.6%"),
     partialMissing: partial.includes("G not reported"),
-    partialCaption: partial.includes(
+    // v0.5.41: RGB blurb is in the info modal only.
+    partialCaption: !partial.includes(
         "only the two reported points are shown")
       && !partial.includes("three reported points"),
     partialOver: partial.includes("B 120%"),

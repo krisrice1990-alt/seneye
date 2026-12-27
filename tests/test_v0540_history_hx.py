@@ -136,8 +136,8 @@ class HistoryShortcutTests(unittest.TestCase):
         manifest = json.loads((
             ROOT / "custom_components" / "seneye"
             / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.5.40")
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.40"', JS)
+        self.assertEqual(manifest["version"], "0.5.41")
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.41"', JS)
 
 
 if __name__ == "__main__":

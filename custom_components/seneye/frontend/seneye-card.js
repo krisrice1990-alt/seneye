@@ -371,7 +371,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.40";
+const SENEYE_CARD_VERSION = "0.5.41";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -1048,8 +1048,8 @@ function seneyeRgbValue(channel, text) {
 // the little "i" button the RAW graph had, and tapping it
 // opens a modal instead of a mouseover title (tablets).
 // Measured/calculated is honest per reading: temperature,
-// pH and light are measured; NH3/NH4/O2 are calculated by
-// Seneye; lux/PAR/Kelvin/RGB are Seneye-reported light
+// pH, light and ammonia (NH3, reporter correction
+// v0.5.41) are measured; NH4/O2 are calculated by Seneye; lux/PAR/Kelvin/RGB are Seneye-reported light
 // values. Ranges mirror RANGE_PRESET_VALUES in const.py
 // exactly (Marine = Reef preset, Tropical = Freshwater
 // preset; the integration sets no Pond preset, so Pond
@@ -1059,7 +1059,7 @@ const SENEYE_READING_INFO = {
     marine: [24, 27], tropical: [23, 26] },
   ph: { kind: "measured", unit: "pH",
     marine: [7.8, 8.5], tropical: [6.5, 7.5] },
-  nh3: { kind: "calculated", unit: "ppm",
+  nh3: { kind: "measured", unit: "ppm",
     marine: [null, 0.02], tropical: [null, 0.02] },
   nh4: { kind: "calculated", unit: "ppm",
     marine: [null, 0.25], tropical: [null, 0.25] },
@@ -1261,6 +1261,9 @@ function spectrumCurveSvg(rgb, title, note, labels, disclaimer,
     `<line x1="${left}" y1="${py(pct)}" x2="${w - right}" y2="${py(pct)}" class="grid"/>
      <text x="${left - 4}" y="${py(pct) + 4}" class="tick" text-anchor="end">${pct}</text>`
   ).join("");
+  // v0.5.41 (reporter ask): the RGB blurb lives in the
+  // info modal only, not as text under the graph; the
+  // bottom note carries age/mixed-widget facts only.
   const info = seneyeSpectrumInfo(disclaimer);
   return `<figure class="spectrum-curve">
     ${hideTitle ? "" : `<figcaption>${esc(title)}${seneyeRgbDots(["blue", "green", "red"])}${info}</figcaption>`}
@@ -1268,7 +1271,7 @@ function spectrumCurveSvg(rgb, title, note, labels, disclaimer,
       <defs><linearGradient id="seneye-spectrum-gradient" x1="${left}" y1="0" x2="${w - right}" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#7e57c2"/><stop offset="0.167" stop-color="#42a5f5"/><stop offset="0.433" stop-color="#66bb6a"/><stop offset="0.6" stop-color="#fdd835"/><stop offset="0.867" stop-color="#ef5350"/><stop offset="1" stop-color="#b71c1c"/></linearGradient></defs>
       ${grid}${curve}${anchors}${marks}
     </svg>
-    ${[note, disclaimer].filter(Boolean).length ? `<p class="spectrum-note">${esc([note, disclaimer].filter(Boolean).join(" · "))}</p>` : ""}
+    ${note ? `<p class="spectrum-note">${esc(note)}</p>` : ""}
     </figure>`;
 }
 // YAML config normalisation: hand-written YAML shapes are
@@ -4847,12 +4850,11 @@ class SeneyeBaseCard extends HTMLElement {
           state.value !== null
           ? `${esc(state.raw)}%` : "no data"}`);
     }).join(" · ");
-    // RAW RGB header parity with RAW Spectrum: coloured
-    // dots and the same ⓘ spectrum disclaimer (the curve
-    // carries it in its figcaption; the RGB history graph
-    // has no figcaption, so it sits in this header).
+    // RAW RGB header: coloured dots and values only. The
+    // graph title line above already carries the one info
+    // "i" button (v0.5.41 reporter ask: no extra "i" here).
     const rgbHeader = seneyeRgbDots(["red", "green", "blue"]) +
-      rgbNow + seneyeGraphInfoButton("rgb", this._t("graph_info"));
+      rgbNow;
     const rawHeader = seneyeRgbDots(["blue", "green", "red"]) +
       this._rawNow();
     // Two-line graph header on every graph card (reporter
