@@ -371,7 +371,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.38";
+const SENEYE_CARD_VERSION = "0.5.39";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -1263,7 +1263,7 @@ function spectrumCurveSvg(rgb, title, note, labels, disclaimer,
   ).join("");
   const info = seneyeSpectrumInfo(disclaimer);
   return `<figure class="spectrum-curve">
-    <figcaption>${hideTitle ? "" : esc(title)}${hideTitle ? "" : seneyeRgbDots(["blue", "green", "red"])}${info}</figcaption>
+    ${hideTitle ? "" : `<figcaption>${esc(title)}${seneyeRgbDots(["blue", "green", "red"])}${info}</figcaption>`}
     <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(title)} blue green red percentages">
       <defs><linearGradient id="seneye-spectrum-gradient" x1="${left}" y1="0" x2="${w - right}" y2="0" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#7e57c2"/><stop offset="0.167" stop-color="#42a5f5"/><stop offset="0.433" stop-color="#66bb6a"/><stop offset="0.6" stop-color="#fdd835"/><stop offset="0.867" stop-color="#ef5350"/><stop offset="1" stop-color="#b71c1c"/></linearGradient></defs>
       ${grid}${curve}${anchors}${marks}
@@ -2741,7 +2741,7 @@ class SeneyeBaseCard extends HTMLElement {
         (channel) => cleared.has(`${prefix}${channel}`));
       if (prefix !== "light_" || allCleared) return "";
       const title = this._spectrumTitle([]);
-      return `<figure class="spectrum-curve"><figcaption>${hideTitle ? "" : esc(title)}${seneyeGraphInfoButton("raw", this._t("graph_info"))}</figcaption>
+      return `<figure class="spectrum-curve">${hideTitle ? "" : `<figcaption>${esc(title)}${seneyeGraphInfoButton("raw", this._t("graph_info"))}</figcaption>`}
              <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))} — spectrum entities are not set up for this tank yet. Check RAW Spectrum is on in Configure → Readings and the spectrum sensors on the device page; diagnostics show why.</p>
              </figure>`;
     }
@@ -2772,7 +2772,7 @@ class SeneyeBaseCard extends HTMLElement {
       const reason = states
         .map((state) => state?.attributes?.spectrum_status)
         .find((value) => value && value !== "ok");
-      return `<figure class="spectrum-curve"><figcaption>${hideTitle ? "" : esc(title)}${seneyeGraphInfoButton("raw", this._t("graph_info"))}</figcaption>
+      return `<figure class="spectrum-curve">${hideTitle ? "" : `<figcaption>${esc(title)}${seneyeGraphInfoButton("raw", this._t("graph_info"))}</figcaption>`}
              <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}${reason ? ` — ${esc(reason)}` : ""}</p>
              </figure>`;
     }
@@ -2844,7 +2844,7 @@ class SeneyeBaseCard extends HTMLElement {
   _spectrumBars() {
     const { prefix, parOnly } = this._spectrumPrefix();
     if (parOnly) {
-      return `<figure class="spectrum-curve spectrum-bars"><figcaption>${esc(this._t("lux_spectrum"))}</figcaption>
+      return `<figure class="spectrum-curve spectrum-bars"><figcaption>${esc(this._t("lux_spectrum"))}${seneyeGraphInfoButton("raw", this._t("graph_info"))}</figcaption>
              <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}</p></figure>`;
     }
     const configured = ["red", "green", "blue"].some(
@@ -2876,7 +2876,7 @@ class SeneyeBaseCard extends HTMLElement {
     }
     const note = present.length
       ? this._spectrumAgeNote(present, rgb) : "";
-    return `<figure class="spectrum-curve spectrum-bars"><figcaption>${esc(this._spectrumTitle(present.length ? present : states))}${seneyeSpectrumInfo(spectrumCaption(rgb))}</figcaption>
+    return `<figure class="spectrum-curve spectrum-bars"><figcaption>${esc(this._spectrumTitle(present.length ? present : states))}${seneyeGraphInfoButton("raw", this._t("graph_info"))}</figcaption>
       ${rows}${note ? `<p class="spectrum-note">${esc(note)}</p>` : ""}</figure>`;
   }
 
@@ -2887,7 +2887,7 @@ class SeneyeBaseCard extends HTMLElement {
       // spectrum graph, and never a PAR curve relabelled
       // Lux. (Mixed PAR+Lux hand-config falls through to
       // the neutral mixed-widget title in _spectrum.)
-      return `<figure class="spectrum-curve"><figcaption>${hideTitle ? "" : esc(this._t("lux_spectrum"))}</figcaption>
+      return `<figure class="spectrum-curve">${hideTitle ? "" : `<figcaption>${esc(this._t("lux_spectrum"))}${seneyeGraphInfoButton("raw", this._t("graph_info"))}</figcaption>`}
              <p class="spectrum-empty">${esc(this._t("no_spectrum_data"))}</p>
              </figure>`;
     }
@@ -3678,8 +3678,16 @@ class SeneyeBaseCard extends HTMLElement {
       : headState && headState.value !== null
         ? `${esc(headState.raw)}${headState.unit ? ` ${esc(headState.unit)}` : ""}`
         : "";
+    // v0.5.39 (reporter ask): on a graph card the outer
+    // heading already shows name, value and the info
+    // button, so the graph itself carries controls only —
+    // no duplicate heading inside the graph. Hover still
+    // updates that outer value. Other card kinds have no
+    // outer graph heading, so their panel keeps its single
+    // title/value heading.
+    const duplicateHeading = this.kind === "graph";
     return `<div class="history">
-      <div class="history-head"><span class="history-head-title">${esc(this._title(key))}${seneyeGraphInfoButton(key, this._t("graph_info"))} <span class="history-head-value" data-history-value>${headValue}</span></span><span class="range-picker" role="group" aria-label="Graph range">
+      <div class="history-head${duplicateHeading ? " history-head-controls" : ""}">${duplicateHeading ? "" : `<span class="history-head-title">${esc(this._title(key))}${seneyeGraphInfoButton(key, this._t("graph_info"))} <span class="history-head-value" data-history-value>${headValue}</span></span>`}<span class="range-picker" role="group" aria-label="Graph range">
           <button class="action range ${hours === 24 ? "active" : ""}" data-history-hours="24" aria-pressed="${hours === 24}">24h</button>
           <button class="action range ${hours === 168 ? "active" : ""}" data-history-hours="168" aria-pressed="${hours === 168}">7d</button>
         </span>
@@ -5133,6 +5141,7 @@ class SeneyeBaseCard extends HTMLElement {
         border: 1px solid var(--accent); background: rgba(127,127,127,.07); }
       .history-head { display: flex; justify-content: space-between;
         align-items: center; gap: 10px; flex-wrap: wrap; }
+      .history-head-controls { justify-content: flex-end; }
       /* Spectrum note/title wrap inside the card: the
          note ran off the right edge on narrow cards. */
       .spectrum-empty, .spectrum-note { opacity: .75;
