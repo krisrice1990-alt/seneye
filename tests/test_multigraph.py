@@ -7,7 +7,8 @@ class Multigraph(unittest.TestCase):
         self.assertIn('kind === "graph" && this._historyKey !== graphKey', JS)
         self.assertIn("min-height: 180px", JS)
     def test_info_icon_and_range(self):
-        self.assertIn('class="action info"', JS)
+        self.assertIn('class="action history-shortcut"', JS)
+        self.assertIn('>Hx</button>', JS)
         self.assertIn('data-history-hours="24"', JS)
         self.assertIn('data-history-hours="168"', JS)
         self.assertNotIn('last_24h"))}</strong>', JS)

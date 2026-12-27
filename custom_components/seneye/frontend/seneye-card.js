@@ -371,7 +371,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.39";
+const SENEYE_CARD_VERSION = "0.5.40";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -767,7 +767,7 @@ const I18N = {
     loading: "Loading graph…",
     no_history: "No history in this range yet.",
     history_error: "History could not be loaded.",
-    more_info: "More info", graph_info: "Graph info",
+    more_info: "More info", history: "History", graph_info: "Graph info",
     measured: "Measured", calculated: "Calculated by Seneye",
     reported: "Reported by Seneye",
     recommended_ranges: "Recommended ranges",
@@ -799,7 +799,7 @@ const I18N = {
     loading: "Cargando gráfico…",
     no_history: "Aún no hay historial en este rango.",
     history_error: "No se pudo cargar el historial.",
-    more_info: "Más información", connected: "Conectado",
+    more_info: "Más información", history: "Historial", connected: "Conectado",
     disconnected: "Desconectado", out_of_water: "Fuera del agua",
     wrong_slide: "Lámina incorrecta", slide_expired: "Lámina caducada",
     stale_readings: "Lecturas antiguas", heater: "Calentador",
@@ -824,7 +824,7 @@ const I18N = {
     loading: "Chargement du graphique…",
     no_history: "Pas encore d'historique sur cette période.",
     history_error: "Historique impossible à charger.",
-    more_info: "Plus d'infos", connected: "Connecté",
+    more_info: "Plus d'infos", history: "Historique", connected: "Connecté",
     disconnected: "Déconnecté", out_of_water: "Hors de l'eau",
     wrong_slide: "Mauvaise lame", slide_expired: "Lame expirée",
     stale_readings: "Mesures anciennes", heater: "Chauffage",
@@ -850,7 +850,7 @@ const I18N = {
     loading: "Diagramm wird geladen…",
     no_history: "Noch kein Verlauf in diesem Zeitraum.",
     history_error: "Verlauf konnte nicht geladen werden.",
-    more_info: "Mehr Infos", connected: "Verbunden",
+    more_info: "Mehr Infos", history: "Verlauf", connected: "Verbunden",
     disconnected: "Getrennt", out_of_water: "Außerhalb des Wassers",
     wrong_slide: "Falscher Slide", slide_expired: "Slide abgelaufen",
     stale_readings: "Veraltete Messungen", heater: "Heizung",
@@ -876,7 +876,7 @@ const I18N = {
     loading: "Caricamento grafico…",
     no_history: "Nessuno storico in questo intervallo.",
     history_error: "Impossibile caricare lo storico.",
-    more_info: "Altre info", connected: "Connesso",
+    more_info: "Altre info", history: "Cronologia", connected: "Connesso",
     disconnected: "Disconnesso", out_of_water: "Fuori dall'acqua",
     wrong_slide: "Lamina errata", slide_expired: "Lamina scaduta",
     stale_readings: "Letture vecchie", heater: "Riscaldatore",
@@ -901,7 +901,7 @@ const I18N = {
     loading: "Carregando gráfico…",
     no_history: "Ainda sem histórico neste período.",
     history_error: "Não foi possível carregar o histórico.",
-    more_info: "Mais informações", connected: "Conectado",
+    more_info: "Mais informações", history: "Histórico", connected: "Conectado",
     disconnected: "Desconectado", out_of_water: "Fora da água",
     wrong_slide: "Lâmina errada", slide_expired: "Lâmina vencida",
     stale_readings: "Leituras antigas", heater: "Aquecedor",
@@ -926,7 +926,7 @@ const I18N = {
     loading: "Grafiek laden…",
     no_history: "Nog geen geschiedenis in deze periode.",
     history_error: "Geschiedenis kon niet worden geladen.",
-    more_info: "Meer info", connected: "Verbonden",
+    more_info: "Meer info", history: "Geschiedenis", connected: "Verbonden",
     disconnected: "Niet verbonden", out_of_water: "Buiten het water",
     wrong_slide: "Verkeerde slide", slide_expired: "Slide verlopen",
     stale_readings: "Verouderde metingen", heater: "Verwarmer",
@@ -952,7 +952,7 @@ const I18N = {
     loading: "Ładowanie wykresu…",
     no_history: "Brak historii z tego zakresu.",
     history_error: "Nie udało się wczytać historii.",
-    more_info: "Więcej informacji", connected: "Połączono",
+    more_info: "Więcej informacji", history: "Historia", connected: "Połączono",
     disconnected: "Rozłączono", out_of_water: "Poza wodą",
     wrong_slide: "Zła płytka", slide_expired: "Płytka wygasła",
     stale_readings: "Nieaktualne odczyty", heater: "Grzałka",
@@ -977,7 +977,7 @@ const I18N = {
     loading: "グラフを読み込み中…",
     no_history: "この期間の履歴はまだありません。",
     history_error: "履歴を読み込めませんでした。",
-    more_info: "詳細", connected: "接続中",
+    more_info: "詳細", history: "履歴", connected: "接続中",
     disconnected: "切断", out_of_water: "水外",
     wrong_slide: "スライド違い", slide_expired: "スライド期限切れ",
     stale_readings: "古い測定値", heater: "ヒーター",
@@ -1002,7 +1002,7 @@ const I18N = {
     loading: "正在加载图表…",
     no_history: "此时间范围内暂无历史记录。",
     history_error: "无法加载历史记录。",
-    more_info: "更多信息", connected: "已连接",
+    more_info: "更多信息", history: "历史", connected: "已连接",
     disconnected: "已断开", out_of_water: "离开水面",
     wrong_slide: "测试片错误", slide_expired: "测试片已过期",
     stale_readings: "读数过期", heater: "加热器",
@@ -3685,6 +3685,9 @@ class SeneyeBaseCard extends HTMLElement {
     // updates that outer value. Other card kinds have no
     // outer graph heading, so their panel keeps its single
     // title/value heading.
+    // v0.5.40 (reporter ask): the shortcut that opens
+    // the entity history/more-info is labelled Hx, so it
+    // is not mixed up with the graph-info i button.
     const duplicateHeading = this.kind === "graph";
     return `<div class="history">
       <div class="history-head${duplicateHeading ? " history-head-controls" : ""}">${duplicateHeading ? "" : `<span class="history-head-title">${esc(this._title(key))}${seneyeGraphInfoButton(key, this._t("graph_info"))} <span class="history-head-value" data-history-value>${headValue}</span></span>`}<span class="range-picker" role="group" aria-label="Graph range">
@@ -3693,7 +3696,7 @@ class SeneyeBaseCard extends HTMLElement {
         </span>
         <span>
           <button class="action" data-refresh-history aria-label="Refresh graph">↻</button>
-          ${entityId ? `<button class="action info" data-more-info="${esc(entityId)}" aria-label="${esc(this._t("more_info"))}" title="${esc(this._t("more_info"))}">i</button>` : ""}
+          ${entityId ? `<button class="action history-shortcut" data-more-info="${esc(entityId)}" aria-label="${esc(this._t("history"))}" title="${esc(this._t("history"))}">Hx</button>` : ""}
           ${this.kind === "graph" ? "" :
             `<button class="action" data-close-history aria-label="Close graph">✕</button>`}
         </span></div>
