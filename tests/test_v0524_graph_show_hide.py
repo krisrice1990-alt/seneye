@@ -353,16 +353,16 @@ class WordingAndReadmeTests(unittest.TestCase):
     def test_version_everywhere(self):
         manifest = json.loads(
             (COMPONENT / "manifest.json").read_text())
-        self.assertEqual(manifest["version"], "0.5.44")
+        self.assertEqual(manifest["version"], "0.5.45")
         self.assertIn(
-            'VERSION = "0.5.44"',
+            'VERSION = "0.5.45"',
             (COMPONENT / "const.py").read_text())
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.44"',
+            'SENEYE_CARD_VERSION = "0.5.45"',
             CARD_JS.read_text(encoding="utf-8"))
-        self.assertIn("Seneye cards v0.5.44", README)
-        self.assertIn("seneye/v0.5.44/blueprints", README)
-        self.assertIn("seneye%2Fv0.5.44%2Fblueprints", README)
+        self.assertIn("Seneye cards v0.5.45", README)
+        self.assertIn("seneye/v0.5.45/blueprints", README)
+        self.assertIn("seneye%2Fv0.5.45%2Fblueprints", README)
         self.assertNotIn("0.5.23", README)
 
 

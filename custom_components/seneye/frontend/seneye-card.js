@@ -373,7 +373,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.44";
+const SENEYE_CARD_VERSION = "0.5.45";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -2511,7 +2511,7 @@ class SeneyeBaseCard extends HTMLElement {
     return `<${tag} class="tile unavailable${dial ? ` dial ${look}` : ""}"
         data-key="${esc(key)}" data-missing="${esc(reason)}"
         aria-label="${esc(this._title(key))} ${esc(reason)}">
-      <span class="tile-icon" aria-hidden="true">${icon}</span>
+      ${look === "gauges" ? "" : `<span class="tile-icon" aria-hidden="true">${icon}</span>`}
       <span class="tile-value unavailable-value">${esc(reason)}</span>
       <span class="tile-title">${esc(this._title(key))}</span>
     </${tag}>`;
@@ -2584,6 +2584,59 @@ class SeneyeBaseCard extends HTMLElement {
       : "ring fill: fraction of your limit min";
   }
 
+
+  // Gauge coloured bands on a disclosed axis (same axis
+  // padding as dashboard gauges): red outside confirmed
+  // limits, green inside, amber in warning zone. Only
+  // confirmed bounds draw bands; unconfirmed/none = track
+  // only, never invented zones.
+  _gaugeBands(key) {
+    if (!RANGES[key]) return null;
+    const { min, max, warning } = this._rangeInfo(key);
+    const ok = (b) => b.defined && b.confirmed && b.value !== null;
+    if (ok(min) && ok(max)) {
+      const span = Math.max(max.value - min.value, 1);
+      const axisMin = min.value - span * 0.6;
+      const axisMax = Math.max(max.value, min.value) + span * 0.6;
+      return { axisMin, axisMax, segments: [
+        { from: axisMin, to: min.value, cls: "bad" },
+        { from: min.value, to: max.value, cls: "good" },
+        { from: max.value, to: axisMax, cls: "bad" },
+      ] };
+    }
+    if (ok(max)) {
+      const axisMax = Math.max(max.value * 2, 0.01);
+      const segments = [];
+      if (ok(warning) && warning.value < max.value) {
+        segments.push(
+          { from: 0, to: warning.value, cls: "good" },
+          { from: warning.value, to: max.value, cls: "warn" });
+      } else {
+        segments.push({ from: 0, to: max.value, cls: "good" });
+      }
+      segments.push({ from: max.value, to: axisMax, cls: "bad" });
+      return { axisMin: 0, axisMax, segments };
+    }
+    if (ok(min)) {
+      const axisMax = Math.max(min.value * 1.6, 1);
+      return { axisMin: 0, axisMax, segments: [
+        { from: 0, to: min.value, cls: "bad" },
+        { from: min.value, to: axisMax, cls: "good" },
+      ] };
+    }
+    return null;
+  }
+
+  _gaugeFraction(key, value) {
+    const bands = this._gaugeBands(key);
+    if (!bands || value === null || value === undefined) {
+      return this._dialFraction(key, value);
+    }
+    const f = (value - bands.axisMin) /
+      (bands.axisMax - bands.axisMin);
+    return Math.max(0, Math.min(1, f));
+  }
+
   _trendArrow(state) {
     if (!state || state.trend === null ||
         state.trend === undefined) return "";
@@ -2598,25 +2651,58 @@ class SeneyeBaseCard extends HTMLElement {
     const state = this._state(key);
     if (!state) return this._placeholderTile([key, title, icon], look);
     const judgement = this._judge(key, state.value);
-    const fraction = this._dialFraction(key, state.value);
+    const gauge = look === "gauges";
+    const fraction = gauge
+      ? this._gaugeFraction(key, state.value)
+      : this._dialFraction(key, state.value);
     const r = 34, c = 2 * Math.PI * r;
-    const arc = look === "gauges" ? 0.75 : 1;
+    const arc = gauge ? 0.75 : 1;
     const shown = esc(state.raw);
     const tag = "button";
+    const bands = gauge ? this._gaugeBands(key) : null;
+    const bandSvg = bands ? bands.segments.map((seg) => {
+      const from = Math.max(0, Math.min(1,
+        (seg.from - bands.axisMin) /
+        (bands.axisMax - bands.axisMin)));
+      const to = Math.max(0, Math.min(1,
+        (seg.to - bands.axisMin) /
+        (bands.axisMax - bands.axisMin)));
+      const len = Math.max(0, (to - from) * arc * c);
+      return `<circle class="dial-band ${seg.cls}" cx="42" cy="42" r="${r}"
+          stroke-dasharray="${len.toFixed(1)} ${c.toFixed(1)}"
+          stroke-dashoffset="${(-from * arc * c).toFixed(1)}"
+          transform="rotate(135 42 42)"/>`;
+    }).join("") : "";
+    // Needle dot at the value position on the gauge arc
+    // (270° sweep starting bottom-left).
+    const angle = (135 + fraction * 270) * Math.PI / 180;
+    const needle = gauge && state.value !== null
+      ? `<circle class="dial-needle" r="4"
+          cx="${(42 + r * Math.cos(angle)).toFixed(1)}"
+          cy="${(42 + r * Math.sin(angle)).toFixed(1)}"/>`
+      : "";
+    const trend = this._trendArrow(state).trim();
     return `<${tag} class="tile dial ${look} ${judgement}" data-key="${esc(key)}"
         title="${esc(this._dialScaleLabel(key))}"
         aria-label="${esc(this._title(key))} ${shown} ${esc(state.unit)}; ${esc(this._dialScaleLabel(key))}">
       <svg viewBox="0 0 84 84" aria-hidden="true">
         <circle class="dial-track" cx="42" cy="42" r="${r}"
           stroke-dasharray="${(c * arc).toFixed(1)} ${c.toFixed(1)}"
-          transform="rotate(${look === "gauges" ? 135 : -90} 42 42)"/>
-        <circle class="dial-value" cx="42" cy="42" r="${r}"
+          transform="rotate(${gauge ? 135 : -90} 42 42)"/>
+        ${bandSvg}
+        ${gauge ? "" : `<circle class="dial-value" cx="42" cy="42" r="${r}"
           stroke-dasharray="${(c * arc * fraction).toFixed(1)} ${c.toFixed(1)}"
-          transform="rotate(${look === "gauges" ? 135 : -90} 42 42)"/>
+          transform="rotate(-90 42 42)"/>`}
+        ${needle}
       </svg>
+      ${gauge && trend
+        ? `<span class="dial-trend" aria-hidden="true">${esc(trend)}</span>` : ""}
       <span class="dial-centre">
-        <span class="tile-value">${shown}<small>${esc(state.unit)}</small>${esc(this._trendArrow(state))}</span>
-        <span class="tile-title">${icon} ${esc(this._title(key))}</span>
+        <span class="tile-value">${shown}${gauge ? "" : `<small>${esc(state.unit)}</small>${esc(this._trendArrow(state))}`}</span>
+        ${gauge
+          ? `<span class="dial-unit">${esc(state.unit)}</span>
+             <span class="tile-title">${esc(this._title(key))}</span>`
+          : `<span class="tile-title">${icon} ${esc(this._title(key))}</span>`}
         ${state.value === null
           ? `<span class="tile-reason">${esc(this._missingReason(key) || "not a number")}</span>`
           : judgement === "unknown"
@@ -5313,6 +5399,17 @@ class SeneyeBaseCard extends HTMLElement {
       .dial.bad .dial-value, .slide-ring.bad .dial-value { stroke: #e53935; }
       .dial.unknown .dial-value { stroke: #9e9e9e;
         stroke-dasharray: 6 6; }
+      .dial-band { fill: none; stroke-width: 9; }
+      .dial-band.good { stroke: #43a047; }
+      .dial-band.warn { stroke: #f4b400; }
+      .dial-band.bad { stroke: #db4437; }
+      .dial-needle { fill: var(--seneye-text, #fff);
+        stroke: rgba(0,0,0,.55); stroke-width: 1.5; }
+      .dial-trend { position: absolute; right: 6px; top: 50%;
+        transform: translateY(-50%); font-size: 1.05rem;
+        font-weight: 800; pointer-events: none; }
+      .dial-unit { font-size: .8rem; font-weight: 650;
+        opacity: .78; line-height: 1; }
       .dial-centre { position: absolute; inset: 0; display: flex;
         flex-direction: column; align-items: center;
         justify-content: center; gap: 2px; padding: 18px 10px;
