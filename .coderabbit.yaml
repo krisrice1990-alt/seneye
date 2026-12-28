@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "en-US"
+tone_instructions: >
+  Be direct and plain. Show the exact code fix, not just the problem.
+  Prioritize security, then bugs, then performance. Do not nitpick
+  formatting.
+reviews:
+  profile: "chill"
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "main"
+  path_instructions:
+    - path: "custom_components/seneye/**"
+      instructions: |
+        This is a Home Assistant custom integration (Seneye aquarium monitor).
+        Check for:
+        - No use of Lovelace or other Home Assistant internals; only public
+          interfaces. Dashboard content is generated through the opt-in
+          custom dashboard strategy, never created silently.
+        - Credentials, slide codes and tokens are never logged, echoed in
+          diagnostics, or stored outside the config entry.
+        - Correct async patterns: no blocking I/O in the event loop,
+          verification polls await async_refresh(), registry/event
+          listeners that touch hass state are @callback.
+        - Auth errors are only raised when credentials are really rejected;
+          server, maintenance or layout failures are plain errors, not
+          reauth prompts.
+        - Nothing invented: unknown devices/readings are shown exactly as
+          reported, with no fake model names, units, values or ranges.
+        - Only resources under the integration's own /seneye-card/ path may
+          be created, updated or deleted; foreign copies are warned about,
+          never rewritten or removed.
+    - path: "custom_components/seneye/frontend/**"
+      instructions: |
+        This is the shipped dashboard card / strategy JavaScript.
+        Check for:
+        - Every config or entity value reaching innerHTML is escaped
+          (esc()); URLs such as photos are set via element style, never
+          interpolated into HTML or stylesheets.
+        - No inline event handlers or unescaped template interpolation.
+        - Tablet/touch use works: tap targets, modal instead of mouseover,
+          historic graph hover and touch both work.
+        - Measured vs calculated wording stays honest; recommended ranges
+          are not invented for device types with no set range.
+chat:
+  auto_reply: true
