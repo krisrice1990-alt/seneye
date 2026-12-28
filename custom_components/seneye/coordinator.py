@@ -880,7 +880,11 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         into a fake success or a fake failure: callers keep
         the server's answer and say it is unverified.
         """
-        refresh = getattr(self, "async_request_refresh", None)
+        # async_refresh polls now. The debounced request
+        # variant (10s cooldown) must not be used here: the pre-toggle poll would
+        # make the verification poll after the toggle a no-op
+        # that still reads last_update_success True.
+        refresh = getattr(self, "async_refresh", None)
         if not callable(refresh):
             return False
         try:

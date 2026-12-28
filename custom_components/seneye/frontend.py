@@ -24,10 +24,12 @@ Every step is feature-detected and guarded: on an HA shape
 this does not recognise it logs and returns, and sensor setup
 carries on. Static-path registration happens once per HA run.
 Resource registration re-verifies existence on every call
-(a resource deleted or duplicated by hand is repaired on
-the next setup/reload, never latched as done), dedupes any
-module/js resource whose URL ends in seneye-card.js, and
-retries single-flight while Lovelace is still loading.
+(our resource deleted or duplicated by hand is repaired on
+the next setup/reload, never latched as done), only ever
+touches resources under our own /seneye-card/ path, warns
+(and raises a repair issue) about other seneye-card.js
+copies without rewriting or deleting them, and retries
+single-flight while Lovelace is still loading.
 """
 
 from __future__ import annotations
@@ -151,32 +153,82 @@ def _lovelace_resources(hass):
     return collection, mode
 
 
-def _is_seneye_card_resource(item) -> bool:
-    """True for any loadable resource pointing at our card JS.
-
-    Any URL ending in seneye-card.js counts -- the served
-    /seneye-card/ path, a hand-added /local/ copy, an
-    absolute URL, a trailing slash, any ?v= -- with the
-    current "module" type or the legacy "js" type (under
-    either the res_type or the older type key). A css
-    resource or another card's JS is never ours.
-    """
+def _resource_path(item) -> str | None:
     if not isinstance(item, dict):
-        return False
+        return None
     res_type = item.get("res_type") or item.get("type")
     if res_type not in ("module", "js"):
-        return False
+        return None
     url = str(item.get("url") or "").strip()
     if not url:
-        return False
+        return None
     try:
         path = urlsplit(url).path
     except ValueError:
         path = url.split("?")[0].split("#")[0]
-    path = path.rstrip("/")
-    return path == "seneye-card.js" or path.endswith(
-        "/seneye-card.js"
+    return path.rstrip("/")
+
+
+def _is_seneye_card_resource(item) -> bool:
+    """True only for resources under our own /seneye-card/ path.
+
+    Those are the ones this integration created (or the user
+    added pointing at the file we serve), so updating the
+    ?v= and deduping them is ours to do. A seneye-card.js
+    anywhere else -- a hand-added /local/ copy, another
+    host, another integration's file with the same name --
+    is not ours: see _is_foreign_card_resource.
+    """
+    return _resource_path(item) == CARD_URL_PATH
+
+
+def _is_foreign_card_resource(item) -> bool:
+    """A seneye-card.js resource outside our own path.
+
+    Never rewritten or deleted by us; the user is warned
+    (log + repair issue) because two copies loading can
+    define the card elements twice and shadow the current
+    card/editor.
+    """
+    path = _resource_path(item)
+    return bool(
+        path
+        and path != CARD_URL_PATH
+        and (path == "seneye-card.js" or path.endswith("/seneye-card.js"))
     )
+
+
+def _warn_foreign_card_resources(hass, foreign: list) -> None:
+    if not foreign:
+        return
+    urls = ", ".join(
+        str(item.get("url") or "") for item in foreign
+    )
+    _LOGGER.warning(
+        "Found Seneye card resource(s) outside %s: %s. They "
+        "are left exactly as they are; if they are old copies "
+        "of the Seneye card, remove them in Settings > "
+        "Dashboards > Resources so only the current card loads",
+        CARD_URL_BASE,
+        urls,
+    )
+    try:
+        from homeassistant.helpers import issue_registry as ir
+
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            "foreign_card_resource",
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="foreign_card_resource",
+            translation_placeholders={"urls": urls},
+        )
+    except Exception:
+        _LOGGER.debug(
+            "Could not raise foreign card resource repair",
+            exc_info=True,
+        )
 
 
 async def _async_register_resource(hass) -> bool:
@@ -238,16 +290,15 @@ async def _async_register_resource_locked(hass) -> bool:
             return False
     wanted = card_js_url()
     items = list(collection.async_items())
-    # Every module/js resource pointing at a seneye-card.js
-    # is ours, whatever path or ?v= it carries. Leaving an
-    # older copy beside the current one is a real bug
-    # (issue #2): both files load, the older one defines
-    # the card/editor elements first, and the user gets the
-    # old editor with no entity pickers. So keep exactly
-    # one, at the current URL: update the first of ours in
-    # place when none is current yet, delete the rest.
-    # Other files and other resource types (a css resource,
-    # someone else's card) are never touched.
+    # Only resources under our own /seneye-card/ path are
+    # ours to update/dedupe. A seneye-card.js anywhere else
+    # may be hand-added or another source's file: never
+    # rewritten or deleted here, only warned about (two
+    # copies loading can shadow the current card/editor).
+    _warn_foreign_card_resources(
+        hass,
+        [item for item in items if _is_foreign_card_resource(item)],
+    )
     ours = [item for item in items if _is_seneye_card_resource(item)]
     exact = [
         item

@@ -247,65 +247,22 @@ class CompletenessTests(unittest.TestCase):
 
 class DashboardSyncRetryTests(unittest.TestCase):
     def test_lovelace_late_and_in_flight_change(self):
-        async def late():
-            entry = FakeEntry()
-            coordinator = _coordinator(_device())
-            hass = FakeHass([entry])  # no Lovelace yet
-            tasks = []
-
-            def create_task(coroutine):
-                task = asyncio.ensure_future(coroutine)
-                tasks.append(task)
-                return task
-
-            hass.async_create_task = create_task
-            dashboard_mod.async_schedule_dashboard_sync(
-                hass, entry, coordinator
-            )
-            # Scheduled despite Lovelace being absent.
-            self.assertEqual(len(tasks), 1)
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-
-        asyncio.run(late())
-
-        # In-flight change: pending flag resyncs.
-        async def run():
-            calls = []
-            release = asyncio.Event()
-            original = dashboard_mod.async_sync_dashboard
-
-            async def fake_sync(_hass, _entry, _coord):
-                calls.append(1)
-                if len(calls) == 1:
-                    await release.wait()
-                return True
-
-            dashboard_mod.async_sync_dashboard = fake_sync
-            try:
-                entry2 = FakeEntry()
-                coordinator2 = _coordinator(_device())
-                hass2 = FakeHass([entry2])
-                hass2.async_create_task = (
-                    lambda coro: asyncio.ensure_future(coro)
-                )
-                dashboard_mod.async_schedule_dashboard_sync(
-                    hass2, entry2, coordinator2
-                )
-                await asyncio.sleep(0)
-                # Change lands while first sync is in flight.
-                state = coordinator2._dashboard_sync_state
-                state["start"]()
-                release.set()
-                await asyncio.sleep(0)
-                await asyncio.sleep(0)
-                return calls
-            finally:
-                dashboard_mod.async_sync_dashboard = original
-
-        self.assertEqual(len(asyncio.run(run())), 2)
-
+        # No Lovelace sync/retry any more: generation works with
+        # no Lovelace present and creates nothing; a change drops
+        # the cache so the next open regenerates.
+        entry = FakeEntry()
+        coordinator = _coordinator(_device())
+        hass = FakeHass([entry])
+        config = dashboard_mod.async_generate_dashboard_config(
+            hass, entry, coordinator)
+        self.assertTrue(config["views"])
+        self.assertFalse(
+            hasattr(dashboard_mod, "async_schedule_dashboard_sync"))
+        self.assertFalse(hasattr(dashboard_mod, "async_sync_dashboard"))
+        dashboard_mod.async_invalidate_dashboard_cache(hass, entry)
+        config2 = dashboard_mod.async_generate_dashboard_config(
+            hass, entry, coordinator)
+        self.assertEqual(config, config2)
 
 class _RegistryItem:
     def __init__(
@@ -471,37 +428,58 @@ class RegistryRepairBatchTests(unittest.TestCase):
         items = [
             _RegistryItem(
                 "sensor.tank_temperature",
-                const.entity_unique_id(
-                    identity, "1", "temperature"
-                ),
-                options={"sensor": {"unit_of_measurement": "°C"}},
+                const.entity_unique_id(identity, "1", "temperature"),
+                options={"sensor": {"unit_of_measurement": "°F"}},
             ),
             _RegistryItem(
                 "number.tank_temp_min",
                 const.entity_unique_id(
-                    identity, "1", "temperature_safe_min_setting"
-                ),
+                    identity, "1", "temperature_safe_min_setting"),
                 domain="number",
             ),
             _RegistryItem(
                 "sensor.other_temperature",
-                const.entity_unique_id(
-                    identity, "1", "temperature"
-                ),
+                const.entity_unique_id(identity, "1", "temperature"),
                 config_entry_id="entry-2",
             ),
         ]
         other = FakeEntry(entry_id="entry-2")
+        # Setup repair never resets the registry unit, even when
+        # the integration pick differs (user picked °F in entity
+        # settings, integration default °C).
         registry, counts, _ = self._repair(
-            items, temperature_unit="°F",
+            items, temperature_unit="°C",
             live_entries=[FakeEntry(), other],
         )
-        self.assertEqual(counts["unit_synced"], 2)
+        self.assertEqual(registry.option_updates, [])
         self.assertEqual(
             registry.entities["sensor.tank_temperature"]
-            .options["sensor"]["unit_of_measurement"],
-            "°F",
-        )
+            .options["sensor"]["unit_of_measurement"], "°F")
+        # Only an explicit options change writes it, own only.
+        module = types.ModuleType(
+            "homeassistant.helpers.entity_registry")
+        module.async_get = lambda hass: registry
+        previous = sys.modules.get(
+            "homeassistant.helpers.entity_registry")
+        sys.modules["homeassistant.helpers.entity_registry"] = module
+        try:
+            updated = entity_mod.async_apply_temperature_unit(
+                FakeHass([FakeEntry(), other]), FakeEntry(),
+                ["1"], "°C")
+        finally:
+            if previous is None:
+                sys.modules.pop(
+                    "homeassistant.helpers.entity_registry", None)
+            else:
+                sys.modules[
+                    "homeassistant.helpers.entity_registry"] = previous
+        self.assertEqual(updated, 2)
+        self.assertEqual(
+            registry.entities["sensor.tank_temperature"]
+            .options["sensor"]["unit_of_measurement"], "°C")
+        self.assertNotIn(
+            "sensor.other_temperature",
+            [u[0] for u in registry.option_updates])
 
     def test_empty_old_device_removed_after_readd(self):
         identity = const.entry_identity(FakeEntry())

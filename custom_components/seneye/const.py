@@ -5,7 +5,7 @@ import asyncio
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.43"
+VERSION = "0.5.44"
 def in_event_loop(hass: object) -> bool:
     """True when called from HA's event-loop thread."""
     try:
@@ -522,9 +522,10 @@ def validate_temperature_unit(value: object) -> str:
     """Return a safe temperature unit from stored options."""
     return value if value in TEMPERATURE_UNITS else DEFAULT_TEMPERATURE_UNIT
 
-# Dashboard form. The integration builds the dashboard itself and
-# puts it in the sidebar; the user just picks the layout here.
-# "none" removes the generated dashboard (only while untouched).
+# Dashboard form: the layout used when the user opens a
+# dashboard they added themselves with the custom:seneye
+# strategy. The integration never creates a dashboard.
+# "none" makes the strategy show a plain notice.
 CONF_DASHBOARD_FORM = "dashboard_form"
 # Every form stays available (Kris): the shipped cards (full
 # card or the separate card set), Seneye style, the HA
@@ -540,7 +541,7 @@ DASHBOARD_FORM_LABELS = {
     "seneye": "Seneye style (stacked 24h graphs, like seneye.me)",
     "compact": "HA built-in compact (tiles, phone friendly)",
     "grouped": "HA built-in grouped (water and light views)",
-    "none": "None (no dashboard)",
+    "none": "None (strategy dashboard shows a notice)",
 }
 
 
@@ -864,7 +865,7 @@ def validate_debug_logger(value: object) -> str:
 
 # Dashboard settings (v0.4.0). Every default reproduces the
 # v0.3.9 dashboard exactly; changing one rebuilds the generated
-# dashboard (edited dashboards are still never touched).
+# strategy dashboard views.
 #
 # No Configure pick since v0.5.20 (the graph card has
 # its own 24h/7d picker); hours stored by an older
@@ -1021,9 +1022,8 @@ def validate_dashboard_range_lines(value: object) -> str:
 # dashboard. "single" is one graph card with its reading
 # chips. "off" is no graphs section. The HA built-in
 # forms keep their own graphs and ignore this pick. An
-# edited dashboard is never overwritten either way, so
-# the new default only reaches dashboards still exactly
-# as generated.
+# strategy views regenerate on open, so the new
+# default reaches every strategy dashboard.
 CONF_DASHBOARD_GRAPH_STYLE = "dashboard_graph_style"
 DASHBOARD_GRAPH_STYLES = ("panel", "single", "off")
 DEFAULT_DASHBOARD_GRAPH_STYLE = "panel"
@@ -1426,7 +1426,7 @@ def effective_dashboard_form(options: dict | None) -> str:
     Built-in forms and None stand as picked. For the shipped
     cards the form follows the effective card-set pick, so
     the Dashboard section, the Card look section and the
-    generated dashboard always agree on Full vs Card set vs
+    strategy dashboard always agree on Full vs Card set vs
     Compact strip.
     """
     options = options or {}
@@ -1452,7 +1452,7 @@ def validate_dashboard_photo(value: object) -> str:
     if not isinstance(value, str):
         return DEFAULT_DASHBOARD_PHOTO
     text = value.strip()
-    if " " in text or '"' in text or "'" in text:
+    if any(char in text for char in ' \t\r\n"\'<>\\()'):
         return DEFAULT_DASHBOARD_PHOTO
     if text.lower().startswith(("http://", "https://", "/local/")):
         return text
@@ -1637,7 +1637,7 @@ def validate_dashboard_heater_alarm_entity(
 
 # Per-tank scoping for the heater / feed / photo picks.
 # Those three picks are single values in Configure, but a
-# generated dashboard has one view per tank: stamping the
+# strategy dashboard has one view per tank: stamping the
 # same heater (with working controls), feed button or
 # photo on every tank is wrong on every tank but one —
 # the heater controls would operate the wrong tank's

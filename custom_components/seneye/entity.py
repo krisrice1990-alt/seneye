@@ -286,6 +286,97 @@ def _registry_flag(value: object) -> str | None:
     return str(getattr(value, "value", value)).lower()
 
 
+def async_apply_temperature_unit(
+    hass, entry, device_ids, temperature_unit
+) -> int:
+    """Write the picked temperature unit to the registry.
+
+    Called only when the user changes the temperature unit
+    in Seneye options -- never at setup, where it would
+    reset a unit picked in the entity settings. Own
+    entities for tanks on the account only. Returns how
+    many entities were updated.
+    """
+    if temperature_unit not in ("°C", "°F"):
+        return 0
+    from homeassistant.helpers import entity_registry as er
+
+    try:
+        registry = er.async_get(hass)
+    except Exception:
+        _LOGGER.debug(
+            "Seneye temperature unit apply skipped",
+            exc_info=True,
+        )
+        return 0
+    identity = entry_identity(entry)
+    entry_id = entry.entry_id
+    current_devices = {str(d) for d in device_ids or ()}
+    update_options = getattr(
+        registry, "async_update_entity_options", None
+    )
+    if not callable(update_options):
+        return 0
+    temp_keys = {
+        "temperature",
+        "temperature_safe_min",
+        "temperature_safe_max",
+        "temperature_safe_min_setting",
+        "temperature_safe_max_setting",
+    }
+    updated = 0
+    for item in entity_registry_entries(er, registry, entry_id):
+        if getattr(item, "platform", None) != DOMAIN:
+            continue
+        if getattr(item, "config_entry_id", None) != entry_id:
+            continue
+        parsed = parse_entity_unique_id_any(
+            getattr(item, "unique_id", "")
+        )
+        if parsed is None:
+            continue
+        item_identity, device_id, key = parsed
+        if item_identity != identity:
+            continue
+        if current_devices and device_id not in current_devices:
+            continue
+        if key not in temp_keys:
+            continue
+        domain = getattr(item, "domain", None)
+        if domain not in ("sensor", "number"):
+            continue
+        options = getattr(item, "options", None) or {}
+        domain_options = (
+            options.get(domain)
+            if isinstance(options, dict)
+            else None
+        )
+        if (
+            isinstance(domain_options, dict)
+            and domain_options.get("unit_of_measurement")
+            == temperature_unit
+        ):
+            continue
+        merged = {
+            **(
+                domain_options
+                if isinstance(domain_options, dict)
+                else {}
+            ),
+            "unit_of_measurement": temperature_unit,
+        }
+        try:
+            update_options(item.entity_id, domain, merged)
+        except Exception:
+            _LOGGER.debug(
+                "Seneye temperature unit apply failed",
+                exc_info=True,
+            )
+            continue
+        updated += 1
+    return updated
+
+
 def async_repair_registry_entities(
     hass,
     entry,
@@ -326,10 +417,11 @@ def async_repair_registry_entities(
       orphans. Only this integration's entities for a tank
       on this account now, owned by this entry or by no
       live entry; another live entry's are never touched.
-    * Temperature entities' registry unit is synced to the
-      picked unit (their native unit is Celsius and HA
-      converts once to the registry unit; without this a
-      changed pick never reaches existing entities).
+    * The temperature registry unit is NOT touched here:
+      it belongs to the user's entity settings and is only
+      written when the unit changes in Seneye options
+      (async_apply_temperature_unit). ``temperature_unit``
+      is accepted and ignored for older callers.
     * An empty device left by a removed-and-re-added entry
       (old identity, same tank, no entities left, owned by
       no live entry) is removed once the current-identity
@@ -562,72 +654,13 @@ def async_repair_registry_entities(
             )
             continue
         counts["adopted"] += 1
-    # Temperature registry-unit sync (own entities only).
-    if temperature_unit in ("°C", "°F"):
-        update_options = getattr(
-            registry, "async_update_entity_options", None
-        )
-        if callable(update_options):
-            temp_keys = {
-                "temperature",
-                "temperature_safe_min",
-                "temperature_safe_max",
-                "temperature_safe_min_setting",
-                "temperature_safe_max_setting",
-            }
-            for item in entity_registry_entries(
-                er, registry, entry_id
-            ):
-                if getattr(item, "platform", None) != DOMAIN:
-                    continue
-                if getattr(item, "config_entry_id", None) != entry_id:
-                    continue
-                parsed = parse_entity_unique_id_any(
-                    getattr(item, "unique_id", "")
-                )
-                if parsed is None:
-                    continue
-                item_identity, device_id, key = parsed
-                if item_identity != identity:
-                    continue
-                if device_id not in current_devices:
-                    continue
-                if key not in temp_keys:
-                    continue
-                domain = getattr(item, "domain", None)
-                if domain not in ("sensor", "number"):
-                    continue
-                options = getattr(item, "options", None) or {}
-                domain_options = (
-                    options.get(domain)
-                    if isinstance(options, dict)
-                    else None
-                )
-                if (
-                    isinstance(domain_options, dict)
-                    and domain_options.get("unit_of_measurement")
-                    == temperature_unit
-                ):
-                    continue
-                merged = {
-                    **(
-                        domain_options
-                        if isinstance(domain_options, dict)
-                        else {}
-                    ),
-                    "unit_of_measurement": temperature_unit,
-                }
-                try:
-                    update_options(
-                        item.entity_id, domain, merged
-                    )
-                except Exception:
-                    _LOGGER.debug(
-                        "Seneye temperature unit sync failed",
-                        exc_info=True,
-                    )
-                    continue
-                counts["unit_synced"] += 1
+    # Temperature unit: the entity-registry option is the
+    # user's (entity settings), never rewritten at setup --
+    # doing so reset a hand-picked °F back to the integration
+    # default on every restart/reload. It is written only
+    # when the user changes the unit in Seneye options; see
+    # async_apply_temperature_unit, called from the options
+    # update listener at that moment.
     # Empty old-identity device cleanup (re-added account).
     try:
         from homeassistant.helpers import device_registry as dr
@@ -704,13 +737,12 @@ def async_repair_registry_entities(
         _LOGGER.info(
             "Seneye registry repair: %d adopted, %d unhidden, "
             "%d re-enabled, %d orphans removed, "
-            "%d temperature units synced, "
+            ""
             "%d empty devices removed",
             counts["adopted"],
             counts["unhidden"],
             counts["enabled"],
             counts["removed"],
-            counts["unit_synced"],
             counts["devices_removed"],
         )
     return counts

@@ -9,13 +9,15 @@
  *   custom:seneye-status-card    status, slide, problems, buttons
  *   custom:seneye-compact-card   one-line strip
  *   custom:seneye-graph-card     24h graph, reading picker
+ *   strategy type custom:seneye  dashboard the user adds;
+ *                                views generated on open
  * Each has its own visual editor (entity pickers for every
  * entity the card reads, auto-filled from Seneye entities)
  * and a stub config for the card picker preview (no
  * entities picked yet, so the preview shows honest
  * placeholders, never sample readings).
  *
- * Config (the generated dashboard fills this in for you):
+ * Config (the strategy dashboard fills this in for you):
  *   type: custom:seneye-card
  *   name: Reef Tank            (optional)
  *   entities:                  (key -> entity_id map)
@@ -49,7 +51,7 @@
  *                               the strip with a plain note)
  *   show_status: true          (status pill / slide / problems,
  *                               default on; full/status/compact.
- *                               The generated dashboard sets it
+ *                               The strategy dashboard sets it
  *                               false when Status is unticked,
  *                               so hidden stays hidden instead
  *                               of a not-set-up placeholder)
@@ -59,7 +61,7 @@
  *   spectrum_style: curve|bars (full/light spectrum area:
  *                               curve default; bars = compact
  *                               horizontal B/G/R bars — the
- *                               generated dashboard top card
+ *                               strategy dashboard top card
  *                               uses bars when its graph panel
  *                               below already carries RAW)
  *   show_range_lines: true     (user-limit lines on the
@@ -83,7 +85,7 @@
  *   and dropped on the next editor save: there is no demo
  *   mode and no sample data. With no entities picked the
  *   card shows placeholders saying so.
- *   model: reef|home|pond      (generated dashboard sets it;
+ *   model: reef|home|pond      (strategy dashboard sets it;
  *                               Reef has PAR/Lux/Kelvin and
  *                               no Light, Home/Pond have
  *                               Light and no PAR, lux/kelvin
@@ -371,7 +373,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.43";
+const SENEYE_CARD_VERSION = "0.5.44";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -2153,7 +2155,7 @@ class SeneyeBaseCard extends HTMLElement {
     return this._config?.show_status !== false;
   }
 
-  // Tank model: generated dashboard writes it, else the
+  // Tank model: strategy dashboard writes it, else the
   // picked device, else the device the entities belong to.
   _model() {
     const cacheKey = `${this._config?.model || ""}|` +
@@ -2399,7 +2401,7 @@ class SeneyeBaseCard extends HTMLElement {
   // reading or limit entity is configured, plus any in the
   // tile pick. NH4 joins only once its max limit is
   // configured. Unticking a tile/graph never silences its
-  // warning -- the generated dashboard hands the warning
+  // warning -- the strategy dashboard hands the warning
   // entities over even for unticked readings. With nothing
   // configured at all the default water readings
   // placeholder as not checked, never an implied all-clear.
@@ -2507,7 +2509,7 @@ class SeneyeBaseCard extends HTMLElement {
     const tag = "button";
     const dial = look && look !== "tiles";
     return `<${tag} class="tile unavailable${dial ? ` dial ${look}` : ""}"
-        data-key="${key}" data-missing="${esc(reason)}"
+        data-key="${esc(key)}" data-missing="${esc(reason)}"
         aria-label="${esc(this._title(key))} ${esc(reason)}">
       <span class="tile-icon" aria-hidden="true">${icon}</span>
       <span class="tile-value unavailable-value">${esc(reason)}</span>
@@ -2524,7 +2526,7 @@ class SeneyeBaseCard extends HTMLElement {
       ? (this._missingReason(key) || "not a number") : null;
     const shown = esc(state.raw);
     const tag = "button";
-    return `<${tag} class="tile ${judgement}" data-key="${key}"
+    return `<${tag} class="tile ${judgement}" data-key="${esc(key)}"
         ${reason ? `data-missing="${esc(reason)}"` : ""}
         aria-label="${esc(this._title(key))} ${shown} ${esc(state.unit)}${reason ? ` ${esc(reason)}` : ""}">
       <span class="tile-icon" aria-hidden="true">${icon}</span>
@@ -2601,7 +2603,7 @@ class SeneyeBaseCard extends HTMLElement {
     const arc = look === "gauges" ? 0.75 : 1;
     const shown = esc(state.raw);
     const tag = "button";
-    return `<${tag} class="tile dial ${look} ${judgement}" data-key="${key}"
+    return `<${tag} class="tile dial ${look} ${judgement}" data-key="${esc(key)}"
         title="${esc(this._dialScaleLabel(key))}"
         aria-label="${esc(this._title(key))} ${shown} ${esc(state.unit)}; ${esc(this._dialScaleLabel(key))}">
       <svg viewBox="0 0 84 84" aria-hidden="true">
@@ -2838,7 +2840,7 @@ class SeneyeBaseCard extends HTMLElement {
   }
 
   // Compact horizontal B/G/R bars instead of the curve
-  // (spectrum_style: bars). The generated dashboard top
+  // (spectrum_style: bars). The strategy dashboard top
   // card uses these when the graph panel below already
   // carries the RAW graph, so the curve is not duplicated
   // in the top card (reporter ask); a hand full/light card
@@ -3123,13 +3125,13 @@ class SeneyeBaseCard extends HTMLElement {
       const state = this._state(key);
       if (state && state.raw === "on") {
         shownOn.add(key);
-        pills.push(`<span class="pill bad" data-problem="${key}">⚠️ ${esc(this._t(key))}</span>`);
+        pills.push(`<span class="pill bad" data-problem="${esc(key)}">⚠️ ${esc(this._t(key))}</span>`);
       } else if (state && state.raw === "off") {
         // Real reported no-problem: no pill.
       } else {
         const reason = this._missingReason(key) ||
           `unexpected state ${state?.raw ?? ""}`;
-        pills.push(`<span class="pill warn" data-problem="${key}" data-missing="${esc(reason)}">? ${esc(this._t(key))}: ${esc(reason)}</span>`);
+        pills.push(`<span class="pill warn" data-problem="${esc(key)}" data-missing="${esc(reason)}">? ${esc(this._t(key))}: ${esc(reason)}</span>`);
       }
     }
     if (notPicked.length) {
@@ -3153,7 +3155,7 @@ class SeneyeBaseCard extends HTMLElement {
         const age = Number(attrs.reading_age_minutes);
         const ageText = key === "stale_readings" &&
             Number.isFinite(age) ? ` (reading age ${age} min)` : "";
-        pills.push(`<span class="pill bad" data-problem="${key}" data-source="status-attributes">⚠️ ${esc(this._t(key))}${esc(ageText)}</span>`);
+        pills.push(`<span class="pill bad" data-problem="${esc(key)}" data-source="status-attributes">⚠️ ${esc(this._t(key))}${esc(ageText)}</span>`);
       }
     }
     return pills.length
@@ -4763,11 +4765,10 @@ class SeneyeBaseCard extends HTMLElement {
     const photo = typeof config.photo === "string" &&
       /^(https?:\/\/|\/local\/)/.test(config.photo.trim())
       ? config.photo.trim() : "";
-    // CSS url() escaping, not HTML escaping: an & in a
-    // signed photo URL must stay & inside <style> (raw
-    // text), while quotes/backslashes/parens are escaped.
-    const photoCss = photo.replace(/["\\()\s]/g,
-      (c) => `\\${c}`);
+    // The photo URL never enters the stylesheet or any
+    // HTML string: it is set on the element below with
+    // element.style.backgroundImage, so a URL containing
+    // </style> or quotes cannot break out into markup.
     const statusPill = this._statusPill();
     // Slide section shows whenever the status section is on
     // for a kind that renders it — placeholder with the real
@@ -4785,7 +4786,7 @@ class SeneyeBaseCard extends HTMLElement {
       if (!state) {
         const reason = this._missingReason(key) || "no data";
         return `<${tag} class="strip-item unavailable"
-          data-key="${key}" data-missing="${esc(reason)}"
+          data-key="${esc(key)}" data-missing="${esc(reason)}"
           aria-label="${esc(this._title(key))} ${esc(reason)}">
         <span class="strip-title">${esc(this._title(key))}</span>
         <span class="strip-value">${esc(reason)}</span>
@@ -4795,7 +4796,7 @@ class SeneyeBaseCard extends HTMLElement {
         ? (this._missingReason(key) || "not a number") : null;
       const judgement = this._judge(key, state.value);
       return `<${tag} class="strip-item ${judgement}"
-          data-key="${key}" ${reason ? `data-missing="${esc(reason)}"` : ""}
+          data-key="${esc(key)}" ${reason ? `data-missing="${esc(reason)}"` : ""}
           aria-label="${esc(this._title(key))} ${esc(state.raw)}${reason ? ` ${esc(reason)}` : ""}">
         <span class="strip-title">${esc(this._title(key))}</span>
         <span class="strip-value">${esc(state.raw)}<small>${esc(state.unit)}</small></span>
@@ -4824,7 +4825,7 @@ class SeneyeBaseCard extends HTMLElement {
         : key === "raw"
           ? seneyeRgbDots(["blue", "green", "red"]) : "";
       return `<button class="chip ${key === graphKey ? "active" : ""}${reason ? " unavailable" : ""}"
-          data-graph-reading="${key}"
+          data-graph-reading="${esc(key)}"
           ${reason ? `data-missing="${esc(reason)}" title="${esc(reason)}"` : ""}
           aria-label="${esc(this._title(key))}${reason ? ` ${esc(reason)}` : ""}">${dots}${esc(this._chipLabel(key))}${reason ? " ?" : ""}</button>`;
     }).join("");
@@ -4890,7 +4891,7 @@ class SeneyeBaseCard extends HTMLElement {
     const graphNow = kind === "graph" && !graphKey
       ? `<div class="graph-now graph-missing" data-graph-key=""><span class="graph-now-title">${esc(this._t("all_graph_hidden"))}</span><span class="graph-now-value unknown">—</span></div>`
       : kind === "graph" && graphKey
-      ? `<div class="graph-now" data-graph-key="${graphKey}"><span class="graph-now-title">${esc(this._title(graphKey))}:${seneyeGraphInfoButton(graphKey, this._t("graph_info"))}</span><span class="graph-now-value ${graphValueClass}">${graphKey === "rgb"
+      ? `<div class="graph-now" data-graph-key="${esc(graphKey)}"><span class="graph-now-title">${esc(this._title(graphKey))}:${seneyeGraphInfoButton(graphKey, this._t("graph_info"))}</span><span class="graph-now-value ${graphValueClass}">${graphKey === "rgb"
           ? rgbHeader
           : graphKey === "raw"
           ? rawHeader
@@ -5006,9 +5007,7 @@ class SeneyeBaseCard extends HTMLElement {
       .photo { margin: -18px -18px 14px; min-height: 150px;
         border-radius: 14px 14px 0 0; background-size: cover;
         background-position: center; display: flex; align-items: flex-end;
-        padding: 14px 18px; color: #fff;
-        background-image: linear-gradient(transparent 30%, rgba(0,0,0,.72)),
-          url("${photoCss}"); }
+        padding: 14px 18px; color: #fff; }
       .card.compact .photo { margin: -12px -12px 10px; min-height: 90px; }
       header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; width: 100%; }
       h2 { margin: 0; font-size: 1.45rem; letter-spacing: .01em; flex: 1; min-width: 8rem; }
@@ -5328,7 +5327,7 @@ class SeneyeBaseCard extends HTMLElement {
       .slide-ring svg { width: 118px; height: 118px; }
       .slide-ring .tile-value { font-size: 1.4rem; font-weight: 800; }
     </style>
-    <div class="card ${theme} ${layout} kind-${kind}${config.hide_top_border === true ? " no-top-border" : ""}${config.accent === "theme" ? " accent-theme" : ""}">
+    <div class="card ${esc(theme)} ${esc(layout)} kind-${esc(kind)}${config.hide_top_border === true ? " no-top-border" : ""}${config.accent === "theme" ? " accent-theme" : ""}">
       ${config.hide_header === true ? ""
       : photo ? `<div class="photo"><header>
           <h2>${preset.icon} ${esc(name)}</h2>
@@ -5348,11 +5347,11 @@ class SeneyeBaseCard extends HTMLElement {
         ${alerts.map(esc).join("<br>")}</div>` : ""}
       ${alertUnknown.length ? `<div class="alert unknown" role="note">? User limits not checked<br>
         ${alertUnknown.map(esc).join("<br>")}</div>` : ""}
-      ${pickedTiles ? `<div class="grid ${tileSize}">${pickedTiles}</div>` : ""}
-      ${waterTiles ? `<div class="grid ${tileSize}">${waterTiles}</div>` : ""}
+      ${pickedTiles ? `<div class="grid ${esc(tileSize)}">${pickedTiles}</div>` : ""}
+      ${waterTiles ? `<div class="grid ${esc(tileSize)}">${waterTiles}</div>` : ""}
       ${lightTiles ? `${kind === "full" && this._supported("light") ? `<div class="section">${esc(this._t("light"))}</div>` : ""}
-        <div class="grid ${tileSize}">${lightTiles}</div>` : ""}
-      ${genericTiles ? `<div class="grid ${tileSize}">${genericTiles}</div>` : ""}
+        <div class="grid ${esc(tileSize)}">${lightTiles}</div>` : ""}
+      ${genericTiles ? `<div class="grid ${esc(tileSize)}">${genericTiles}</div>` : ""}
       ${strip ? `<div class="strip">${strip}</div>` : ""}
       ${this._heaterRow()}
       ${kind === "graph" ? `${config.hide_chip_row === true ? "" : `<div class="chips">${graphChips}</div>`}${graphNow}` : ""}
@@ -5432,6 +5431,14 @@ class SeneyeBaseCard extends HTMLElement {
       backdrop.addEventListener("keydown", (e) => {
         if (e.key === "Escape") closeInfo();
       });
+    }
+    // Photo header background, set from JavaScript only:
+    // the URL is never built into HTML or the stylesheet.
+    const photoEl = this.shadowRoot.querySelector(".photo");
+    if (photoEl && photo) {
+      photoEl.style.backgroundImage =
+        "linear-gradient(transparent 30%, rgba(0,0,0,.72)), " +
+        `url(${JSON.stringify(photo)})`;
     }
     this._bindHistoryHover();
     this.shadowRoot.querySelectorAll("[data-heater-mode]")
@@ -5545,7 +5552,7 @@ class SeneyeCardEditor extends HTMLElement {
   }
 
   // Tank model from the picked device, the entities' device,
-  // or the generated dashboard's model key. Unknown until a
+  // or the strategy dashboard's model key. Unknown until a
   // device is known.
   _modelInfo() {
     if (this._modelCache) return this._modelCache;
@@ -6093,9 +6100,9 @@ class SeneyeCardEditor extends HTMLElement {
       .includes(kind);
     const showSpectrum = ["full", "light", "graph"].includes(kind);
     const select = (id, label, options, value) => `
-      <label for="${id}">${label}</label>
-      <select id="${id}">${options.map(([v, text]) =>
-        `<option value="${v}" ${v === value ? "selected" : ""}>${text}</option>`
+      <label for="${esc(id)}">${esc(label)}</label>
+      <select id="${esc(id)}">${options.map(([v, text]) =>
+        `<option value="${esc(v)}" ${v === value ? "selected" : ""}>${esc(text)}</option>`
       ).join("")}</select>`;
     const devices = seneyeDevices(this._hass);
     // Several tanks and nothing anchoring this card to one:
@@ -6126,10 +6133,10 @@ class SeneyeCardEditor extends HTMLElement {
       ).join("");
     };
     const entityField = ([key, label, domains]) => pickerReady
-      ? `<ha-entity-picker data-entity-key="${key}"
+      ? `<ha-entity-picker data-entity-key="${esc(key)}"
           label="${esc(label)}"></ha-entity-picker>`
-      : `<label for="entity-${key}">${esc(label)}</label>
-        <select id="entity-${key}" data-entity-select="${key}">
+      : `<label for="entity-${esc(key)}">${esc(label)}</label>
+        <select id="entity-${esc(key)}" data-entity-select="${esc(key)}">
           ${fallbackOptions(key, domains)}</select>`;
     const feedDomain = String(c.feed_entity || "").split(".")[0];
     const feedUnsupported = !!c.feed_entity &&
@@ -6177,10 +6184,10 @@ class SeneyeCardEditor extends HTMLElement {
     const heaterPieceFields = !showHeater ? ""
       : HEATER_PIECE_FIELDS.map(([key, label, domains]) =>
         pickerReady
-          ? `<ha-entity-picker id="${key}"
+          ? `<ha-entity-picker id="${esc(key)}"
               label="${esc(label)}"></ha-entity-picker>`
-          : `<label for="${key}">${esc(label)}</label>
-            <select id="${key}" data-heater-piece-select="${key}">
+          : `<label for="${esc(key)}">${esc(label)}</label>
+            <select id="${esc(key)}" data-heater-piece-select="${esc(key)}">
               <option value="">— none —</option>
               ${Object.keys(this._hass?.states || {})
                 .filter((id) =>
@@ -6195,11 +6202,11 @@ class SeneyeCardEditor extends HTMLElement {
             </select>`).join("");
     const readingRow = (key, index, shown) => `
       <div class="row">
-        <label class="grow"><input type="checkbox" data-reading="${key}"
+        <label class="grow"><input type="checkbox" data-reading="${esc(key)}"
           ${shown ? "checked" : ""}> ${esc(this._title(key))}</label>
-        ${shown ? `<button data-move="${key}:-1" ${index === 0 ? "disabled" : ""}
+        ${shown ? `<button data-move="${esc(key)}:-1" ${index === 0 ? "disabled" : ""}
             aria-label="Move up">↑</button>
-          <button data-move="${key}:1"
+          <button data-move="${esc(key)}:1"
             ${index === picked.length - 1 ? "disabled" : ""}
             aria-label="Move down">↓</button>` : ""}
       </div>`;
@@ -6326,7 +6333,7 @@ class SeneyeCardEditor extends HTMLElement {
           ? c.reading : "temperature") : ""}
       ${kind === "graph" ? `<label>${esc(this._t("graph_buttons_shown"))}</label>
       ${this._graphChipEditorKeys().map((key) => `
-      <label><input type="checkbox" data-graph-chip="${key}"
+      <label><input type="checkbox" data-graph-chip="${esc(key)}"
         ${seneyeNormalizeHiddenReadings(c.hidden_readings).includes(key) ? "" : "checked"}>
         ${esc(this._title(key))}</label>`).join("")}
       <label><input id="hide_chip_row" type="checkbox"
@@ -6710,6 +6717,65 @@ const SENEYE_CARDS = [
 // HTML page) defines without waiting for <home-assistant>. The
 // Lovelace resource load path runs after boot and defines
 // at once.
+
+// ------------------------------------------------------------------
+// Dashboard strategy (explicit opt-in only).
+//
+// Seneye never creates a dashboard. The user adds one and sets
+// its raw configuration to:
+//
+//   strategy:
+//     type: custom:seneye
+//
+// Opening that dashboard runs generate() below, which asks the
+// integration (its own seneye/dashboard websocket command) for
+// the views built from the stored dashboard options -- graphs,
+// feed/heater/custom picks and all -- and Home Assistant
+// renders them. Deleting the dashboard deletes it for good;
+// reopening regenerates from current entities and options.
+// ------------------------------------------------------------------
+async function seneyeStrategyViews(config, hass) {
+  const message = { type: "seneye/dashboard" };
+  if (config && typeof config.entry_id === "string" &&
+      config.entry_id) {
+    message.entry_id = config.entry_id;
+  }
+  try {
+    const result = await hass.callWS(message);
+    if (result && Array.isArray(result.views) &&
+        result.views.length) {
+      return result.views;
+    }
+    throw new Error("empty Seneye dashboard answer");
+  } catch (err) {
+    return [{
+      title: "Seneye",
+      path: "seneye",
+      icon: "mdi:fishbowl-outline",
+      cards: [{
+        type: "markdown",
+        content: "## Seneye dashboard could not load\n\n" +
+          "Check the Seneye integration is loaded, then " +
+          "reopen this dashboard.",
+      }],
+    }];
+  }
+}
+class SeneyeDashboardStrategy extends HTMLElement {
+  static async generate(config, hass) {
+    return { views: await seneyeStrategyViews(config, hass) };
+  }
+}
+class SeneyeViewStrategy extends HTMLElement {
+  static async generate(config, hass) {
+    const views = await seneyeStrategyViews(config, hass);
+    const wanted = config && typeof config.view === "string"
+      ? config.view : "";
+    return views.find((view) => view.path === wanted) ||
+      views[0];
+  }
+}
+
 let seneyeCardsDefined = false;
 function defineSeneyeCards() {
   if (seneyeCardsDefined) return;
@@ -6723,6 +6789,14 @@ function defineSeneyeCards() {
     if (!customElements.get(editorTag)) {
       customElements.define(editorTag, seneyeEditorClass(kind));
     }
+  }
+  if (!customElements.get("ll-strategy-dashboard-seneye")) {
+    customElements.define("ll-strategy-dashboard-seneye",
+      SeneyeDashboardStrategy);
+  }
+  if (!customElements.get("ll-strategy-view-seneye")) {
+    customElements.define("ll-strategy-view-seneye",
+      SeneyeViewStrategy);
   }
   window.customCards = window.customCards || [];
   for (const [tag, , name, description] of SENEYE_CARDS) {

@@ -20,15 +20,15 @@ from custom_components.seneye import const, dashboard as dashboard_mod  # noqa: 
 class ThreadTaskTests(unittest.TestCase):
     def test_version_bumped(self):
         manifest = json.loads((PKG / "manifest.json").read_text())
-        self.assertEqual(manifest["version"], "0.5.43")
-        self.assertEqual(const.VERSION, "0.5.43")
+        self.assertEqual(manifest["version"], "0.5.44")
+        self.assertEqual(const.VERSION, "0.5.44")
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.43"',
+            'SENEYE_CARD_VERSION = "0.5.44"',
             (PKG / "frontend" / "seneye-card.js").read_text(),
         )
         readme = (ROOT / "README.md").read_text()
-        self.assertIn("Seneye cards v0.5.43", readme)
-        self.assertIn("seneye/v0.5.43/blueprints", readme)
+        self.assertIn("Seneye cards v0.5.44", readme)
+        self.assertIn("seneye/v0.5.44/blueprints", readme)
 
     def test_no_direct_async_create_task_outside_helper(self):
         for path in PKG.glob("*.py"):
@@ -101,45 +101,15 @@ class ThreadTaskTests(unittest.TestCase):
         asyncio.run(run())
 
     def test_dashboard_sync_scheduled_from_thread(self):
-        async def run():
-            entry = FakeEntry()
-            coordinator = types.SimpleNamespace(
-                data={}, spectrum={},
-                async_add_listener=lambda cb: (lambda: None),
-            )
-            hass = FakeHass([entry])
-            hass.loop = asyncio.get_running_loop()
-            tasks = []
+        # No dashboard sync task is scheduled from anywhere: the
+        # registry watch is @callback (loop) and generation is on
+        # dashboard open only.
+        source = (
+            pathlib.Path(__file__).resolve().parent.parent
+            / "custom_components" / "seneye" / "dashboard.py"
+        ).read_text()
+        self.assertIn("@callback", source)
+        self.assertIn("def _on_registry_update", source)
+        self.assertNotIn("async_schedule_dashboard_sync", source)
+        self.assertNotIn("lovelace/dashboards/create", source)
 
-            def create_task(coro):
-                task = asyncio.ensure_future(coro)
-                tasks.append(task)
-                return task
-
-            hass.async_create_task = create_task
-            original = dashboard_mod.async_sync_dashboard
-
-            async def fake_sync(_h, _e, _c):
-                return True
-
-            dashboard_mod.async_sync_dashboard = fake_sync
-            try:
-                thread = threading.Thread(
-                    target=dashboard_mod.async_schedule_dashboard_sync,
-                    args=(hass, entry, coordinator),
-                )
-                thread.start()
-                thread.join()
-                # Nothing created in the worker thread.
-                self.assertEqual(tasks, [])
-                await asyncio.sleep(0.05)
-                self.assertEqual(len(tasks), 1)
-                await tasks[0]
-            finally:
-                dashboard_mod.async_sync_dashboard = original
-
-        asyncio.run(run())
-
-
-if __name__ == "__main__":
-    unittest.main()

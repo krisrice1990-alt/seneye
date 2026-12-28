@@ -1537,7 +1537,7 @@ class WriteWiringTests(unittest.TestCase):
             async def refresh():
                 coordinator.last_update_success = refresh_ok
 
-            coordinator.async_request_refresh = refresh
+            coordinator.async_refresh = refresh
         return coordinator, entry, device, calls
 
     def test_maintenance_no_post_when_already_desired(self):
@@ -1625,7 +1625,7 @@ class WriteWiringTests(unittest.TestCase):
             if state != "keep":
                 device.maintenance_active = state
 
-        coordinator.async_request_refresh = refresh
+        coordinator.async_refresh = refresh
         return calls
 
     def test_maintenance_pre_refresh_fail_no_blind_toggle(self):
@@ -1822,7 +1822,7 @@ class WriteWiringTests(unittest.TestCase):
             coordinator.last_update_success = True
             device.slide_serial = serial
 
-        coordinator.async_request_refresh = refresh
+        coordinator.async_refresh = refresh
 
     def test_slide_406_old_good_slide_not_confirmed(self):
         # Re-audit B4: 406 + any wrong_slide=False/unexpired
@@ -2510,8 +2510,8 @@ class DashboardTests(unittest.TestCase):
             manifest["dependencies"], ["frontend", "http"]
         )
         self.assertEqual(manifest["after_dependencies"], ["lovelace"])
-        self.assertEqual(manifest["version"], "0.5.43")
-        self.assertEqual(const.VERSION, "0.5.43")
+        self.assertEqual(manifest["version"], "0.5.44")
+        self.assertEqual(const.VERSION, "0.5.44")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -2557,7 +2557,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.43",
+            "/seneye-card/seneye-card.js?v=0.5.44",
         )
 
         registered = []
@@ -2610,13 +2610,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(registered[0].url_path, "/seneye-card")
         self.assertTrue(registered[0].path.endswith("frontend"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.43"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.44"]
         )
         # Lovelace module resource created for dashboards.
         self.assertEqual(
             resources.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.43"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.44"}],
         )
         # Second call: static path once per run, no duplicate
         # resource (extra-JS stub appends; real HA dedupes).
@@ -2642,11 +2642,11 @@ class DashboardTests(unittest.TestCase):
             {"id": "c", "res_type": "module",
              "url": "/hacsfiles/other/other.js"},
             {"id": "d", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.43"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.44"},
             {"id": "e", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.43"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.44"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.43"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.44"},
             {"id": "g", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=custom"},
         ])
@@ -2669,7 +2669,7 @@ class DashboardTests(unittest.TestCase):
             {"id": "a", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=0.5.1"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.43"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.44"},
         ])
         hass2b.data["lovelace"] = _Lovelace(different)
         self.assertTrue(
@@ -2679,7 +2679,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             different.updated,
             [("a", {"res_type": "module",
-                    "url": "/seneye-card/seneye-card.js?v=0.5.43"})],
+                    "url": "/seneye-card/seneye-card.js?v=0.5.44"})],
         )
         self.assertEqual(different.deleted, [])
 
@@ -3650,12 +3650,9 @@ class DashboardTests(unittest.TestCase):
         )
 
     def test_sync_gauges_use_tweaked_range_values(self):
-        # Graph style off: on the default card form the
-        # panel replaces the gauge extra (v0.5.26), so the
-        # gauges themselves are exercised graph-off.
-        dashboards = {}
-        collection = _FakeCollection(dashboards)
-        hass = self._hass_with_lovelace(dashboards, collection)
+        # Strategy generation (no dashboard created): gauges use
+        # the tweaked range value, and a tweak changes signature.
+        hass = FakeHass()
         entry = FakeEntry(options={
             "dashboard_gauges": "on",
             "dashboard_graph_style": "off",
@@ -3664,92 +3661,54 @@ class DashboardTests(unittest.TestCase):
         })
         coordinator = self._coordinator()
         coordinator.range_values = {("1", "temperature_safe_min"): 25.5}
-        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
-            hass, entry, coordinator
-        )))
-        saved = dashboards["seneye-entry-1"].config
+        config = dashboard_mod.async_generate_dashboard_config(
+            hass, entry, coordinator)
         gauges = [
-            c for c in view_cards(saved["views"][0])
+            c for c in view_cards(config["views"][0])
             if c["type"] == "gauge"
             and "Slide countdown" not in str(c.get("name"))
         ]
         self.assertEqual(len(gauges), 4)
-        temp = gauges[0]
-        self.assertEqual(temp["segments"][1]["from"], 25.5)
-        # A range tweak changes the sync signature, so the
-        # dashboard rebuilds and gauge colours follow.
+        self.assertEqual(gauges[0]["segments"][1]["from"], 25.5)
         before = dashboard_mod._device_signature(coordinator)
         coordinator.range_values[("1", "temperature_safe_min")] = 26.0
         self.assertNotEqual(
-            before, dashboard_mod._device_signature(coordinator)
-        )
+            before, dashboard_mod._device_signature(coordinator))
 
     def test_sync_creates_then_updates_managed(self):
+        # Explicit opt-in only: generation creates/saves nothing,
+        # returns views for the form picked, marker not sent.
         dashboards = {}
         collection = _FakeCollection(dashboards)
         hass = self._hass_with_lovelace(dashboards, collection)
         entry = FakeEntry(options={"dashboard_form": "compact"})
-        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
-            hass, entry, self._coordinator()
-        )))
-        self.assertEqual(collection.created[0]["url_path"], "seneye-entry-1")
-        self.assertTrue(collection.created[0]["show_in_sidebar"])
-        saved = dashboards["seneye-entry-1"].config
-        self.assertEqual(saved["seneye_managed"]["form"], "compact")
-        entity_ids = str(saved)
-        self.assertIn("sensor.reef_6_foot_temperature", entity_ids)
-        self.assertIn("binary_sensor.reef_6_foot_slide_expired", entity_ids)
-        # Unconfirmed suggestion lines still resolve from the
-        # registry and are referenced (grey, not judging).
+        config = dashboard_mod.async_generate_dashboard_config(
+            hass, entry, self._coordinator())
+        self.assertEqual(collection.created, [])
+        self.assertEqual(dashboards, {})
+        self.assertNotIn("seneye_managed", config)
+        self.assertIn("sensor.reef_6_foot_temperature", str(config))
         self.assertIn(
-            "sensor.reef_6_foot_temperature_safe_min", entity_ids
-        )
-
-        # Ranges off: rebuilt dashboard references no line
-        # entities, even though they exist in the registry.
+            "binary_sensor.reef_6_foot_slide_expired", str(config))
         entry.options = {
-            "dashboard_form": "compact", "graph_ranges": "off"
-        }
-        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
-            hass, entry, self._coordinator()
-        )))
-        self.assertNotIn(
-            "safe_min", str(dashboards["seneye-entry-1"].config)
-        )
-
-        # Form change rebuilds the managed dashboard in place.
+            "dashboard_form": "compact", "graph_ranges": "off"}
+        dashboard_mod.async_invalidate_dashboard_cache(hass, entry)
+        config = dashboard_mod.async_generate_dashboard_config(
+            hass, entry, self._coordinator())
+        self.assertNotIn("safe_min", str(config))
         entry.options = {"dashboard_form": "grouped"}
-        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
-            hass, entry, self._coordinator()
-        )))
-        saved = dashboards["seneye-entry-1"].config
-        self.assertEqual(saved["seneye_managed"]["form"], "grouped")
-        self.assertEqual(len(collection.created), 1)
-
-        # User edits it: never overwritten, never deleted by "none".
-        dashboards["seneye-entry-1"].config["title"] = "Mine"
-        entry.options = {"dashboard_form": "seneye"}
-        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
-            hass, entry, self._coordinator()
-        )))
-        self.assertEqual(
-            dashboards["seneye-entry-1"].config["title"], "Mine"
-        )
-        entry.options = {"dashboard_form": "none"}
-        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
-            hass, entry, self._coordinator()
-        )))
+        dashboard_mod.async_invalidate_dashboard_cache(hass, entry)
+        config = dashboard_mod.async_generate_dashboard_config(
+            hass, entry, self._coordinator())
+        self.assertTrue(config["views"])
+        self.assertEqual(collection.created, [])
         self.assertEqual(collection.deleted, [])
-        self.assertIn("seneye-entry-1", dashboards)
 
     def test_sync_retries_until_spectrum_entities_registered(self):
-        # Spectrum data landed but its entities are not in the
-        # registry yet (fake returns None for them): sync must
-        # report retry, not save a dashboard without the
-        # spectrum cards.
-        dashboards = {}
-        collection = _FakeCollection(dashboards)
-        hass = self._hass_with_lovelace(dashboards, collection)
+        # Spectrum data but entities not registered: generation
+        # says not ready plainly instead of a dashboard missing
+        # spectrum cards; nothing is created either way.
+        hass = FakeHass()
         entry = FakeEntry(options={"dashboard_form": "seneye"})
         coordinator = self._coordinator()
         coordinator.spectrum = {
@@ -3758,212 +3717,71 @@ class DashboardTests(unittest.TestCase):
                 measured_at=datetime.now(timezone.utc),
             )
         }
-        self.assertFalse(asyncio.run(
-            dashboard_mod.async_sync_dashboard(
-                hass, entry, coordinator
-            )
-        ))
-        self.assertEqual(collection.created, [])
-        # No spectrum data yet: dashboard syncs without waiting
-        # on the website.
+        config = dashboard_mod.async_generate_dashboard_config(
+            hass, entry, coordinator)
+        self.assertIn("not ready", str(config).lower())
         coordinator.spectrum = {}
-        self.assertTrue(asyncio.run(
-            dashboard_mod.async_sync_dashboard(
-                hass, entry, coordinator
-            )
-        ))
+        config = dashboard_mod.async_generate_dashboard_config(
+            hass, entry, coordinator)
+        self.assertIn("sensor.reef_6_foot_temperature", str(config))
 
     def test_none_deletes_untouched_managed(self):
+        # Form none: strategy shows a notice; no dashboard is
+        # created or deleted by the integration.
         dashboards = {}
         collection = _FakeCollection(dashboards)
         hass = self._hass_with_lovelace(dashboards, collection)
-        entry = FakeEntry(options={"dashboard_form": "seneye"})
-        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
-            hass, entry, self._coordinator()
-        )))
-        entry.options = {"dashboard_form": "none"}
-        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
-            hass, entry, self._coordinator()
-        )))
-        self.assertEqual(collection.deleted, ["dash-1"])
-        self.assertNotIn("seneye-entry-1", dashboards)
-        # None again with nothing there is a quiet success.
-        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
-            hass, entry, self._coordinator()
-        )))
+        entry = FakeEntry(options={"dashboard_form": "none"})
+        config = dashboard_mod.async_generate_dashboard_config(
+            hass, entry, self._coordinator())
+        self.assertIn("dashboard is off", str(config))
+        self.assertEqual(collection.created, [])
+        self.assertEqual(collection.deleted, [])
+        self.assertEqual(dashboards, {})
 
     def test_missing_config_repaired_and_none_deletes_it(self):
-        # Re-audit B13: an empty dashboard (ConfigNotFound)
-        # at the first-8 url_path proves nothing — it may be
-        # the user's own. Unproven: never overwritten or
-        # deleted, conflict surfaced (sync safely left alone).
+        # A dashboard at any path is the user's: generation never
+        # reads, overwrites or deletes it, whatever form is picked.
         for form in ("compact", "none"):
             dashboards = {
-                "seneye-entry-1": _FakeDashboard(
-                    missing_config=True
-                )
-            }
+                "seneye-entry-1": _FakeDashboard(missing_config=True)}
             collection = _FakeCollection(dashboards)
-            collection.items = [
-                {"id": "dash-1", "url_path": "seneye-entry-1"}
-            ]
             hass = self._hass_with_lovelace(dashboards, collection)
             entry = FakeEntry(options={"dashboard_form": form})
-            self.assertTrue(asyncio.run(
-                dashboard_mod.async_sync_dashboard(
-                    hass, entry, self._coordinator()
-                )
-            ))
-            self.assertTrue(
-                dashboards["seneye-entry-1"].missing_config
-            )
-            self.assertEqual(
-                dashboards["seneye-entry-1"].saves, []
-            )
-            self.assertEqual(collection.deleted, [])
-            self.assertIn("seneye-entry-1", dashboards)
-
-        # Proven ours (creation-ownership record ties this
-        # exact item id to the full entry id — interrupted
-        # first save): sync repairs it instead of stuck.
-        dashboards = {
-            "seneye-entry-1": _FakeDashboard(missing_config=True)
-        }
-        collection = _FakeCollection(dashboards)
-        collection.items = [
-            {"id": "dash-1", "url_path": "seneye-entry-1"}
-        ]
-        hass = self._hass_with_lovelace(dashboards, collection)
-        entry = FakeEntry(options={"dashboard_form": "compact"})
-        asyncio.run(dashboard_mod._async_record_ownership(
-            hass, entry, "seneye-entry-1", "dash-1"
-        ))
-        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
-            hass, entry, self._coordinator()
-        )))
-        saved = dashboards["seneye-entry-1"].config
-        self.assertEqual(saved["seneye_managed"]["form"], "compact")
-        self.assertEqual(collection.created, [])
-
-        # Proven empty dashboard with form "none": deleted.
-        dashboards = {
-            "seneye-entry-1": _FakeDashboard(missing_config=True)
-        }
-        collection = _FakeCollection(dashboards)
-        collection.items = [
-            {"id": "dash-1", "url_path": "seneye-entry-1"}
-        ]
-        hass = self._hass_with_lovelace(dashboards, collection)
-        entry = FakeEntry(options={"dashboard_form": "none"})
-        asyncio.run(dashboard_mod._async_record_ownership(
-            hass, entry, "seneye-entry-1", "dash-1"
-        ))
-        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
-            hass, entry, self._coordinator()
-        )))
-        self.assertEqual(collection.deleted, ["dash-1"])
-        self.assertNotIn("seneye-entry-1", dashboards)
-
-        # Ownership for a different item id (user deleted
-        # ours and made their own empty dashboard at the
-        # same path) or a different entry: unproven again.
-        for record_entry, record_item in (
-            ("entry-1", "dash-other"),
-            ("entry-99999999", "dash-1"),
-        ):
-            dashboards = {
-                "seneye-entry-1": _FakeDashboard(
-                    missing_config=True
-                )
-            }
-            collection = _FakeCollection(dashboards)
-            collection.items = [
-                {"id": "dash-1", "url_path": "seneye-entry-1"}
-            ]
-            hass = self._hass_with_lovelace(dashboards, collection)
-            entry = FakeEntry(
-                options={"dashboard_form": "compact"}
-            )
-            asyncio.run(dashboard_mod._async_record_ownership(
-                hass,
-                FakeEntry(entry_id=record_entry),
-                "seneye-entry-1",
-                record_item,
-            ))
-            self.assertTrue(asyncio.run(
-                dashboard_mod.async_sync_dashboard(
-                    hass, entry, self._coordinator()
-                )
-            ))
-            self.assertEqual(
-                dashboards["seneye-entry-1"].saves, []
-            )
+            dashboard_mod.async_generate_dashboard_config(
+                hass, entry, self._coordinator())
+            self.assertTrue(dashboards["seneye-entry-1"].missing_config)
+            self.assertEqual(dashboards["seneye-entry-1"].saves, [])
+            self.assertEqual(collection.created, [])
             self.assertEqual(collection.deleted, [])
 
     def test_dashboard_creation_records_ownership(self):
-        # Creation records ownership before the config save,
-        # so losing the config afterwards still proves the
-        # empty dashboard is ours and it repairs in place.
+        # No creation, no ownership record: generation is pure.
         dashboards = {}
         collection = _FakeCollection(dashboards)
         hass = self._hass_with_lovelace(dashboards, collection)
         entry = FakeEntry(options={"dashboard_form": "compact"})
-        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
-            hass, entry, self._coordinator()
-        )))
-        records = asyncio.run(
-            dashboard_mod._async_load_ownership(hass)
-        )
-        self.assertEqual(
-            records["seneye-entry-1"],
-            {"entry_id": "entry-1", "item_id": "dash-1"},
-        )
-        dashboards["seneye-entry-1"].config = None
-        dashboards["seneye-entry-1"].missing_config = True
-        self.assertTrue(asyncio.run(dashboard_mod.async_sync_dashboard(
-            hass, entry, self._coordinator()
-        )))
-        self.assertEqual(
-            dashboards["seneye-entry-1"]
-            .config["seneye_managed"]["form"],
-            "compact",
-        )
-        self.assertEqual(len(collection.created), 1)
-        # Collection unavailable while no dashboard object
-        # is visible: retry, and the ownership record that
-        # proves the item is ours is not cleared on a guess.
-        dashboards.pop("seneye-entry-1")
-        hass.data.pop("websocket_api", None)
-        entry.options = {"dashboard_form": "none"}
-        self.assertFalse(asyncio.run(dashboard_mod.async_sync_dashboard(
-            hass, entry, self._coordinator()
-        )))
-        records = asyncio.run(
-            dashboard_mod._async_load_ownership(hass)
-        )
-        self.assertIn("seneye-entry-1", records)
-        self.assertEqual(collection.deleted, [])
+        config = dashboard_mod.async_generate_dashboard_config(
+            hass, entry, self._coordinator())
+        self.assertTrue(config["views"])
+        self.assertEqual(collection.created, [])
+        self.assertEqual(dashboards, {})
+        self.assertFalse(
+            hasattr(dashboard_mod, "_async_record_ownership"))
+        self.assertFalse(
+            hasattr(dashboard_mod, "_dashboards_collection"))
 
     def test_dashboard_failure_never_breaks_setup(self):
-        dashboards = {}
-        collection = _FakeCollection(dashboards, fail=True)
-        hass = self._hass_with_lovelace(dashboards, collection)
+        # No Lovelace at all: generation still returns views and
+        # the registry watch registers without raising.
         entry = FakeEntry(options={"dashboard_form": "seneye"})
-        # Sync itself reports failure instead of raising.
-        self.assertFalse(asyncio.run(dashboard_mod.async_sync_dashboard(
-            hass, entry, self._coordinator()
-        )))
-        # No Lovelace at all: also a quiet no.
-        self.assertFalse(asyncio.run(dashboard_mod.async_sync_dashboard(
-            FakeHass(), entry, self._coordinator()
-        )))
-        # Scheduling with no task runner must not raise either.
-        dashboard_mod.async_schedule_dashboard_sync(
-            hass, entry, self._coordinator()
-        )
-
-
-    # ---- Group 8A: dashboard toggles + frontend (simulated) ----
+        config = dashboard_mod.async_generate_dashboard_config(
+            FakeHass(), entry, self._coordinator())
+        self.assertTrue(config["views"])
+        coordinator = self._coordinator()
+        coordinator.async_add_listener = lambda cb: (lambda: None)
+        dashboard_mod.async_watch_dashboard_registry(
+            FakeHass(), entry, coordinator)
 
     def _8a_devices(self, count=1):
         devices = copy.deepcopy(self._full_devices()[:count])
@@ -4573,25 +4391,15 @@ class DashboardTests(unittest.TestCase):
                 coordinator, hass, entry))
 
     def test_8a_registry_listener_resyncs_only_on_change(self):
-        # Dashboard exists, so the next-poll missing check
-        # stays quiet and only real changes resync.
-        dashboards = {"seneye-entry-1": _FakeDashboard()}
-        collection = _FakeCollection(dashboards)
-        hass = self._hass_with_lovelace(dashboards, collection)
+        # Registry watch: @callback listener, cache dropped only
+        # when the signature really changes (entity rename).
+        hass = FakeHass()
         entry = FakeEntry(options={"dashboard_form": "seneye"})
         coordinator = self._coordinator()
         listeners = []
         coordinator.async_add_listener = (
             lambda callback: listeners.append(callback)
             or (lambda: None))
-        tasks = []
-
-        def create_task(coroutine):
-            tasks.append(coroutine)
-            return types.SimpleNamespace(
-                done=lambda: True, cancel=lambda: None)
-
-        hass.async_create_task = create_task
         registry_callbacks = []
         hass.bus = types.SimpleNamespace(
             async_listen=lambda event, callback:
@@ -4600,113 +4408,51 @@ class DashboardTests(unittest.TestCase):
         ids = {}
         dashboard_mod._entity_id = (
             lambda _hass, domain, unique_id: ids.get(unique_id))
-        dashboard_mod.async_schedule_dashboard_sync(
+        dashboard_mod.async_watch_dashboard_registry(
             hass, entry, coordinator)
-        self.assertEqual(len(tasks), 1)
         self.assertEqual(
             [event for event, _cb in registry_callbacks],
-            ["entity_registry_updated", "lovelace_updated"])
+            ["entity_registry_updated"])
         callback = registry_callbacks[0][1]
-        # Lovelace save for another dashboard: no resync.
-        # For ours (views deleted/edited): resync, and the
-        # sync itself decides rebuild vs leave-alone.
-        lovelace_callback = registry_callbacks[1][1]
-        lovelace_callback(types.SimpleNamespace(
-            data={"url_path": "someone-elses"}))
-        self.assertEqual(len(tasks), 1)
-        lovelace_callback(types.SimpleNamespace(
-            data={"url_path": "seneye-entry-1"}))
-        self.assertEqual(len(tasks), 2)
-        # Unrelated registry event: signature unchanged, no
-        # resync task.
+        # Source carries the @callback decorator (loop, not thread).
+        source = (COMPONENT / "dashboard.py").read_text()
+        self.assertIn("@callback\n    def _on_registry_update", source)
+        # Prime the cache, unrelated event keeps it.
+        dashboard_mod._dashboard_cache(hass)[entry.entry_id] = (
+            dashboard_mod._device_signature(coordinator, hass, entry),
+            {"views": []})
         callback()
-        self.assertEqual(len(tasks), 2)
-        # Renamed Seneye entity: resync.
+        self.assertIn(entry.entry_id, dashboard_mod._dashboard_cache(hass))
+        # Renamed Seneye entity drops the cache: next open
+        # regenerates with the new entity ID.
         ids[f"{entry.unique_id}_1_temperature"] = (
             "sensor.renamed_temperature")
         callback()
-        self.assertEqual(len(tasks), 3)
-        for coroutine in tasks:
-            coroutine.close()
+        self.assertNotIn(
+            entry.entry_id, dashboard_mod._dashboard_cache(hass))
 
     def test_8a_edited_dashboard_repair_issue(self):
-        created = []
-        deleted = []
-        fake_ir = types.ModuleType(
-            "homeassistant.helpers.issue_registry")
-        fake_ir.IssueSeverity = types.SimpleNamespace(
-            WARNING="warning")
-        fake_ir.async_create_issue = (
-            lambda hass, domain, issue_id, **kwargs:
-                created.append((domain, issue_id, kwargs)))
-        fake_ir.async_delete_issue = (
-            lambda hass, domain, issue_id:
-                deleted.append((domain, issue_id)))
-        previous = sys.modules.get(
-            "homeassistant.helpers.issue_registry")
-        sys.modules["homeassistant.helpers.issue_registry"] = fake_ir
-        try:
-            dashboards = {}
-            collection = _FakeCollection(dashboards)
-            hass = self._hass_with_lovelace(dashboards, collection)
-            entry = FakeEntry(options={"dashboard_form": "compact"})
-            self.assertTrue(asyncio.run(
-                dashboard_mod.async_sync_dashboard(
-                    hass, entry, self._coordinator())))
-            self.assertEqual(created, [])
-            # User edits it: options freeze, surfaced as a
-            # repair issue, dashboard left alone.
-            dashboards["seneye-entry-1"].config["title"] = "Mine"
-            entry.options = {"dashboard_form": "seneye"}
-            self.assertTrue(asyncio.run(
-                dashboard_mod.async_sync_dashboard(
-                    hass, entry, self._coordinator())))
-            self.assertEqual(
-                dashboards["seneye-entry-1"].config["title"],
-                "Mine")
-            self.assertEqual(len(created), 1)
-            domain, issue_id, kwargs = created[0]
-            self.assertEqual(domain, "seneye")
-            self.assertEqual(issue_id, "dashboard_edited_entry-1")
-            self.assertEqual(
-                kwargs["translation_key"], "dashboard_edited")
-            self.assertEqual(
-                kwargs["translation_placeholders"],
-                {"url_path": "seneye-entry-1"})
-            # Entry removal: edited dashboard is the user's;
-            # no new issue, stale one cleared.
-            asyncio.run(
-                dashboard_mod.async_remove_dashboard(hass, entry))
-            self.assertEqual(len(created), 1)
-            self.assertIn(
-                ("seneye", "dashboard_edited_entry-1"), deleted)
-            self.assertIn("seneye-entry-1", dashboards)
-            # Deleting the edited dashboard and resyncing
-            # recreates the generated one and clears the issue.
-            dashboards.pop("seneye-entry-1")
-            collection.items = []
-            deleted.clear()
-            self.assertTrue(asyncio.run(
-                dashboard_mod.async_sync_dashboard(
-                    hass, entry, self._coordinator())))
-            self.assertIn("seneye-entry-1", dashboards)
-            self.assertIn(
-                ("seneye", "dashboard_edited_entry-1"), deleted)
-        finally:
-            if previous is None:
-                sys.modules.pop(
-                    "homeassistant.helpers.issue_registry", None)
-            else:
-                sys.modules[
-                    "homeassistant.helpers.issue_registry"] = previous
-        # Strings carry the repair text in both files.
+        # No edited-dashboard freeze any more: the user's own
+        # dashboard is never touched and no repair issue is raised
+        # for it. Strings explain the strategy instead.
+        dashboards = {"seneye-entry-1": _FakeDashboard()}
+        dashboards["seneye-entry-1"].config = {"title": "Mine"}
+        collection = _FakeCollection(dashboards)
+        hass = self._hass_with_lovelace(dashboards, collection)
+        entry = FakeEntry(options={"dashboard_form": "seneye"})
+        config = dashboard_mod.async_generate_dashboard_config(
+            hass, entry, self._coordinator())
+        self.assertTrue(config["views"])
+        self.assertEqual(
+            dashboards["seneye-entry-1"].config, {"title": "Mine"})
+        self.assertEqual(collection.created, [])
+        self.assertEqual(collection.deleted, [])
         for name in ("strings.json", "translations/en.json"):
             issues = json.loads(
                 (COMPONENT / name).read_text())["issues"]
-            self.assertIn("dashboard_edited", issues)
-            self.assertIn(
-                "{url_path}",
-                issues["dashboard_edited"]["description"])
+            self.assertIn("custom:seneye",
+                          issues["dashboard_edited"]["description"])
+            self.assertIn("foreign_card_resource", issues)
 
     def test_8a_frontend_resource_dedupe_reverify_retry(self):
         class _Http:
@@ -4753,10 +4499,12 @@ class DashboardTests(unittest.TestCase):
             return hass
 
         current = frontend_mod.card_js_url()
-        # Any module/js resource ending in seneye-card.js is
-        # ours: legacy js type, type instead of res_type,
-        # /local/, trailing slash, absolute URL, query and
-        # fragment. CSS and other JS are never touched.
+        # Only resources under our own /seneye-card/ path
+        # are ours to dedupe (legacy js type, type instead
+        # of res_type). A seneye-card.js anywhere else --
+        # /local/, trailing slash, absolute URL -- is not
+        # rewritten or deleted, only warned about. CSS and
+        # other JS are never touched.
         resources = _Resources([
             {"id": "keep", "res_type": "module", "url": current},
             {"id": "legacy", "res_type": "js",
@@ -4778,8 +4526,11 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(asyncio.run(
             frontend_mod.async_register_card(hass)))
         self.assertEqual(
-            sorted(resources.deleted),
-            ["absolute", "legacy", "local", "oldfield", "slash"])
+            sorted(resources.deleted), ["legacy", "oldfield"])
+        remaining = {item["id"] for item in resources.items}
+        self.assertTrue(
+            {"local", "slash", "absolute", "css", "other"}
+            <= remaining)
         self.assertEqual(resources.created, [])
         # Re-verify every register: a hand-deleted resource
         # is recreated; a reappearing duplicate is deduped.

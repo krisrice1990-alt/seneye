@@ -5,7 +5,7 @@ no wavelength data, so the picture is a curve through
 those three reported points (blue, green, red) at exactly
 their values — nothing modelled or weighted. An image
 entity is used because HA's markdown card strips inline
-SVG; the generated dashboard shows this with a built-in
+SVG; the strategy dashboard shows this with a built-in
 picture-entity card. The entity unique ids still end in
 "spectrum_curve" from an earlier version, kept so existing
 dashboards keep working; the picture itself is the curve.

@@ -1,40 +1,30 @@
-"""Automatic Seneye dashboard, built by the integration itself.
+"""Seneye dashboard content, generated for a dashboard strategy.
 
-The user picks a dashboard form in the integration options and the
-integration creates/updates a storage-mode Lovelace dashboard with
-their real entity IDs filled in. No YAML for the user to figure out.
+The integration never creates a dashboard and never touches
+Lovelace internals. The user explicitly adds a dashboard whose
+raw configuration is the shipped custom strategy:
 
-How it talks to Lovelace (internal API, feature-detected, guarded):
-``hass.data["lovelace"]`` holds Lovelace's data object, whose
-``dashboards`` dict maps url_path to the dashboard object
-(``async_load``/``async_save`` for its config). Creating/deleting a
-dashboard goes through Lovelace's own DashboardsCollection, which
-HA does not expose directly; it is recovered from the registered
-``lovelace/dashboards/create`` websocket handler. Every step is
-guarded: any failure is logged and sensor setup carries on.
+    strategy:
+      type: custom:seneye
 
-Take-control safe: the generated config carries a marker with a
-hash of what we generated. If the user edits the dashboard and
-it still has content, the hash no longer matches and we never
-overwrite or delete it again. Deleting every view/card is the
-rebuild request: a proven-ours empty config is regenerated
-from the stored options (straight away on the Lovelace update
-event, else by the next poll/reload). Picking "none" is the
-explicit opt-out: it deletes the dashboard while it is still
-exactly the one we generated, or proven ours and empty. The url_path carries only the
-first 8 characters of the entry id, so it proves nothing by
-itself: an empty dashboard there (no saved config, hence no
-marker) is repaired/deleted only when a creation-ownership
-record in HA storage ties that exact Lovelace item id to this
-entry's full id. Anything unproven is left alone and surfaced
-as a repair issue, never taken over.
+When that dashboard is opened, the strategy in the shipped
+JavaScript asks this integration (its own websocket command,
+``seneye/dashboard``) for the generated views and Home
+Assistant renders them. The stored dashboard options -- form,
+graphs, feed/heater/custom picks, photo, ranges -- are applied
+here, exactly as the old strategy dashboard applied them, so
+nothing the owner set up is lost. Deleting the dashboard is
+the user's own action and it stays deleted; opening the
+strategy dashboard again regenerates the views from current
+entities (renames included) and current options. Picking form
+"none" makes the strategy show a plain notice instead of
+views. An older auto-created dashboard is left exactly as it
+is: it is the user's dashboard now, to keep or delete.
 """
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
-import inspect
 import json
 import logging
 from dataclasses import dataclass, field, replace
@@ -127,9 +117,6 @@ from .const import (
     validate_nh4_unit,
     validate_spectrum,
     validate_temperature_unit,
-    call_in_loop_threadsafe,
-    loop_defer_needed,
-    schedule_background_task,
 )
 from .ranges import range_value, to_display
 
@@ -769,9 +756,6 @@ class DashboardSettings:
         return True
 
 
-def dashboard_url_path(entry_id: str) -> str:
-    """One dashboard per config entry; url_paths need a hyphen."""
-    return f"seneye-{str(entry_id)[:8].lower()}"
 
 
 # User-limit line colours on the graphs (reporter ask):
@@ -2454,7 +2438,7 @@ def _unused_note_card(device: dict, only_tank: bool) -> dict:
             "## Unused tank\n\n"
             "No slide and no real readings yet — only "
             "placeholder values — so this tank is hidden "
-            "from the generated dashboard by default. "
+            "from the strategy dashboard by default. "
             + shown
             + " No entities or data are deleted, and the "
             "tank appears normally by itself once it "
@@ -2721,8 +2705,13 @@ def build_dashboard_config(
     return config
 
 
-def _is_managed(config: Any, entry_id: str) -> bool:
-    """True only for our generated config, untouched by the user."""
+def _is_managed(config, entry_id: str) -> bool:
+    """True only for a config we generated, untouched.
+
+    Pure check on a config dict (old auto-created dashboards
+    carry the marker); nothing is read from or written to
+    Lovelace here.
+    """
     if not isinstance(config, dict):
         return False
     marker = config.get(_MARKER)
@@ -2733,8 +2722,7 @@ def _is_managed(config: Any, entry_id: str) -> bool:
     return marker.get("hash") == _config_hash(config)
 
 
-def _marker_entry_matches(config: Any, entry_id: str) -> bool:
-    """True when the config marker names this entry (hash aside)."""
+def _marker_entry_matches(config, entry_id: str) -> bool:
     if not isinstance(config, dict):
         return False
     marker = config.get(_MARKER)
@@ -2744,94 +2732,24 @@ def _marker_entry_matches(config: Any, entry_id: str) -> bool:
     )
 
 
-def _config_has_content(config: Any) -> bool:
-    """True when any view still carries a card/section/badge.
-
-    Deleting every view (or every card) leaves a config with
-    no content: views missing/empty, or views with no cards,
-    sections or badges. That is a deleted dashboard asking to
-    be rebuilt, not an edited dashboard to freeze -- but only
-    when the dashboard is proven ours (marker or creation
-    ownership); see async_sync_dashboard.
-    """
+def _config_has_content(config) -> bool:
     if not isinstance(config, dict):
         return False
     views = config.get("views")
     if not isinstance(views, list):
         return False
-
-    def _view_has_content(view: Any) -> bool:
+    for view in views:
         if not isinstance(view, dict):
-            return False
-        if view.get("strategy"):
-            return True
-        if view.get("cards") or view.get("badges"):
+            continue
+        if view.get("strategy") or view.get("cards") or view.get("badges"):
             return True
         sections = view.get("sections")
-        if isinstance(sections, list):
-            return any(
-                isinstance(section, dict)
-                and bool(section.get("cards"))
-                for section in sections
-            )
-        return False
-
-    return any(_view_has_content(view) for view in views)
-
-
-def _lovelace_dashboards(hass) -> dict | None:
-    data = hass.data.get("lovelace") if hasattr(hass, "data") else None
-    if data is None:
-        return None
-    dashboards = (
-        data.get("dashboards") if isinstance(data, dict)
-        else getattr(data, "dashboards", None)
-    )
-    return dashboards if isinstance(dashboards, dict) else None
-
-
-def _dashboards_collection(hass):
-    """Recover Lovelace's DashboardsCollection, or None.
-
-    HA keeps the collection in a local variable during lovelace
-    setup; the registered websocket create handler is bound to it.
-    Feature-detected at every step so an HA change degrades to a
-    logged no-op instead of breaking setup.
-    """
-    data = hass.data.get("lovelace") if hasattr(hass, "data") else None
-    for owner in (data,):
-        collection = getattr(owner, "dashboards_collection", None)
-        if collection is not None and hasattr(
-            collection, "async_create_item"
+        if isinstance(sections, list) and any(
+            isinstance(section, dict) and section.get("cards")
+            for section in sections
         ):
-            return collection
-    # Search registered websocket handlers for the create command.
-    seen: set[int] = set()
-
-    def _walk(value, depth=0):
-        if depth > 3 or id(value) in seen:
-            return None
-        seen.add(id(value))
-        if isinstance(value, dict):
-            handler = value.get("lovelace/dashboards/create")
-            if handler is not None:
-                return handler
-            for item in value.values():
-                found = _walk(item, depth + 1)
-                if found is not None:
-                    return found
-        return None
-
-    handler = _walk(getattr(hass, "data", {}))
-    if isinstance(handler, (tuple, list)) and handler:
-        handler = handler[0]
-    if handler is None:
-        return None
-    bound = getattr(inspect.unwrap(handler), "__self__", None)
-    collection = getattr(bound, "storage_collection", None)
-    if collection is not None and hasattr(collection, "async_create_item"):
-        return collection
-    return None
+            return True
+    return False
 
 
 def _entity_id(hass, domain: str, unique_id: str) -> str | None:
@@ -3155,590 +3073,8 @@ def _devices_with_entities(
 _CONFIG_NOT_FOUND = object()
 
 
-def _is_config_not_found(exc: BaseException) -> bool:
-    """True for HA Lovelace's ConfigNotFound, however it is exposed.
-
-    The class lives in Lovelace internals and has moved between HA
-    versions, so it is feature-detected (dynamic import of the known
-    homes, then class-name match) instead of hard-imported. Only
-    ever applied to exceptions from a dashboard config load, where
-    the name is unambiguous.
-    """
-    import importlib
-
-    for module_name in (
-        "homeassistant.components.lovelace.dashboard",
-        "homeassistant.components.lovelace",
-    ):
-        try:
-            module = importlib.import_module(module_name)
-        except Exception:
-            continue
-        cls = getattr(module, "ConfigNotFound", None)
-        if isinstance(cls, type) and isinstance(exc, cls):
-            return True
-    return type(exc).__name__ == "ConfigNotFound"
-
-
-async def _async_load_existing(existing):
-    """Load a dashboard config, or _CONFIG_NOT_FOUND if none saved.
-
-    HA's Lovelace config objects require the ``force`` argument
-    (HA itself calls ``async_load(False)``). A dashboard that
-    exists with no saved config yet raises ConfigNotFound.
-    Empty proves nothing about who created it — it may be our
-    interrupted first save or a dashboard the user made at
-    this url_path — so callers must prove creation ownership
-    (see _async_ownership_proven) before repairing/deleting.
-    """
-    try:
-        return await existing.async_load(False)
-    except Exception as exc:
-        if _is_config_not_found(exc):
-            return _CONFIG_NOT_FOUND
-        raise
-
-
-def _edited_issue_id(entry) -> str:
-    return f"dashboard_edited_{entry.entry_id}"
-
-
-def _surface_edited_dashboard(hass, entry, url_path) -> None:
-    """Surface a frozen edited dashboard in Repairs, not just logs.
-
-    Dashboard options stop applying once the generated
-    dashboard is edited (it is never overwritten). That was
-    a warning log only, so options looked broken. A repair
-    issue says so in the UI and how to get the generated
-    dashboard back; it clears on the next successful sync.
-    Guarded: no issue registry, no crash.
-    """
-    try:
-        from homeassistant.helpers import issue_registry as ir
-
-        ir.async_create_issue(
-            hass,
-            DOMAIN,
-            _edited_issue_id(entry),
-            is_fixable=False,
-            severity=ir.IssueSeverity.WARNING,
-            translation_key="dashboard_edited",
-            translation_placeholders={"url_path": url_path},
-        )
-    except Exception:
-        _LOGGER.debug(
-            "Could not create dashboard-edited repair issue",
-            exc_info=True,
-        )
-
-
-def _clear_edited_dashboard_issue(hass, entry) -> None:
-    try:
-        from homeassistant.helpers import issue_registry as ir
-
-        ir.async_delete_issue(
-            hass, DOMAIN, _edited_issue_id(entry)
-        )
-    except Exception:
-        _LOGGER.debug(
-            "Could not clear dashboard-edited repair issue",
-            exc_info=True,
-        )
-
-
-# Creation-ownership records: {url_path: {entry_id, item_id}}.
-# Written when this integration creates a dashboard (and
-# opportunistically when a marker-proven managed config is
-# seen, migrating older installs), before the config save, so
-# an interrupted first save still proves the empty dashboard
-# is ours. The item id matters: if the user deletes our
-# dashboard and makes their own empty one at the same
-# url_path, the new item id differs and proof fails.
-_OWNERSHIP_STORAGE_KEY = f"{DOMAIN}.dashboard_ownership"
-_OWNERSHIP_STORE_DATA_KEY = f"{DOMAIN}_dashboard_ownership_store"
-_OWNERSHIP_LOCK_DATA_KEY = f"{DOMAIN}_dashboard_ownership_lock"
-
-
-def _ownership_store(hass):
-    store = hass.data.get(_OWNERSHIP_STORE_DATA_KEY)
-    if store is None:
-        from homeassistant.helpers.storage import Store
-
-        store = Store(hass, 1, _OWNERSHIP_STORAGE_KEY)
-        hass.data[_OWNERSHIP_STORE_DATA_KEY] = store
-    return store
-
-
-def _ownership_lock(hass) -> asyncio.Lock:
-    lock = hass.data.get(_OWNERSHIP_LOCK_DATA_KEY)
-    if lock is None:
-        lock = asyncio.Lock()
-        hass.data[_OWNERSHIP_LOCK_DATA_KEY] = lock
-    return lock
-
-
-async def _async_load_ownership(hass) -> dict:
-    """Validated ownership records, {} on any problem."""
-    try:
-        stored = await _ownership_store(hass).async_load()
-    except Exception:
-        _LOGGER.debug(
-            "Could not load Seneye dashboard ownership",
-            exc_info=True,
-        )
-        return {}
-    records = (
-        stored.get("dashboards")
-        if isinstance(stored, dict)
-        else None
-    )
-    if not isinstance(records, dict):
-        return {}
-    cleaned = {}
-    for url_path, record in records.items():
-        if not isinstance(url_path, str) or not isinstance(
-            record, dict
-        ):
-            continue
-        entry_id = record.get("entry_id")
-        item_id = record.get("item_id")
-        if isinstance(entry_id, str) and entry_id and (
-            isinstance(item_id, (str, int))
-            and not isinstance(item_id, bool)
-            and str(item_id)
-        ):
-            cleaned[url_path] = {
-                "entry_id": entry_id,
-                "item_id": str(item_id),
-            }
-    return cleaned
-
-
-async def _async_record_ownership(
-    hass, entry, url_path, item_id
-) -> None:
-    """Record that this entry created this Lovelace item.
-
-    Best-effort: a storage failure only means a later empty
-    dashboard cannot be proven ours and is left alone (the
-    safe failure), never that sensors break.
-    """
-    if item_id is None or not str(item_id):
-        return
-    record = {
-        "entry_id": str(entry.entry_id),
-        "item_id": str(item_id),
-    }
-    try:
-        async with _ownership_lock(hass):
-            records = await _async_load_ownership(hass)
-            if records.get(url_path) == record:
-                return
-            records[url_path] = record
-            await _ownership_store(hass).async_save(
-                {"dashboards": records}
-            )
-    except Exception:
-        _LOGGER.warning(
-            "Could not record Seneye dashboard ownership; "
-            "an empty dashboard at /%s will be left alone "
-            "rather than assumed ours",
-            url_path,
-        )
-
-
-async def _async_clear_ownership(hass, entry, url_path) -> None:
-    """Drop this entry's ownership record, best-effort."""
-    try:
-        async with _ownership_lock(hass):
-            records = await _async_load_ownership(hass)
-            record = records.get(url_path)
-            if record is None or record.get("entry_id") != str(
-                entry.entry_id
-            ):
-                return
-            del records[url_path]
-            await _ownership_store(hass).async_save(
-                {"dashboards": records}
-            )
-    except Exception:
-        _LOGGER.debug(
-            "Could not clear Seneye dashboard ownership",
-            exc_info=True,
-        )
-
-
-async def _async_ownership_proven(
-    hass, entry, url_path, item_id
-) -> bool:
-    """True only if storage proves this entry created this item."""
-    if item_id is None or not str(item_id):
-        return False
-    record = (await _async_load_ownership(hass)).get(url_path)
-    return bool(
-        record
-        and record.get("entry_id") == str(entry.entry_id)
-        and record.get("item_id") == str(item_id)
-    )
-
-
-async def _async_collection(hass):
-    """Loaded DashboardsCollection, or None."""
-    collection = _dashboards_collection(hass)
-    if collection is None:
-        return None
-    if not getattr(collection, "loaded", True):
-        await collection.async_load()
-    return collection
-
-
-def _collection_item(collection, url_path) -> dict | None:
-    if collection is None:
-        return None
-    for item in collection.async_items():
-        if isinstance(item, dict) and (
-            item.get("url_path") == url_path
-        ):
-            return item
-    return None
-
-
-def _surface_unproven_dashboard(hass, entry, url_path, surface):
-    _LOGGER.warning(
-        "A dashboard already exists at /%s and cannot be "
-        "proven to be the generated Seneye one for this "
-        "entry; leaving it alone. Dashboard options will "
-        "not apply to it. Delete its views or the whole dashboard to get the generated "
-        "dashboard back.",
-        url_path,
-    )
-    if surface:
-        _surface_edited_dashboard(hass, entry, url_path)
-
-
-async def _async_delete_managed(
-    hass, entry, dashboards, url_path, surface: bool = True
-) -> bool:
-    existing = dashboards.get(url_path)
-    if existing is None:
-        # No dashboard object, but a collection item may
-        # still sit at this url_path. Only a proven-ours
-        # item is deleted; an unproven one is the user's.
-        collection = await _async_collection(hass)
-        if collection is None:
-            # Cannot tell whether an item still sits at
-            # this path; retry rather than clearing the
-            # ownership record that proves it is ours.
-            return False
-        item = _collection_item(collection, url_path)
-        if item is None:
-            await _async_clear_ownership(hass, entry, url_path)
-            _clear_edited_dashboard_issue(hass, entry)
-            return True
-        if not await _async_ownership_proven(
-            hass, entry, url_path, item.get("id")
-        ):
-            _surface_unproven_dashboard(
-                hass, entry, url_path, surface
-            )
-            return True
-        await collection.async_delete_item(item["id"])
-        await _async_clear_ownership(hass, entry, url_path)
-        _clear_edited_dashboard_issue(hass, entry)
-        return True
-    config = await _async_load_existing(existing)
-    if config is _CONFIG_NOT_FOUND:
-        # Empty dashboard: no marker to prove ownership.
-        # Delete only with a creation-ownership record for
-        # this exact item; otherwise it may be the user's
-        # own empty dashboard at a colliding url_path.
-        collection = await _async_collection(hass)
-        item = _collection_item(collection, url_path)
-        if item is None or not await _async_ownership_proven(
-            hass, entry, url_path, item.get("id")
-        ):
-            _surface_unproven_dashboard(
-                hass, entry, url_path, surface
-            )
-            return True
-        await collection.async_delete_item(item["id"])
-        await _async_clear_ownership(hass, entry, url_path)
-        _clear_edited_dashboard_issue(hass, entry)
-        return True
-    if not _config_has_content(config) and (
-        _marker_entry_matches(config, entry.entry_id)
-        or await _async_ownership_proven(
-            hass,
-            entry,
-            url_path,
-            (
-                _collection_item(
-                    await _async_collection(hass), url_path
-                )
-                or {}
-            ).get("id"),
-        )
-    ):
-        # Proven ours and emptied (views deleted): form
-        # "none" / entry removal deletes it instead of
-        # leaving an empty shell behind as "edited".
-        collection = await _async_collection(hass)
-        if collection is None:
-            return False
-        item = _collection_item(collection, url_path)
-        if item is not None:
-            await collection.async_delete_item(item["id"])
-            await _async_clear_ownership(hass, entry, url_path)
-        _clear_edited_dashboard_issue(hass, entry)
-        return True
-    if not _is_managed(config, entry.entry_id):
-        _LOGGER.warning(
-            "Seneye dashboard at /%s is not ours or was edited; "
-            "leaving it alone. Dashboard options will not "
-            "apply to it until it is deleted.",
-            url_path,
-        )
-        if surface:
-            _surface_edited_dashboard(hass, entry, url_path)
-        return True
-    collection = await _async_collection(hass)
-    if collection is None:
-        _LOGGER.warning(
-            "Cannot remove Seneye dashboard: Lovelace dashboard "
-            "collection not available"
-        )
-        return False
-    item = _collection_item(collection, url_path)
-    if item is not None:
-        await collection.async_delete_item(item["id"])
-        await _async_clear_ownership(hass, entry, url_path)
-    _clear_edited_dashboard_issue(hass, entry)
-    return True
-
-
-async def async_sync_dashboard(hass, entry, coordinator) -> bool:
-    """Create/update/remove our dashboard. Never raises.
-
-    Returns True when the dashboard is in the wanted state (or
-    safely left alone), False when a retry might succeed (entities
-    or Lovelace not ready yet, transient failure).
-    """
-    try:
-        form = effective_dashboard_form(entry.options)
-        url_path = dashboard_url_path(entry.entry_id)
-        dashboards = _lovelace_dashboards(hass)
-        if dashboards is None:
-            _LOGGER.debug("Lovelace not available; no Seneye dashboard")
-            return False
-        if form == "none":
-            return await _async_delete_managed(
-                hass, entry, dashboards, url_path
-            )
-        settings = DashboardSettings.from_options(entry.options)
-        devices = _devices_with_entities(
-            hass, entry, coordinator, settings
-        )
-        if devices is None:
-            _LOGGER.debug("Seneye entities not registered yet; retrying")
-            return False
-        if not devices:
-            return False
-        config = build_dashboard_config(
-            form, entry.entry_id, devices, settings
-        )
-        existing = dashboards.get(url_path)
-        if existing is not None:
-            current = await _async_load_existing(existing)
-            if current is _CONFIG_NOT_FOUND:
-                # Empty dashboard: repair only when a
-                # creation-ownership record proves this
-                # exact item is ours (interrupted first
-                # save). An unproven empty dashboard may be
-                # the user's own at a colliding url_path
-                # (only the entry id's first 8 chars): never
-                # overwrite it, surface the conflict.
-                collection = await _async_collection(hass)
-                item = _collection_item(collection, url_path)
-                if item is None or not (
-                    await _async_ownership_proven(
-                        hass, entry, url_path, item.get("id")
-                    )
-                ):
-                    _surface_unproven_dashboard(
-                        hass, entry, url_path, True
-                    )
-                    return True
-                await existing.async_save(config)
-                _LOGGER.debug(
-                    "Repaired empty Seneye dashboard /%s (%s)",
-                    url_path,
-                    form,
-                )
-                _clear_edited_dashboard_issue(hass, entry)
-                return True
-            if not _config_has_content(current):
-                # Every view/card deleted. The hash no longer
-                # matches, so this used to read as "edited" and
-                # freeze forever with a repair issue -- deleting
-                # the views to rebuild never rebuilt. An empty
-                # config proven ours (marker naming this entry,
-                # or the creation-ownership record for this exact
-                # item, in case HA dropped the marker on save)
-                # is rebuilt from the stored options, feed/
-                # heater/custom picks included. Unproven empty
-                # configs fall through to the edited/unproven
-                # handling below and are left alone. Wanting no
-                # dashboard at all is the explicit form "none"
-                # pick, handled before this point.
-                proven = _marker_entry_matches(
-                    current, entry.entry_id
-                )
-                if not proven:
-                    collection = await _async_collection(hass)
-                    item = _collection_item(collection, url_path)
-                    proven = bool(
-                        item is not None
-                        and await _async_ownership_proven(
-                            hass, entry, url_path, item.get("id")
-                        )
-                    )
-                if proven:
-                    await existing.async_save(config)
-                    _LOGGER.debug(
-                        "Rebuilt Seneye dashboard /%s (%s) "
-                        "after its views were deleted",
-                        url_path,
-                        form,
-                    )
-                    _clear_edited_dashboard_issue(hass, entry)
-                    return True
-            if not _is_managed(current, entry.entry_id):
-                _LOGGER.warning(
-                    "A dashboard already exists at /%s and is not the "
-                    "generated Seneye one (or it was edited); leaving "
-                    "it alone. Dashboard options will not apply "
-                    "to it. Delete its views or the whole dashboard to get the generated "
-                    "dashboard back.",
-                    url_path,
-                )
-                _surface_edited_dashboard(hass, entry, url_path)
-                return True
-            # Marker-proven ours: record creation ownership
-            # opportunistically (older installs predate the
-            # record) so a later empty state can be proven.
-            # Best-effort: never block the update on it.
-            try:
-                collection = await _async_collection(hass)
-                item = _collection_item(collection, url_path)
-                if item is not None:
-                    await _async_record_ownership(
-                        hass, entry, url_path, item.get("id")
-                    )
-            except Exception:
-                _LOGGER.debug(
-                    "Could not record Seneye dashboard "
-                    "ownership for /%s",
-                    url_path,
-                    exc_info=True,
-                )
-            if current == config:
-                _clear_edited_dashboard_issue(hass, entry)
-                return True
-            await existing.async_save(config)
-            _LOGGER.debug("Updated Seneye dashboard /%s (%s)", url_path, form)
-            _clear_edited_dashboard_issue(hass, entry)
-            return True
-        collection = await _async_collection(hass)
-        if collection is None:
-            _LOGGER.warning(
-                "Cannot create Seneye dashboard: Lovelace dashboard "
-                "collection not available on this Home Assistant"
-            )
-            return False
-        item = _collection_item(collection, url_path)
-        if item is not None:
-            # A dashboard item exists at our url_path but no
-            # dashboard object is visible. Ours (created,
-            # not visible yet): retry. Unproven: conflict,
-            # never create over / take over the user's.
-            if await _async_ownership_proven(
-                hass, entry, url_path, item.get("id")
-            ):
-                _LOGGER.warning(
-                    "Seneye dashboard created but not visible "
-                    "yet; retrying"
-                )
-                return False
-            _surface_unproven_dashboard(
-                hass, entry, url_path, True
-            )
-            return True
-        created_item = await collection.async_create_item(
-            {
-                "url_path": url_path,
-                "title": DASHBOARD_TITLE,
-                "icon": DASHBOARD_ICON,
-                "show_in_sidebar": True,
-                "require_admin": False,
-            }
-        )
-        # Record ownership before saving the config, so an
-        # interrupted save leaves a provably-ours empty
-        # dashboard instead of an unproven one.
-        item_id = (
-            created_item.get("id")
-            if isinstance(created_item, dict)
-            else None
-        )
-        if item_id is None:
-            item = _collection_item(collection, url_path)
-            item_id = item.get("id") if item else None
-        await _async_record_ownership(
-            hass, entry, url_path, item_id
-        )
-        created = dashboards.get(url_path)
-        if created is None:
-            _LOGGER.warning(
-                "Seneye dashboard created but not visible yet; retrying"
-            )
-            return False
-        await created.async_save(config)
-        _LOGGER.debug("Created Seneye dashboard /%s (%s)", url_path, form)
-        _clear_edited_dashboard_issue(hass, entry)
-        return True
-    except Exception:  # dashboard must never break sensor setup
-        _LOGGER.warning(
-            "Seneye dashboard sync failed; sensors are unaffected",
-            exc_info=True,
-        )
-        return False
-
-
-async def async_remove_dashboard(hass, entry) -> None:
-    """Entry deleted: remove our dashboard if still untouched."""
-    try:
-        dashboards = _lovelace_dashboards(hass)
-        if dashboards is None:
-            return
-        # Entry gone: an edited dashboard is the user's to
-        # keep, and the frozen-options repair no longer
-        # applies, so do not surface it here.
-        await _async_delete_managed(
-            hass,
-            entry,
-            dashboards,
-            dashboard_url_path(entry.entry_id),
-            surface=False,
-        )
-        _clear_edited_dashboard_issue(hass, entry)
-    except Exception:
-        _LOGGER.warning(
-            "Removing Seneye dashboard failed", exc_info=True
-        )
-
-
 def _device_signature(coordinator, hass=None, entry=None) -> tuple:
-    """Everything the generated dashboard config depends on.
+    """Everything the strategy dashboard config depends on.
 
     Tank names/models, reading keys (generic included),
     spectrum source + primary/Lux channels present, range
@@ -3893,176 +3229,235 @@ def _device_signature(coordinator, hass=None, entry=None) -> tuple:
     )
 
 
-def async_schedule_dashboard_sync(hass, entry, coordinator) -> None:
-    """Sync now, retry while HA/entities settle, resync on change.
+# ------------------------------------------------------------------
+# Strategy generation (explicit opt-in only)
+# ------------------------------------------------------------------
 
-    Resync triggers: coordinator updates whose signature
-    changed (new tank, renamed tank, spectrum/Lux appearing,
-    range tweak) and entity-registry updates that change a
-    resolved entity_id (rename or late registration -- the
-    signature check filters out other integrations' events).
-    Guarded throughout: on any shape this HA does not have,
-    it logs and returns instead of touching sensor setup.
+_CACHE_KEY = f"{DOMAIN}_dashboard_strategy_cache"
+_WEBSOCKET_KEY = f"{DOMAIN}_dashboard_websocket_registered"
+
+
+def _dashboard_cache(hass) -> dict:
+    data = getattr(hass, "data", None)
+    if not isinstance(data, dict):
+        return {}
+    cache = data.get(_CACHE_KEY)
+    if not isinstance(cache, dict):
+        cache = {}
+        data[_CACHE_KEY] = cache
+    return cache
+
+
+def async_invalidate_dashboard_cache(hass, entry=None) -> None:
+    """Drop generated views; next dashboard open regenerates."""
+    cache = _dashboard_cache(hass)
+    if entry is None:
+        cache.clear()
+    else:
+        cache.pop(str(entry.entry_id), None)
+
+
+def async_generate_dashboard_config(hass, entry, coordinator) -> dict:
+    """Generated views for the user's strategy dashboard.
+
+    Pure generation from current options/entities: creates
+    nothing, saves nothing, touches no Lovelace state. Form
+    "none" returns one plain notice view. Entities not ready
+    yet returns a plain "not ready" view instead of raising,
+    so the dashboard the user added always opens.
+    """
+    form = effective_dashboard_form(entry.options)
+    if form == "none":
+        return {
+            "title": DASHBOARD_TITLE,
+            "views": [{
+                "title": DASHBOARD_TITLE,
+                "path": "seneye",
+                "icon": DASHBOARD_ICON,
+                "cards": [{
+                    "type": "markdown",
+                    "content": (
+                        "## Seneye dashboard is off\n\n"
+                        "Dashboard form **None** is picked in "
+                        "**Settings → Devices & services → Seneye "
+                        "→ Configure → Dashboard**. Pick a form "
+                        "there, then reopen this dashboard."
+                    ),
+                }],
+            }],
+        }
+    signature = (
+        _device_signature(coordinator, hass, entry),
+        _config_hash({"options": dict(entry.options or {})}),
+        form,
+    )
+    cache = _dashboard_cache(hass)
+    cached = cache.get(str(entry.entry_id))
+    if cached is not None and cached[0] == signature:
+        return cached[1]
+    settings = DashboardSettings.from_options(entry.options)
+    try:
+        devices = _devices_with_entities(
+            hass, entry, coordinator, settings
+        )
+    except Exception:
+        _LOGGER.debug(
+            "Seneye dashboard generation not ready",
+            exc_info=True,
+        )
+        devices = None
+    if not devices:
+        return {
+            "title": DASHBOARD_TITLE,
+            "views": [{
+                "title": DASHBOARD_TITLE,
+                "path": "seneye",
+                "icon": DASHBOARD_ICON,
+                "cards": [{
+                    "type": "markdown",
+                    "content": (
+                        "## Seneye is not ready yet\n\n"
+                        "No Seneye tanks/entities are available "
+                        "yet. Check the Seneye integration, then "
+                        "reopen this dashboard."
+                    ),
+                }],
+            }],
+        }
+    config = build_dashboard_config(
+        form, entry.entry_id, devices, settings
+    )
+    # The strategy returns views; the marker was for the old
+    # auto-created dashboard and is not sent to the frontend.
+    config.pop(_MARKER, None)
+    cache[str(entry.entry_id)] = (signature, config)
+    return config
+
+
+def async_watch_dashboard_registry(hass, entry, coordinator) -> None:
+    """Invalidate generated views when entities change.
+
+    Entity renames/late registration change the device
+    signature; dropping the cache means the next time the
+    user opens their strategy dashboard it regenerates with
+    the new entity IDs. Nothing is created or saved here.
     """
     try:
-        # Listener/task registration is loop-only; hop over
-        # when reached from another thread.
-        if loop_defer_needed(hass):
-            call_in_loop_threadsafe(
-                hass, async_schedule_dashboard_sync,
-                hass, entry, coordinator,
-            )
-            return
-        # Lovelace may load after this entry: do not give up
-        # here. The sync itself reports not-ready and the
-        # retry loop below keeps trying (capped) until it
-        # lands or the entry unloads.
-        existing = getattr(
-            coordinator, "_dashboard_sync_state", None
-        )
-        if isinstance(existing, dict) and callable(
-            existing.get("start")
-        ):
-            # Already scheduled for this entry: dashboard-only
-            # option saves must not stack duplicate listeners.
-            existing["start"]()
-            return
-        state = {
-            "signature": _device_signature(coordinator, hass, entry),
-            "task": None,
-            "pending": False,
-            "scheduled": False,
-            "cancelled": False,
-            "missing_attempted": False,
-        }
-        coordinator._dashboard_sync_state = state
+        from homeassistant.core import callback
+    except Exception:  # pragma: no cover - HA always present live
+        def callback(func):
+            return func
 
-        async def _run() -> None:
-            # Retry while Lovelace/entities settle, backing
-            # off to a 5-minute cap instead of giving up:
-            # a slow HA start must not cost the dashboard
-            # until some unrelated change. A change that
-            # lands while a sync is in flight sets pending,
-            # and the loop resyncs with the latest state
-            # instead of dropping it. Cancelled on unload.
-            delay_index = 0
-            while True:
-                state["pending"] = False
-                if await async_sync_dashboard(
-                    hass, entry, coordinator
-                ):
-                    if not state["pending"]:
-                        return
-                    delay_index = 0
-                    continue
-                delays = (10, 30, 60, 120, 300)
-                delay = delays[
-                    min(delay_index, len(delays) - 1)
-                ]
-                delay_index += 1
-                await asyncio.sleep(delay)
+    state = {"signature": _device_signature(coordinator, hass, entry)}
 
-        def _start() -> None:
-            state["pending"] = True
-            state["cancelled"] = False
-            task = state["task"]
-            if state["scheduled"] or (
-                task is not None and not task.done()
-            ):
-                return
-            state["scheduled"] = True
+    @callback
+    def _check_signature() -> None:
+        signature = _device_signature(coordinator, hass, entry)
+        if signature != state["signature"]:
+            state["signature"] = signature
+            async_invalidate_dashboard_cache(hass, entry)
 
-            def _created(new_task) -> None:
-                state["scheduled"] = False
-                state["task"] = new_task
-                if state["cancelled"] and not new_task.done():
-                    new_task.cancel()
+    @callback
+    def _on_registry_update(_event=None) -> None:
+        # @callback: runs in the event loop, never a worker
+        # thread, so signature/cache work is loop-safe and a
+        # rename really does reach the next generation.
+        _check_signature()
 
-            try:
-                schedule_background_task(
-                    hass, _run, on_created=_created,
-                    entry=entry, name="seneye dashboard sync",
-                )
-            except Exception:
-                state["scheduled"] = False
-                raise
-
-        state["start"] = _start
-
-        def _check_signature() -> None:
-            if loop_defer_needed(hass):
-                call_in_loop_threadsafe(hass, _check_signature)
-                return
-            signature = _device_signature(coordinator, hass, entry)
-            if signature != state["signature"]:
-                state["signature"] = signature
-                _start()
-                return
-            # Whole dashboard deleted: the device signature
-            # does not change, so without this nothing rebuilt
-            # it until a reload/restart/option save. Next poll
-            # rebuilds it (form "none" is the explicit opt-out
-            # and is respected). One attempt per disappearance:
-            # an unproven dashboard sitting at our address must
-            # not warn on every poll.
-            if effective_dashboard_form(entry.options) == "none":
-                return
-            dashboards = _lovelace_dashboards(hass)
-            if dashboards is None:
-                return
-            if dashboard_url_path(entry.entry_id) in dashboards:
-                state["missing_attempted"] = False
-            elif not state["missing_attempted"]:
-                state["missing_attempted"] = True
-                _start()
-
+    try:
         entry.async_on_unload(
             coordinator.async_add_listener(_check_signature)
         )
-        bus = getattr(hass, "bus", None)
-        listen = getattr(bus, "async_listen", None)
-        if listen is not None:
-            def _on_registry_update(_event=None) -> None:
-                _check_signature()
-
+    except Exception:
+        _LOGGER.debug(
+            "Seneye dashboard cache listener not registered",
+            exc_info=True,
+        )
+    bus = getattr(hass, "bus", None)
+    listen = getattr(bus, "async_listen", None)
+    if listen is not None:
+        try:
             unsubscribe = listen(
                 "entity_registry_updated", _on_registry_update
             )
             if callable(unsubscribe):
                 entry.async_on_unload(unsubscribe)
-
-            def _on_lovelace_updated(event=None) -> None:
-                # Views deleted/edited in the UI save the
-                # config and fire this for our url_path:
-                # resync now instead of waiting for a poll.
-                # Our own save fires it too; that sync finds
-                # the config already matching and saves
-                # nothing, so there is no loop. An edited
-                # dashboard with content is still left alone
-                # by the sync itself.
-                data = getattr(event, "data", None)
-                if isinstance(data, dict) and data.get(
-                    "url_path"
-                ) == dashboard_url_path(entry.entry_id):
-                    _start()
-
-            unsubscribe = listen(
-                "lovelace_updated", _on_lovelace_updated
+        except Exception:
+            _LOGGER.debug(
+                "Seneye registry listener not registered",
+                exc_info=True,
             )
-            if callable(unsubscribe):
-                entry.async_on_unload(unsubscribe)
 
-        def _cancel() -> None:
-            state["cancelled"] = True
-            task = state["task"]
-            if task is not None and not task.done():
-                task.cancel()
 
-        entry.async_on_unload(_cancel)
-        _start()
+def async_register_dashboard_websocket(hass) -> bool:
+    """Register the seneye/dashboard websocket command once.
+
+    Public interface of this integration: the shipped
+    dashboard strategy calls it when the user opens the
+    dashboard they added. Returns the generated views for
+    the picked entry (strategy config entry_id, else the
+    first loaded Seneye entry).
+    """
+    data = getattr(hass, "data", None)
+    if isinstance(data, dict) and data.get(_WEBSOCKET_KEY):
+        return True
+    try:
+        import voluptuous as vol
+        from homeassistant.components import websocket_api
     except Exception:
-        _LOGGER.warning(
-            "Scheduling Seneye dashboard sync failed; sensors are "
-            "unaffected",
+        _LOGGER.debug(
+            "Websocket API unavailable; Seneye dashboard "
+            "strategy cannot load",
             exc_info=True,
         )
+        return False
+
+    @websocket_api.websocket_command({
+        vol.Required("type"): "seneye/dashboard",
+        vol.Optional("entry_id"): str,
+    })
+    @websocket_api.async_response
+    async def _async_dashboard_command(hass, connection, msg):
+        entries = []
+        config_entries = getattr(hass, "config_entries", None)
+        if config_entries is not None:
+            try:
+                entries = list(
+                    config_entries.async_entries(DOMAIN)
+                )
+            except Exception:
+                entries = []
+        wanted = msg.get("entry_id")
+        entry = None
+        for candidate in entries:
+            if wanted and str(candidate.entry_id) != str(wanted):
+                continue
+            if getattr(candidate, "runtime_data", None) is not None:
+                entry = candidate
+                break
+        if entry is None:
+            connection.send_error(
+                msg["id"],
+                "seneye_not_loaded",
+                "Seneye is not loaded yet",
+            )
+            return
+        config = async_generate_dashboard_config(
+            hass, entry, entry.runtime_data
+        )
+        connection.send_result(msg["id"], config)
+
+    try:
+        websocket_api.async_register_command(
+            hass, _async_dashboard_command
+        )
+    except Exception:
+        _LOGGER.warning(
+            "Registering the Seneye dashboard command failed; "
+            "sensors are unaffected",
+            exc_info=True,
+        )
+        return False
+    if isinstance(data, dict):
+        data[_WEBSOCKET_KEY] = True
+    return True

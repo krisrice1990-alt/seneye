@@ -87,23 +87,16 @@ class ColumnSizingTests(unittest.TestCase):
 
     def test_help_text_exact_steps(self):
         for name in ("strings.json", "translations/en.json"):
-            data = json.loads(
-                (COMPONENT / name).read_text()
-            )
+            data = json.loads((COMPONENT / name).read_text())
             text = json.dumps(data, ensure_ascii=False)
             self.assertIn(
                 "Settings → Devices & services → Seneye "
-                "→ Configure → Dashboard → Dashboard "
-                "columns",
+                "→ Configure → Dashboard → Dashboard columns",
                 text,
             )
-            self.assertIn("pencil icon at the top right", text)
             self.assertIn("up to 3 graph cards across", text)
-            self.assertIn(
-                "delete that dashboard and the generated "
-                "one comes back",
-                text,
-            )
+            self.assertIn("custom:seneye", text)
+            self.assertIn("Seneye never creates a dashboard", text)
         self.assertEqual(
             (COMPONENT / "strings.json").read_bytes(),
             (COMPONENT / "translations/en.json").read_bytes(),
@@ -121,20 +114,20 @@ class ColumnSizingTests(unittest.TestCase):
         manifest = json.loads(
             (COMPONENT / "manifest.json").read_text()
         )
-        self.assertEqual(manifest["version"], "0.5.43")
+        self.assertEqual(manifest["version"], "0.5.44")
         self.assertIn(
-            'VERSION = "0.5.43"',
+            'VERSION = "0.5.44"',
             (COMPONENT / "const.py").read_text(),
         )
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.43"',
+            'SENEYE_CARD_VERSION = "0.5.44"',
             (COMPONENT / "frontend"
              / "seneye-card.js").read_text(),
         )
         readme = (ROOT / "README.md").read_text()
-        self.assertIn("Seneye cards v0.5.43", readme)
+        self.assertIn("Seneye cards v0.5.44", readme)
         self.assertIn("up to **3** across", readme)
-        self.assertIn("pencil icon at the top right", readme)
+        self.assertIn("custom:seneye", readme)
 
 
 if __name__ == "__main__":

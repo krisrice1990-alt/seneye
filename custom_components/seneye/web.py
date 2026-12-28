@@ -106,7 +106,21 @@ class SeneyeWebError(Exception):
 
 
 class SeneyeWebAuthError(SeneyeWebError):
-    """Website session is gone; one re-login is worth trying."""
+    """The site really rejected the credentials.
+
+    Only this starts a reauthentication flow. A 5xx,
+    maintenance page, changed layout or a 401/403 on a data
+    page is never this.
+    """
+
+
+class SeneyeWebSessionError(SeneyeWebError):
+    """Website session looks gone; one re-login is worth trying.
+
+    Not an auth error: if the re-login succeeds and the data
+    page still refuses, that is a website problem and the
+    user is not asked for a new password.
+    """
 
 
 @dataclass
@@ -1255,12 +1269,33 @@ class SeneyeWebClient:
         GET seneye.me/login -> SSO login form (username/password)
         -> SAMLResponse form -> POST to the seneye.me ACS ->
         landing on seneye.me/<username>/.
+
+        SeneyeWebAuthError only when the site really rejects
+        the credentials: a 401/403 answering the credential
+        POST, or the password form coming back with a login
+        error after the credentials were submitted. A 5xx,
+        maintenance page, other error status or a changed
+        layout is SeneyeWebError, so a website problem never
+        starts a reauthentication flow for a good password.
         """
         self._base_url = None
         self._boards = []
         self._discovered_at = None
+        submitted_credentials = False
         status, url, body = await self._request("GET", _LOGIN_URL)
         for _step in range(_MAX_FORM_STEPS):
+            if status >= 400:
+                if (
+                    status in (401, 403)
+                    and submitted_credentials
+                    and "password" in body.lower()
+                ):
+                    raise SeneyeWebAuthError(
+                        "seneye.me rejected the website login"
+                    )
+                raise SeneyeWebError(
+                    f"seneye.me login page failed (HTTP {status})"
+                )
             if self._looks_logged_in(url, body):
                 username = username_from_url(url)
                 self._base_url = f"{WEB_BASE}/{quote(username, safe='')}/"
@@ -1268,6 +1303,30 @@ class SeneyeWebClient:
                 return
             form = self._pick_form(body)
             if form is None:
+                break
+            if submitted_credentials and "password" in (
+                form["types"].values()
+            ):
+                # Back at the password form after submitting:
+                # only an explicit login error proves the
+                # credentials were rejected. A bare form again
+                # is a layout/session problem, not a password
+                # problem.
+                lowered = body.lower()
+                if any(
+                    marker in lowered
+                    for marker in (
+                        "invalid",
+                        "incorrect",
+                        "wrong password",
+                        "login failed",
+                        "authentication failed",
+                        "credentials",
+                    )
+                ):
+                    raise SeneyeWebAuthError(
+                        "seneye.me rejected the website login"
+                    )
                 break
             # Form may live on www.seneye.com and post to
             # accounts.seneye.com (live chain); an http action
@@ -1282,18 +1341,18 @@ class SeneyeWebClient:
                 )
             fields = dict(form["inputs"])
             self._fill_credentials(form, fields)
+            if "password" in form["types"].values():
+                submitted_credentials = True
             if form["method"] == "post":
                 status, url, body = await self._request(
                     "POST", action, data=fields
                 )
             else:
                 status, url, body = await self._request("GET", action)
-            if status in (401, 403) and "password" in body.lower():
-                raise SeneyeWebAuthError(
-                    "seneye.me rejected the website login"
-                )
-        raise SeneyeWebAuthError(
-            "seneye.me website login did not reach the dashboard"
+        raise SeneyeWebError(
+            "seneye.me website login did not reach the dashboard "
+            "(site layout or session problem, not a rejected "
+            "password)"
         )
 
     @staticmethod
@@ -1380,7 +1439,10 @@ class SeneyeWebClient:
                 # error (an auth failure still earns its one
                 # re-login) instead of a generic no-widget.
                 for err in failures:
-                    if isinstance(err, SeneyeWebAuthError):
+                    if isinstance(
+                        err,
+                        (SeneyeWebAuthError, SeneyeWebSessionError),
+                    ):
                         raise err
                 raise failures[0]
         else:
@@ -1432,15 +1494,17 @@ class SeneyeWebClient:
 
     def _check_auth(self, status: int, url: str, body: str) -> None:
         if status in (401, 403):
-            raise SeneyeWebAuthError(
+            raise SeneyeWebSessionError(
                 f"seneye.me session rejected (HTTP {status})"
             )
+        if status >= 400:
+            return
         if "loginuserpass" in url or (
             self._pick_form(body) is not None
             and "password" in body.lower()
             and "dashboard/board" not in body
         ):
-            raise SeneyeWebAuthError("seneye.me session expired")
+            raise SeneyeWebSessionError("seneye.me session expired")
 
     async def _async_widget_payload(self, widget: _Widget) -> Any:
         url = (
@@ -1511,7 +1575,7 @@ class SeneyeWebClient:
                     continue
                 try:
                     payload = await self._async_widget_payload(widget)
-                except SeneyeWebAuthError:
+                except (SeneyeWebAuthError, SeneyeWebSessionError):
                     raise  # one re-login is worth trying
                 except SeneyeWebError:
                     # One widget failing must not lose the other.
@@ -1564,7 +1628,7 @@ class SeneyeWebClient:
                 self.debug_payloads = []
             try:
                 return await self._async_fetch_once(devices)
-            except SeneyeWebAuthError:
+            except SeneyeWebSessionError:
                 _LOGGER.debug(
                     "seneye.me session expired; logging in once more"
                 )
@@ -1595,7 +1659,7 @@ class SeneyeWebClient:
             try:
                 await self._async_discover(force=True)
                 boards = await self._async_fetch_boards()
-            except SeneyeWebAuthError:
+            except (SeneyeWebAuthError, SeneyeWebSessionError):
                 raise  # one re-login is worth trying
             except SeneyeWebError:
                 if not assigned:

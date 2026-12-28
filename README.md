@@ -22,7 +22,7 @@ copying templates.
 
 ## Status: partly proven, more testing welcome
 
-A tester has confirmed readings, the automatic dashboard, the
+A tester has confirmed readings, the dashboard, the
 graph range lines and the light spectrum working on a
 real Reef tank (Home Assistant 2026.12.3). The separate Lux
 spectrum, safety blueprint and the custom cards (including
@@ -248,8 +248,8 @@ Good to know:
   your stored pick for that field instead of resetting it
   to the default (Safety ranges excepted: a missing preset
   there errors, so nothing confirms itself by accident).
-  Dashboard-only option changes rebuild the dashboard
-  without reloading the whole entry.
+  Dashboard-only option changes apply on next dashboard
+  open without reloading the whole entry.
 - **Maintenance:** the **Maintenance** switch works like the app
   and seneye.me — on suppresses Seneye email/SMS alerts until
   you turn it off or Seneye's maintenance window ends. The
@@ -352,9 +352,30 @@ saved password is left behind in storage.
 
 ## Dashboard
 
-You do not have to build anything in Home Assistant. The
-integration makes a **Seneye** dashboard and puts it in your
-sidebar by itself, with your tanks and readings already in it.
+Seneye never creates a dashboard. You add one yourself, once,
+and Seneye fills it in every time you open it:
+
+1. **Settings → Dashboards → Add dashboard**. Name it
+   **Seneye**, pick an icon if you want, and save.
+2. Open the new dashboard, tap **⋮ → Edit dashboard**, then
+   **⋮ → Raw configuration editor**.
+3. Replace everything in the editor with:
+
+   ```yaml
+   strategy:
+     type: custom:seneye
+   ```
+
+4. Save and open the dashboard. Your tanks, graphs, feed,
+   heater and custom entities from the settings below are
+   already in it.
+
+Deleting that dashboard deletes it for good — Seneye does
+not recreate it. An older dashboard an earlier version made
+for you is left exactly as it is; delete it yourself when
+you have added the strategy one. With more than one Seneye
+account, add `entry_id:` under `strategy:` with that
+entry's id; otherwise the first loaded account is used.
 
 Pick the layout in **Settings → Devices & services → Seneye →
 Configure → Dashboard**:
@@ -393,7 +414,8 @@ their own graphs and ignore this pick.
   NH4, O2) and a light view (light, lux, PAR, Kelvin), each with
   24-hour graphs and 7-day trend graphs, Home Assistant's own
   cards.
-- **None** — no dashboard. Picking this removes the generated one.
+- **None** — the strategy dashboard shows a plain notice
+  instead of views. It deletes nothing.
 
 Nothing is removed: every form stays pickable, and the compact
 strip card is under **Configure → Card look → Card set**.
@@ -402,8 +424,9 @@ changing either updates the other, so neither silently
 overrides the other. The compact strip shows no spectrum or
 slide section.
 
-Changing the pick rebuilds the dashboard in the new layout. A tank
-added to your Seneye account gets its own tab automatically.
+Changing the pick applies next time you open the strategy
+dashboard. A tank added to your Seneye account gets its own
+tab on next open.
 
 Every generated view is a Home Assistant **sections view**, so
 the panel graphs are all the same size (temperature included,
@@ -414,14 +437,10 @@ sit side by side: **Auto** (default — up to **3** across on
 a wide screen, fewer as the screen narrows, every panel
 graph the same size), **2**, **3** or **4**. On the HA
 built-in forms Auto keeps their stacked graphs; an explicit
-2, 3 or 4 puts those side by side too. To drag or resize
-cards yourself, open the Seneye dashboard and tap the
-**pencil icon at the top right** to enter edit mode, then
-drag cards by their handle or resize them on the grid. Once
-you edit the generated dashboard it is yours: the
-integration never overwrites it and dashboard options stop
-applying to it (delete that dashboard and the generated one
-comes back).
+2, 3 or 4 puts those side by side too. Strategy views are
+generated on open, so cards cannot be dragged into a custom
+layout there; use these column picks, or add Seneye cards to
+a dashboard of your own instead.
 
 A clearly **unused tank** — no slide and no real readings,
 only placeholder values (for example 20 degrees, pH 8 and
@@ -580,7 +599,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.43**) so a stale cached card file
+version (**Seneye cards v0.5.44**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -599,7 +618,7 @@ same honest placeholders until its entities are picked; the
 flag is dropped on the next editor save.) The generated
 dashboard fills the entity map in for you. For the generated
 dashboard you do not need the card editor at all: the
-generated dashboard's options are in
+strategy dashboard's options are in
 **Settings → Devices & services → Seneye → Configure**, in
 sections like Home Assistant's own settings — Dashboard, Card
 look, Readings, Graphs and Safety ranges, with a colour
@@ -608,7 +627,7 @@ live only in the card editor (or YAML), not in Configure:
 hide header / hide top border / hide buttons, the graph
 card's Parameter selector, Graph buttons shown and Hide
 graph buttons, Show min, average and max (`show_stats` —
-the generated dashboard's equivalent is **Dashboard graph
+the strategy dashboard's equivalent is **Dashboard graph
 statistics** under Graphs), and the feed button label. Each card's visual
 editor covers the options that card renders, for hand-made
 cards:
@@ -649,7 +668,7 @@ cards:
 - **Accent colour** — in Configure and in the card editor,
   pick where it comes from with the **Accent colour
   source** pick: your preset colour (neutral teal with no
-  preset, the default for the generated dashboard), your
+  preset, the default for the strategy dashboard), your
   **HA theme**, or a custom colour from the picker. HA
   theme uses your Home Assistant theme's primary colour
   only on selected buttons and chips (the selected 24h/7d
@@ -668,7 +687,7 @@ cards:
 - **Theme** — Dark (default in Configure), Light, or Auto (your
   Home Assistant theme).
 - **Tank photo URL** — photo header behind the tank name, on
-  any Seneye card. In the generated dashboard it rides the
+  any Seneye card. In the strategy dashboard it rides the
   first card of a set (never repeated), and the HA built-in
   forms show it as a picture card at the top of the tank.
   With several tanks, **Tank photo belongs to** in
@@ -696,7 +715,7 @@ cards:
   controller)** — optional `climate` entity (pick it in
   Configure → Card look, or in the card editor) shown as a row
   under the temperature on the full/readings/compact cards and
-  the generated dashboard: Heating / Idle / Off / Paused, the
+  the strategy dashboard: Heating / Idle / Off / Paused, the
   heater's probe temperature next to the Seneye temperature
   with the difference, and its target (low–high range or
   single setpoint). **Heat / Pause / Off** buttons (Pause,
@@ -747,7 +766,7 @@ cards:
   `binary_sensor` (on shows the **Heater alarm** warning).
   Pick only the pieces you have; the climate pick wins when
   both are set. The pieces show on the shipped cards and
-  generated dashboard cards; the built-in dashboard forms
+  strategy dashboard cards; the built-in dashboard forms
   tile only the climate pick.
 - Alert strip, status section, buttons and in-card
   user-limit lines can each be turned off (each editor only
@@ -783,7 +802,7 @@ cards:
 - **Spectrum style** (full/light cards) — **Curve** (default)
   or **Horizontal B/G/R bars**, compact labelled bars instead
   of the curve (`spectrum_style: bars` in YAML). On the
-  generated dashboard the top/light card spectrum area is
+  strategy dashboard the top/light card spectrum area is
   off by default (**Configure → Dashboard → Dashboard RAW
   Spectrum curve**); turning that on uses bars when its
   graph panel below already carries RAW, the curve
@@ -794,7 +813,7 @@ cards:
   the history graph for the displayed 24h/7d period,
   recomputed when you switch period. RAW RGB shows one line
   per channel; the RAW Spectrum curve is current-only, so it
-  has no period stats. For the generated dashboard,
+  has no period stats. For the strategy dashboard,
   **Configure → Graphs → Dashboard graph statistics** turns
   this on for the generated Panel/Single graph cards.
 - **Language** — English (default), Auto (your Home Assistant
@@ -810,15 +829,17 @@ then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.43` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.44` as a JavaScript module
 — the integration adds that exact resource automatically in
-storage mode, re-checks it on every setup/reload (a resource
-deleted by hand is added back), and removes any other
-module/js resource whose URL ends in `seneye-card.js` beside
-it — an old `/local/` copy, a legacy `js` type, an absolute
-URL (an old copy loading first would bring back the old card
-editor with no entity pickers; check the editor footer
-version). Other resources are never touched. If your resources are in YAML
+storage mode and re-checks it on every setup/reload (our
+resource deleted by hand is added back; duplicates under
+our own `/seneye-card/` path are removed). A `seneye-card.js`
+resource anywhere else — an old `/local/` copy, another
+host — is never rewritten or deleted by Seneye; you get a
+warning and a repair issue naming it, because an old copy
+loading first can bring back the old card editor. Remove
+old copies yourself in **Settings → Dashboards →
+Resources**. Other resources are never touched. If your resources are in YAML
 mode, add that URL by hand with type `module`. Still
 broken? Pick Seneye style above as a fallback and report it
 with logs.
@@ -827,9 +848,8 @@ with logs.
 
 **Settings → Devices & services → Seneye → Configure** is
 sectioned like Home Assistant's own settings. Pick a section;
-each saves on its own and rebuilds the generated dashboard for
-every tank. A dashboard you edited yourself is still never
-touched.
+each saves on its own and applies next time you open your
+Seneye strategy dashboard.
 
 | Section | Settings |
 | --- | --- |
@@ -909,7 +929,7 @@ More detail on the Dashboard and Graphs picks.
 - **Show unused tanks** — off by default (**Configure →
   Dashboard**): a clearly unused tank (no slide, and only
   placeholder values or no readings at all) is hidden from
-  the generated dashboard. On shows it marked "(unused)"
+  the strategy dashboard. On shows it marked "(unused)"
   with an explanatory note. Nothing is deleted either way,
   it appears by itself once it reports a slide or real
   readings, it never appears in Compare, and an only tank
@@ -921,12 +941,8 @@ More detail on the Dashboard and Graphs picks.
   3 across on a wide screen and fewer as it narrows, every
   panel graph the same size; on the built-in forms Auto
   keeps their stacked graphs and only an explicit 2/3/4
-  puts them side by side. To drag or resize cards, open
-  the Seneye dashboard, tap the pencil icon at the top
-  right for edit mode, and drag or resize on the grid.
-  Editing makes the dashboard yours — it is then never
-  overwritten, and deleting it brings the generated one
-  back.
+  puts them side by side. Strategy views are generated on
+  open and cannot be drag-arranged; use these picks.
 - **Dashboard range lines** — user-limit lines on all graphs
   (default) or none, on the built-in graphs and the Seneye
   card's in-card graph alike, NH3/NH4 warning lines
@@ -962,8 +978,7 @@ part of that replacement — the warning is never removed.
   temperature, pH, NH3 and O2, green inside your confirmed
   user limits, amber in the NH3 warning zone, red outside.
   The
-  colours follow your limit numbers; changing a number
-  rebuilds the dashboard. Only readings ticked under
+  colours follow your limit numbers on next open. Only readings ticked under
   **Dashboard cards shown** get a gauge. The gauge axis
   extends past your
   limits (temperature/pH: 60% of the limit span each side;
@@ -1122,24 +1137,16 @@ Good to know:
   but this integration does not import it — your graphs start
   when Home Assistant starts recording.
 - The light **spectrum curve** is included (see below).
-- If you edit the generated dashboard yourself, it becomes yours:
-  the integration stops updating it, will not delete it, and
-  dashboard options stop applying to it. That is surfaced as a
-  repair issue in **Settings** (not just a log line), and it
-  clears on the next successful sync. To rebuild the generated
-  one, delete its views (or the whole dashboard) in
-  **Settings → Dashboards**: it comes back by itself, straight
-  away or by the next poll at the latest, rebuilt from your
-  stored dashboard picks — feed, heater and custom entities
-  included. Reloading the integration also rebuilds it. To
-  have no Seneye dashboard at all, pick **None** under
-  **Configure → Dashboard** instead of deleting it; that pick
-  is respected and nothing is rebuilt. The same edited rule
-  applies to a dashboard that
-  already exists at the generated dashboard's address but
-  cannot be proven to be the one this entry created —
-  including an empty one: it is left alone and surfaced,
-  never overwritten or deleted on a guess.
+- Seneye never creates, edits or deletes a dashboard. The
+  strategy dashboard you added regenerates its views from
+  your stored picks — feed, heater and custom entities
+  included — every time you open it, so entity renames and
+  option changes show on next open. Deleting it stays
+  deleted. Pick **None** under **Configure → Dashboard**
+  and it shows a plain notice instead of views.
+- A `seneye-card.js` dashboard resource outside Seneye's own
+  `/seneye-card/` path is left exactly as it is and surfaced
+  as a repair issue; remove old copies yourself.
 
 ### RAW Spectrum (blue/green/red curve)
 
@@ -1272,17 +1279,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.43 release** — use
+import links below are pinned to the **v0.5.44 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.43%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.44%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.43/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.44/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp

@@ -40,8 +40,15 @@ from .const import (
     validate_temperature_unit,
 )
 from .coordinator import SeneyeCoordinator
-from .dashboard import async_remove_dashboard, async_schedule_dashboard_sync
-from .entity import async_repair_registry_entities
+from .dashboard import (
+    async_invalidate_dashboard_cache,
+    async_register_dashboard_websocket,
+    async_watch_dashboard_registry,
+)
+from .entity import (
+    async_apply_temperature_unit,
+    async_repair_registry_entities,
+)
 from .frontend import async_register_card
 from .web import SeneyeWebClient
 
@@ -88,9 +95,10 @@ async def _async_purge_legacy_settings_backup(
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    """Register the custom card JS; purge the legacy backup."""
+    """Register card JS + dashboard strategy command; purge backup."""
     await _async_purge_legacy_settings_backup(hass)
     await async_register_card(hass)
+    async_register_dashboard_websocket(hass)
     return True
 
 
@@ -101,6 +109,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # legacy-backup purge runs here too, for the same reason.
     await _async_purge_legacy_settings_backup(hass)
     await async_register_card(hass)
+    async_register_dashboard_websocket(hass)
     if not getattr(entry, "unique_id", None):
         # Older/hand-made entry with no identity: assign one
         # now so its devices/entities can never collide with
@@ -193,9 +202,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 device_id: getattr(device, "type_code", None)
                 for device_id, device in _devices.items()
             },
-            temperature_unit=validate_temperature_unit(
-                entry.options.get(CONF_TEMPERATURE_UNIT)
-            ),
         )
 
         def _clear_runtime_data() -> None:
@@ -212,15 +218,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.runtime_data = None
         await coordinator.async_close()
         raise
-    # Build/update the picked dashboard form in the sidebar. Fully
-    # guarded inside: a dashboard failure never breaks the sensors.
-    async_schedule_dashboard_sync(hass, entry, coordinator)
+    # No dashboard is created here. The user adds one with the
+    # custom:seneye strategy when they want it; this only keeps
+    # the generated views fresh (entity renames drop the cache).
+    async_watch_dashboard_registry(hass, entry, coordinator)
     return True
 
 
 # Options that change entities/polling and need a reload.
 # Dashboard-only picks (form, cards, look, graphs, banner...)
-# only rebuild the generated dashboard: reloading the whole
+# only regenerate strategy views on next open: reloading the whole
 # entry for them dropped every entity for nothing.
 _RELOAD_OPTION_KEYS = frozenset({
     "poll_interval_minutes",
@@ -271,13 +278,27 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
                 current.get(CONF_DEBUG_LOGGER)
             ) == "on"
         )
+    if CONF_TEMPERATURE_UNIT in changed:
+        # The one moment the registry unit is written: the
+        # user just changed it in Seneye options. Setup never
+        # writes it, so a unit picked in entity settings
+        # survives restarts/reloads.
+        async_apply_temperature_unit(
+            hass,
+            entry,
+            list((getattr(coordinator, "data", None) or {}).keys()),
+            validate_temperature_unit(
+                current.get(CONF_TEMPERATURE_UNIT)
+            ),
+        )
     if coordinator is not None and isinstance(previous, dict):
         if not data_changed and not (
             changed & _RELOAD_OPTION_KEYS
         ):
-            # Dashboard-only change: rebuild the dashboard,
+            # Dashboard-only change: drop generated views so
+            # the strategy dashboard regenerates on next open;
             # entities and polling carry on untouched.
-            async_schedule_dashboard_sync(hass, entry, coordinator)
+            async_invalidate_dashboard_cache(hass, entry)
             return
     await hass.config_entries.async_reload(entry.entry_id)
 
@@ -331,10 +352,3 @@ async def async_remove_config_entry_device(
     return False
 
 
-async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Entry deleted: remove the generated dashboard if untouched.
-
-    Unload (restart/reload) deliberately keeps it — it is a normal
-    storage dashboard and survives restarts on its own.
-    """
-    await async_remove_dashboard(hass, entry)
