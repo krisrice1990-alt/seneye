@@ -2510,8 +2510,8 @@ class DashboardTests(unittest.TestCase):
             manifest["dependencies"], ["frontend", "http"]
         )
         self.assertEqual(manifest["after_dependencies"], ["lovelace"])
-        self.assertEqual(manifest["version"], "0.5.42")
-        self.assertEqual(const.VERSION, "0.5.42")
+        self.assertEqual(manifest["version"], "0.5.43")
+        self.assertEqual(const.VERSION, "0.5.43")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -2557,7 +2557,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.42",
+            "/seneye-card/seneye-card.js?v=0.5.43",
         )
 
         registered = []
@@ -2610,13 +2610,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(registered[0].url_path, "/seneye-card")
         self.assertTrue(registered[0].path.endswith("frontend"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.42"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.43"]
         )
         # Lovelace module resource created for dashboards.
         self.assertEqual(
             resources.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.42"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.43"}],
         )
         # Second call: static path once per run, no duplicate
         # resource (extra-JS stub appends; real HA dedupes).
@@ -2642,11 +2642,11 @@ class DashboardTests(unittest.TestCase):
             {"id": "c", "res_type": "module",
              "url": "/hacsfiles/other/other.js"},
             {"id": "d", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.42"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.43"},
             {"id": "e", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.42"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.43"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.42"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.43"},
             {"id": "g", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=custom"},
         ])
@@ -2669,7 +2669,7 @@ class DashboardTests(unittest.TestCase):
             {"id": "a", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=0.5.1"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.42"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.43"},
         ])
         hass2b.data["lovelace"] = _Lovelace(different)
         self.assertTrue(
@@ -2679,7 +2679,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             different.updated,
             [("a", {"res_type": "module",
-                    "url": "/seneye-card/seneye-card.js?v=0.5.42"})],
+                    "url": "/seneye-card/seneye-card.js?v=0.5.43"})],
         )
         self.assertEqual(different.deleted, [])
 
@@ -4573,7 +4573,9 @@ class DashboardTests(unittest.TestCase):
                 coordinator, hass, entry))
 
     def test_8a_registry_listener_resyncs_only_on_change(self):
-        dashboards = {}
+        # Dashboard exists, so the next-poll missing check
+        # stays quiet and only real changes resync.
+        dashboards = {"seneye-entry-1": _FakeDashboard()}
         collection = _FakeCollection(dashboards)
         hass = self._hass_with_lovelace(dashboards, collection)
         entry = FakeEntry(options={"dashboard_form": "seneye"})
@@ -4603,17 +4605,27 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(len(tasks), 1)
         self.assertEqual(
             [event for event, _cb in registry_callbacks],
-            ["entity_registry_updated"])
+            ["entity_registry_updated", "lovelace_updated"])
         callback = registry_callbacks[0][1]
+        # Lovelace save for another dashboard: no resync.
+        # For ours (views deleted/edited): resync, and the
+        # sync itself decides rebuild vs leave-alone.
+        lovelace_callback = registry_callbacks[1][1]
+        lovelace_callback(types.SimpleNamespace(
+            data={"url_path": "someone-elses"}))
+        self.assertEqual(len(tasks), 1)
+        lovelace_callback(types.SimpleNamespace(
+            data={"url_path": "seneye-entry-1"}))
+        self.assertEqual(len(tasks), 2)
         # Unrelated registry event: signature unchanged, no
         # resync task.
         callback()
-        self.assertEqual(len(tasks), 1)
+        self.assertEqual(len(tasks), 2)
         # Renamed Seneye entity: resync.
         ids[f"{entry.unique_id}_1_temperature"] = (
             "sensor.renamed_temperature")
         callback()
-        self.assertEqual(len(tasks), 2)
+        self.assertEqual(len(tasks), 3)
         for coroutine in tasks:
             coroutine.close()
 

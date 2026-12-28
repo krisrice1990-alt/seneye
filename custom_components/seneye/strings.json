@@ -43,7 +43,7 @@
     "step": {
       "init": {
         "title": "Seneye settings",
-        "description": "Pick a section. Each section saves on its own; changing one rebuilds the generated dashboard. A dashboard you edited yourself is never touched, so dashboard options stop applying to it — a repair issue in Settings tells you, and deleting the edited dashboard brings the generated one back. If option names ever show as raw keys after an update, restart Home Assistant once so it reloads the new labels.",
+        "description": "Pick a section. Each section saves on its own; changing one rebuilds the generated dashboard. A dashboard you edited yourself is never touched, so dashboard options stop applying to it — a repair issue in Settings tells you, and deleting its views or the whole dashboard brings the generated one back by itself. If option names ever show as raw keys after an update, restart Home Assistant once so it reloads the new labels.",
         "menu_options": {
           "dashboard": "Dashboard",
           "card_look": "Card look",
@@ -180,7 +180,7 @@
   "issues": {
     "dashboard_edited": {
       "title": "Seneye dashboard was edited — dashboard options no longer apply",
-      "description": "The dashboard at /{url_path} was edited (or is not the generated Seneye dashboard), so the integration leaves it alone and dashboard options in Settings → Devices & services → Seneye → Configure stop applying to it. To get the generated dashboard back, delete that dashboard in Settings → Dashboards, then reload the Seneye integration or change a dashboard option. Your sensors and readings are unaffected."
+      "description": "The dashboard at /{url_path} was edited (or is not the generated Seneye dashboard), so the integration leaves it alone and dashboard options in Settings → Devices & services → Seneye → Configure stop applying to it. To get the generated dashboard back, delete its views or the whole dashboard in Settings → Dashboards — it rebuilds by itself from your stored picks. To have no Seneye dashboard, pick None under Configure → Dashboard. Your sensors and readings are unaffected."
     }
   }
 }

@@ -14,10 +14,14 @@ HA does not expose directly; it is recovered from the registered
 guarded: any failure is logged and sensor setup carries on.
 
 Take-control safe: the generated config carries a marker with a
-hash of what we generated. If the user edits the dashboard, the
-hash no longer matches and we never overwrite or delete it again.
-Picking "none" deletes the dashboard only while it is still
-exactly the one we generated. The url_path carries only the
+hash of what we generated. If the user edits the dashboard and
+it still has content, the hash no longer matches and we never
+overwrite or delete it again. Deleting every view/card is the
+rebuild request: a proven-ours empty config is regenerated
+from the stored options (straight away on the Lovelace update
+event, else by the next poll/reload). Picking "none" is the
+explicit opt-out: it deletes the dashboard while it is still
+exactly the one we generated, or proven ours and empty. The url_path carries only the
 first 8 characters of the entry id, so it proves nothing by
 itself: an empty dashboard there (no saved config, hence no
 marker) is repaired/deleted only when a creation-ownership
@@ -2729,6 +2733,52 @@ def _is_managed(config: Any, entry_id: str) -> bool:
     return marker.get("hash") == _config_hash(config)
 
 
+def _marker_entry_matches(config: Any, entry_id: str) -> bool:
+    """True when the config marker names this entry (hash aside)."""
+    if not isinstance(config, dict):
+        return False
+    marker = config.get(_MARKER)
+    return bool(
+        isinstance(marker, dict)
+        and marker.get("entry_id") == str(entry_id)
+    )
+
+
+def _config_has_content(config: Any) -> bool:
+    """True when any view still carries a card/section/badge.
+
+    Deleting every view (or every card) leaves a config with
+    no content: views missing/empty, or views with no cards,
+    sections or badges. That is a deleted dashboard asking to
+    be rebuilt, not an edited dashboard to freeze -- but only
+    when the dashboard is proven ours (marker or creation
+    ownership); see async_sync_dashboard.
+    """
+    if not isinstance(config, dict):
+        return False
+    views = config.get("views")
+    if not isinstance(views, list):
+        return False
+
+    def _view_has_content(view: Any) -> bool:
+        if not isinstance(view, dict):
+            return False
+        if view.get("strategy"):
+            return True
+        if view.get("cards") or view.get("badges"):
+            return True
+        sections = view.get("sections")
+        if isinstance(sections, list):
+            return any(
+                isinstance(section, dict)
+                and bool(section.get("cards"))
+                for section in sections
+            )
+        return False
+
+    return any(_view_has_content(view) for view in views)
+
+
 def _lovelace_dashboards(hass) -> dict | None:
     data = hass.data.get("lovelace") if hasattr(hass, "data") else None
     if data is None:
@@ -3358,7 +3408,7 @@ def _surface_unproven_dashboard(hass, entry, url_path, surface):
         "A dashboard already exists at /%s and cannot be "
         "proven to be the generated Seneye one for this "
         "entry; leaving it alone. Dashboard options will "
-        "not apply to it. Delete it to get the generated "
+        "not apply to it. Delete its views or the whole dashboard to get the generated "
         "dashboard back.",
         url_path,
     )
@@ -3413,6 +3463,32 @@ async def _async_delete_managed(
             return True
         await collection.async_delete_item(item["id"])
         await _async_clear_ownership(hass, entry, url_path)
+        _clear_edited_dashboard_issue(hass, entry)
+        return True
+    if not _config_has_content(config) and (
+        _marker_entry_matches(config, entry.entry_id)
+        or await _async_ownership_proven(
+            hass,
+            entry,
+            url_path,
+            (
+                _collection_item(
+                    await _async_collection(hass), url_path
+                )
+                or {}
+            ).get("id"),
+        )
+    ):
+        # Proven ours and emptied (views deleted): form
+        # "none" / entry removal deletes it instead of
+        # leaving an empty shell behind as "edited".
+        collection = await _async_collection(hass)
+        if collection is None:
+            return False
+        item = _collection_item(collection, url_path)
+        if item is not None:
+            await collection.async_delete_item(item["id"])
+            await _async_clear_ownership(hass, entry, url_path)
         _clear_edited_dashboard_issue(hass, entry)
         return True
     if not _is_managed(config, entry.entry_id):
@@ -3500,12 +3576,48 @@ async def async_sync_dashboard(hass, entry, coordinator) -> bool:
                 )
                 _clear_edited_dashboard_issue(hass, entry)
                 return True
+            if not _config_has_content(current):
+                # Every view/card deleted. The hash no longer
+                # matches, so this used to read as "edited" and
+                # freeze forever with a repair issue -- deleting
+                # the views to rebuild never rebuilt. An empty
+                # config proven ours (marker naming this entry,
+                # or the creation-ownership record for this exact
+                # item, in case HA dropped the marker on save)
+                # is rebuilt from the stored options, feed/
+                # heater/custom picks included. Unproven empty
+                # configs fall through to the edited/unproven
+                # handling below and are left alone. Wanting no
+                # dashboard at all is the explicit form "none"
+                # pick, handled before this point.
+                proven = _marker_entry_matches(
+                    current, entry.entry_id
+                )
+                if not proven:
+                    collection = await _async_collection(hass)
+                    item = _collection_item(collection, url_path)
+                    proven = bool(
+                        item is not None
+                        and await _async_ownership_proven(
+                            hass, entry, url_path, item.get("id")
+                        )
+                    )
+                if proven:
+                    await existing.async_save(config)
+                    _LOGGER.debug(
+                        "Rebuilt Seneye dashboard /%s (%s) "
+                        "after its views were deleted",
+                        url_path,
+                        form,
+                    )
+                    _clear_edited_dashboard_issue(hass, entry)
+                    return True
             if not _is_managed(current, entry.entry_id):
                 _LOGGER.warning(
                     "A dashboard already exists at /%s and is not the "
                     "generated Seneye one (or it was edited); leaving "
                     "it alone. Dashboard options will not apply "
-                    "to it. Delete it to get the generated "
+                    "to it. Delete its views or the whole dashboard to get the generated "
                     "dashboard back.",
                     url_path,
                 )
@@ -3821,6 +3933,7 @@ def async_schedule_dashboard_sync(hass, entry, coordinator) -> None:
             "pending": False,
             "scheduled": False,
             "cancelled": False,
+            "missing_attempted": False,
         }
         coordinator._dashboard_sync_state = state
 
@@ -3884,6 +3997,24 @@ def async_schedule_dashboard_sync(hass, entry, coordinator) -> None:
             if signature != state["signature"]:
                 state["signature"] = signature
                 _start()
+                return
+            # Whole dashboard deleted: the device signature
+            # does not change, so without this nothing rebuilt
+            # it until a reload/restart/option save. Next poll
+            # rebuilds it (form "none" is the explicit opt-out
+            # and is respected). One attempt per disappearance:
+            # an unproven dashboard sitting at our address must
+            # not warn on every poll.
+            if effective_dashboard_form(entry.options) == "none":
+                return
+            dashboards = _lovelace_dashboards(hass)
+            if dashboards is None:
+                return
+            if dashboard_url_path(entry.entry_id) in dashboards:
+                state["missing_attempted"] = False
+            elif not state["missing_attempted"]:
+                state["missing_attempted"] = True
+                _start()
 
         entry.async_on_unload(
             coordinator.async_add_listener(_check_signature)
@@ -3896,6 +4027,27 @@ def async_schedule_dashboard_sync(hass, entry, coordinator) -> None:
 
             unsubscribe = listen(
                 "entity_registry_updated", _on_registry_update
+            )
+            if callable(unsubscribe):
+                entry.async_on_unload(unsubscribe)
+
+            def _on_lovelace_updated(event=None) -> None:
+                # Views deleted/edited in the UI save the
+                # config and fire this for our url_path:
+                # resync now instead of waiting for a poll.
+                # Our own save fires it too; that sync finds
+                # the config already matching and saves
+                # nothing, so there is no loop. An edited
+                # dashboard with content is still left alone
+                # by the sync itself.
+                data = getattr(event, "data", None)
+                if isinstance(data, dict) and data.get(
+                    "url_path"
+                ) == dashboard_url_path(entry.entry_id):
+                    _start()
+
+            unsubscribe = listen(
+                "lovelace_updated", _on_lovelace_updated
             )
             if callable(unsubscribe):
                 entry.async_on_unload(unsubscribe)

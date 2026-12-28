@@ -580,7 +580,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.42**) so a stale cached card file
+version (**Seneye cards v0.5.43**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -810,7 +810,7 @@ then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.42` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.43` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode, re-checks it on every setup/reload (a resource
 deleted by hand is added back), and removes any other
@@ -1126,10 +1126,16 @@ Good to know:
   the integration stops updating it, will not delete it, and
   dashboard options stop applying to it. That is surfaced as a
   repair issue in **Settings** (not just a log line), and it
-  clears on the next successful sync. To get the generated one
-  back, delete your edited dashboard in **Settings →
-  Dashboards**, then reload the integration or change a
-  dashboard option. The same applies to a dashboard that
+  clears on the next successful sync. To rebuild the generated
+  one, delete its views (or the whole dashboard) in
+  **Settings → Dashboards**: it comes back by itself, straight
+  away or by the next poll at the latest, rebuilt from your
+  stored dashboard picks — feed, heater and custom entities
+  included. Reloading the integration also rebuilds it. To
+  have no Seneye dashboard at all, pick **None** under
+  **Configure → Dashboard** instead of deleting it; that pick
+  is respected and nothing is rebuilt. The same edited rule
+  applies to a dashboard that
   already exists at the generated dashboard's address but
   cannot be proven to be the one this entry created —
   including an empty one: it is left alone and surfaced,
@@ -1266,17 +1272,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.42 release** — use
+import links below are pinned to the **v0.5.43 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.42%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.43%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.42/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.43/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp
