@@ -1724,6 +1724,9 @@ out.group6 = (() => {
       nearBound.includes('class="tile good"') &&
       !nearBound.includes("tile warn"),
     tempDialFill: dialFill(dials, "temperature"),
+    tempDialBands: dials.includes('class="dial-band good"') &&
+      dials.includes('class="dial-band bad"') &&
+      dials.includes('class="dial-needle"'),
     nh4ZeroEmpty: dialFill(dials, "nh4") === 0,
     parNoInventedFill: dialFill(dials, "par") === 0,
     lightHalfFill: dialFill(lightDial, "light"),
@@ -2169,9 +2172,9 @@ class CardEditorTests(unittest.TestCase):
         for key, value in g.items():
             if isinstance(value, bool):
                 self.assertTrue(value, key)
-        # Confirmed temp dial: halfway between 24 and 27 on
-        # a 213.6 circumference ring.
-        self.assertAlmostEqual(g["tempDialFill"], 106.8, delta=1)
+        # Confirmed temp ring (v0.5.46 rings same as
+        # gauges): coloured bands + needle, no fill arc.
+        self.assertTrue(g["tempDialBands"])
         # Light dial: real 50% of 100%.
         self.assertAlmostEqual(g["lightHalfFill"], 106.8, delta=1)
 

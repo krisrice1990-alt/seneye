@@ -117,10 +117,10 @@ class DuplicateHeadingTests(unittest.TestCase):
         self.assertNotIn("history-head-title", panel)
         self.assertNotIn("data-history-value", panel)
         self.assertNotIn("data-graph-info=", panel)
-        # Controls stay: range picker, refresh, more-info.
+        # Controls stay: range picker, more-info. Refresh removed v0.5.46.
         self.assertIn('data-history-hours="24"', panel)
         self.assertIn('data-history-hours="168"', panel)
-        self.assertIn("data-refresh-history", panel)
+        self.assertNotIn("data-refresh-history", panel)
         self.assertIn("data-more-info=", panel)
         self.assertIn('data-history-svg="reading"', panel)
         self.assertIn('class="history-hover"', panel)
@@ -153,8 +153,8 @@ class DuplicateHeadingTests(unittest.TestCase):
         manifest = json.loads((
             ROOT / "custom_components" / "seneye"
             / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.5.45")
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.45"', JS)
+        self.assertEqual(manifest["version"], "0.5.46")
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.46"', JS)
 
 
 if __name__ == "__main__":

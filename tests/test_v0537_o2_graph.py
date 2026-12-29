@@ -212,9 +212,9 @@ class O2GraphTests(unittest.TestCase):
         manifest = json.loads(
             (ROOT / "custom_components" / "seneye"
              / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.5.45")
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.45"', self.js)
-        self.assertIn("Seneye cards v0.5.45", README)
+        self.assertEqual(manifest["version"], "0.5.46")
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.46"', self.js)
+        self.assertIn("Seneye cards v0.5.46", README)
         self.assertIn("square steps", README)
 
 

@@ -71,6 +71,11 @@
  *                               still judge. The generated
  *                               dashboard sets it from the
  *                               range-lines pick)
+ *   graph_fit_limits: false    (graph axis fits the limit
+ *                               lines instead of only the
+ *                               readings; the Fit toggle on
+ *                               the graph switches live,
+ *                               default fit-to-readings)
  *   show_stats: false          (Min / Avg / Max under the
  *                               history graph for the
  *                               displayed 24h/7d period,
@@ -373,7 +378,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.45";
+const SENEYE_CARD_VERSION = "0.5.46";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -1374,7 +1379,7 @@ function seneyeNormalizeConfig(config) {
   }
   for (const key of ["show_alert", "show_status",
     "show_spectrum", "show_range_lines", "show_buttons",
-    "show_stats",
+    "show_stats", "graph_fit_limits",
     "hide_header", "hide_top_border", "hide_buttons",
     "hide_chip_row"]) {
     if (key in normalized) {
@@ -1605,7 +1610,7 @@ function seneyeStepPath(seg, px, py) {
 }
 function historySvg(points, min, max, accent,
     confirmed = true, windowStart = null, windowEnd = null,
-    warning = null) {
+    warning = null, fitLimits = false) {
   // Real timestamps on the axis (the actual 24h window, not
   // first/last point stretched to the edges), line segments
   // silent gaps and unavailable stretches up to 6h
@@ -1635,13 +1640,26 @@ function historySvg(points, min, max, accent,
     Math.abs(mid) * 0.01, 1e-9);
   const reach = effSpan * 2;
   let lo = mid - effSpan / 2, hi = mid + effSpan / 2;
+  // Fit-to-limits (v0.5.46, reporter option): every limit
+  // line joins the axis however far it lies, so how far
+  // into the limits the readings sit is visible. Default
+  // stays fit-to-readings above. No limits = same graph.
   for (const limit of [min, warning]) {
-    if (limit !== null && limit >= dataLo - reach) {
+    if (limit !== null &&
+        (fitLimits || limit >= dataLo - reach)) {
       lo = Math.min(lo, limit);
     }
   }
-  if (max !== null && max <= dataHi + reach) {
+  if (max !== null && (fitLimits || max <= dataHi + reach)) {
     hi = Math.max(hi, max);
+  }
+  if (fitLimits) {
+    for (const limit of [min, warning, max]) {
+      if (limit !== null) {
+        lo = Math.min(lo, limit);
+        hi = Math.max(hi, limit);
+      }
+    }
   }
   const span = hi - lo || 1;
   const pad = span * 0.08;
@@ -2511,7 +2529,7 @@ class SeneyeBaseCard extends HTMLElement {
     return `<${tag} class="tile unavailable${dial ? ` dial ${look}` : ""}"
         data-key="${esc(key)}" data-missing="${esc(reason)}"
         aria-label="${esc(this._title(key))} ${esc(reason)}">
-      ${look === "gauges" ? "" : `<span class="tile-icon" aria-hidden="true">${icon}</span>`}
+      ${dial ? "" : `<span class="tile-icon" aria-hidden="true">${icon}</span>`}
       <span class="tile-value unavailable-value">${esc(reason)}</span>
       <span class="tile-title">${esc(this._title(key))}</span>
     </${tag}>`;
@@ -2596,7 +2614,18 @@ class SeneyeBaseCard extends HTMLElement {
     const ok = (b) => b.defined && b.confirmed && b.value !== null;
     if (ok(min) && ok(max)) {
       const span = Math.max(max.value - min.value, 1);
-      const axisMin = min.value - span * 0.6;
+      // Non-negative readings (Lux/PAR at night read a
+      // true 0): axis starts at 0, never below it, so a
+      // zero reading puts the needle at the true start
+      // of the scale (v0.5.46 reporter: lux/PAR zero but
+      // the indicator was not zero — padding below zero
+      // pushed it up the arc).
+      const nonNegative = ["lux", "par", "kelvin",
+        "light", "nh3", "nh4", "o2", "ph"].includes(key);
+      const axisMin = nonNegative
+        ? Math.max(0, Math.min(min.value,
+            min.value - span * 0.6))
+        : min.value - span * 0.6;
       const axisMax = Math.max(max.value, min.value) + span * 0.6;
       return { axisMin, axisMax, segments: [
         { from: axisMin, to: min.value, cls: "bad" },
@@ -2652,14 +2681,18 @@ class SeneyeBaseCard extends HTMLElement {
     if (!state) return this._placeholderTile([key, title, icon], look);
     const judgement = this._judge(key, state.value);
     const gauge = look === "gauges";
-    const fraction = gauge
-      ? this._gaugeFraction(key, state.value)
-      : this._dialFraction(key, state.value);
+    // Rings and gauges share one scale (v0.5.46 reporter:
+    // rings same as gauges): coloured bands from confirmed
+    // limits, needle dot at the reading, no icon, unit and
+    // name under the reading. Ring trend sits right; gauge
+    // trend is larger in the bottom of the horseshoe.
+    const fraction = this._gaugeFraction(key, state.value);
     const r = 34, c = 2 * Math.PI * r;
     const arc = gauge ? 0.75 : 1;
+    const start = gauge ? 135 : -90;
     const shown = esc(state.raw);
     const tag = "button";
-    const bands = gauge ? this._gaugeBands(key) : null;
+    const bands = this._gaugeBands(key);
     const bandSvg = bands ? bands.segments.map((seg) => {
       const from = Math.max(0, Math.min(1,
         (seg.from - bands.axisMin) /
@@ -2671,12 +2704,15 @@ class SeneyeBaseCard extends HTMLElement {
       return `<circle class="dial-band ${seg.cls}" cx="42" cy="42" r="${r}"
           stroke-dasharray="${len.toFixed(1)} ${c.toFixed(1)}"
           stroke-dashoffset="${(-from * arc * c).toFixed(1)}"
-          transform="rotate(135 42 42)"/>`;
+          transform="rotate(${start} 42 42)"/>`;
     }).join("") : "";
-    // Needle dot at the value position on the gauge arc
-    // (270° sweep starting bottom-left).
-    const angle = (135 + fraction * 270) * Math.PI / 180;
-    const needle = gauge && state.value !== null
+    // Needle dot at the value position: gauge 270° sweep
+    // from bottom-left, ring full circle from the top.
+    // A zero on a non-negative scale is fraction 0, so
+    // the needle sits at the true start.
+    const angle = (start + fraction * arc * 360) *
+      Math.PI / 180;
+    const needle = state.value !== null
       ? `<circle class="dial-needle" r="4"
           cx="${(42 + r * Math.cos(angle)).toFixed(1)}"
           cy="${(42 + r * Math.sin(angle)).toFixed(1)}"/>`
@@ -2688,21 +2724,19 @@ class SeneyeBaseCard extends HTMLElement {
       <svg viewBox="0 0 84 84" aria-hidden="true">
         <circle class="dial-track" cx="42" cy="42" r="${r}"
           stroke-dasharray="${(c * arc).toFixed(1)} ${c.toFixed(1)}"
-          transform="rotate(${gauge ? 135 : -90} 42 42)"/>
+          transform="rotate(${start} 42 42)"/>
         ${bandSvg}
-        ${gauge ? "" : `<circle class="dial-value" cx="42" cy="42" r="${r}"
+        ${bands ? "" : `<circle class="dial-value" cx="42" cy="42" r="${r}"
           stroke-dasharray="${(c * arc * fraction).toFixed(1)} ${c.toFixed(1)}"
-          transform="rotate(-90 42 42)"/>`}
+          transform="rotate(${start} 42 42)"/>`}
         ${needle}
       </svg>
-      ${gauge && trend
-        ? `<span class="dial-trend" aria-hidden="true">${esc(trend)}</span>` : ""}
+      ${trend
+        ? `<span class="dial-trend ${gauge ? "gauge" : "ring"}" aria-hidden="true">${esc(trend)}</span>` : ""}
       <span class="dial-centre">
-        <span class="tile-value">${shown}${gauge ? "" : `<small>${esc(state.unit)}</small>${esc(this._trendArrow(state))}`}</span>
-        ${gauge
-          ? `<span class="dial-unit">${esc(state.unit)}</span>
-             <span class="tile-title">${esc(this._title(key))}</span>`
-          : `<span class="tile-title">${icon} ${esc(this._title(key))}</span>`}
+        <span class="tile-value">${shown}</span>
+        <span class="dial-unit">${esc(state.unit)}</span>
+        <span class="tile-title">${esc(this._title(key))}</span>
         ${state.value === null
           ? `<span class="tile-reason">${esc(this._missingReason(key) || "not a number")}</span>`
           : judgement === "unknown"
@@ -3536,6 +3570,10 @@ class SeneyeBaseCard extends HTMLElement {
         const savedHeader = header ? header.innerHTML : null;
         const savedHead = headValue
           ? headValue.innerHTML : null;
+        const savedHeaderClass = header
+          ? header.className : null;
+        const savedHeadClass = headValue
+          ? headValue.className : null;
         const num = (name) => Number(svg.dataset[name]);
         const restore = () => {
           if (marker) marker.hidden = true;
@@ -3544,6 +3582,12 @@ class SeneyeBaseCard extends HTMLElement {
           }
           if (headValue && savedHead !== null) {
             headValue.innerHTML = savedHead;
+          }
+          if (header && savedHeaderClass !== null) {
+            header.className = savedHeaderClass;
+          }
+          if (headValue && savedHeadClass !== null) {
+            headValue.className = savedHeadClass;
           }
         };
         const show = (event) => {
@@ -3599,8 +3643,28 @@ class SeneyeBaseCard extends HTMLElement {
               `${label} · ${seneyeAxisLabel(point[0], t0, t1)}`;
           }
           const shown = `${esc(label)} <small>${esc(seneyeAxisLabel(point[0], t0, t1))}</small>`;
-          if (header) header.innerHTML = shown;
-          if (headValue) headValue.innerHTML = shown;
+          // Historic point coloured by its own warning
+          // level at that time, not the current one.
+          const historicClass = key === "rgb"
+            ? "unknown"
+            : this._graphValueClass(key, point[1]);
+          if (header) {
+            header.innerHTML = shown;
+            header.className =
+              `graph-now-value ${historicClass}`;
+          }
+          if (headValue) {
+            headValue.innerHTML = shown;
+            headValue.className =
+              `history-head-value ${historicClass}`;
+          }
+          const dotColours = { good: "#43a047",
+            warn: "#fb8c00", bad: "#e53935",
+            below: "#42a5f5", unknown: "" };
+          if (dot) {
+            dot.style.fill =
+              dotColours[historicClass] || "";
+          }
         };
         svg.addEventListener("pointermove", show);
         svg.addEventListener("pointerdown", show);
@@ -3708,6 +3772,38 @@ class SeneyeBaseCard extends HTMLElement {
     }).join(" · ");
   }
 
+  // Graph axis fit: live Fit toggle wins once tapped,
+  // else the card config (default fit-to-readings).
+  _graphFitLimits() {
+    if (this._graphFit !== undefined) return this._graphFit;
+    return this._config?.graph_fit_limits === true;
+  }
+
+  // Colour class for a graph reading value against the
+  // confirmed limits: blue below min, red above max,
+  // amber warning zone, green in range, neutral when
+  // unchecked/darkness. Used for the current header and,
+  // while browsing history, for that historic point
+  // (v0.5.46: colour by that point in time, not by the
+  // current warning level).
+  _graphValueClass(key, value) {
+    if (!key || key === "rgb" || key === "raw" ||
+        value === null || value === undefined) {
+      return "unknown";
+    }
+    if (["par", "lux", "kelvin", "light"].includes(key) &&
+        value === 0) return "unknown";
+    const { min, max, warning, complete } =
+      this._rangeInfo(key);
+    if (min.confirmed && min.value !== null &&
+        value < min.value) return "below";
+    if (max.confirmed && max.value !== null &&
+        value > max.value) return "bad";
+    if (warning.confirmed && warning.value !== null &&
+        value >= warning.value) return "warn";
+    return complete ? "good" : "unknown";
+  }
+
   _historyPanel() {
     const key = this._historyKey;
     if (!key) return "";
@@ -3738,7 +3834,7 @@ class SeneyeBaseCard extends HTMLElement {
           : this._accent(),
         !this._rangeInfo(key).unconfirmed,
         this._history.windowStart, this._history.windowEnd,
-        warning);
+        warning, this._graphFitLimits());
     } else body = `<p>${esc(this._t("loading"))}</p>`;
     const entityId = this._entities()[key];
     const rangeNote = showLines && RANGES[key] &&
@@ -3764,11 +3860,20 @@ class SeneyeBaseCard extends HTMLElement {
       : "";
     const hours = this._historyHours || 24;
     const headState = key !== "rgb" ? this._state(key) : null;
+    const headTrend = headState
+      ? this._trendArrow(headState).trim() : "";
     const headValue = key === "rgb"
       ? esc(this._rgbNowText())
       : headState && headState.value !== null
-        ? `${esc(headState.raw)}${headState.unit ? ` ${esc(headState.unit)}` : ""}`
+        ? `${esc(headState.raw)}${headState.unit ? ` ${esc(headState.unit)}` : ""}${headTrend ? ` <span class="graph-trend" aria-hidden="true">${esc(headTrend)}</span>` : ""}`
         : "";
+    const headClass = headState && headState.value !== null &&
+        headState.live !== false
+      ? this._graphValueClass(key, headState.value)
+      : "unknown";
+    const fitLimits = this._graphFitLimits();
+    const hasLimits = [min, max, warning]
+      .some((v) => v !== null);
     // v0.5.39 (reporter ask): on a graph card the outer
     // heading already shows name, value and the info
     // button, so the graph itself carries controls only —
@@ -3781,16 +3886,11 @@ class SeneyeBaseCard extends HTMLElement {
     // is not mixed up with the graph-info i button.
     const duplicateHeading = this.kind === "graph";
     return `<div class="history">
-      <div class="history-head${duplicateHeading ? " history-head-controls" : ""}">${duplicateHeading ? "" : `<span class="history-head-title">${esc(this._title(key))}${seneyeGraphInfoButton(key, this._t("graph_info"))} <span class="history-head-value" data-history-value>${headValue}</span></span>`}<span class="range-picker" role="group" aria-label="Graph range">
+      <div class="history-head${duplicateHeading ? " history-head-controls" : ""}">${duplicateHeading ? "" : `<span class="history-head-title">${esc(this._title(key))}${seneyeGraphInfoButton(key, this._t("graph_info"))} <span class="history-head-value ${headClass}" data-history-value>${headValue}</span></span>`}<span class="history-controls"><span class="history-controls-left">${entityId ? `<button class="action history-shortcut" data-more-info="${esc(entityId)}" aria-label="${esc(this._t("history"))}" title="${esc(this._t("history"))}">Hx</button>` : ""}${this.kind === "graph" ? "" :
+            `<button class="action" data-close-history aria-label="Close graph">✕</button>`}</span><span class="history-controls-right">${hasLimits && key !== "rgb" ? `<button class="action fit-toggle ${fitLimits ? "active" : ""}" data-graph-fit aria-pressed="${fitLimits}" title="Fit graph to limit lines">Fit limits</button>` : ""}<span class="range-picker" role="group" aria-label="Graph range">
           <button class="action range ${hours === 24 ? "active" : ""}" data-history-hours="24" aria-pressed="${hours === 24}">24h</button>
           <button class="action range ${hours === 168 ? "active" : ""}" data-history-hours="168" aria-pressed="${hours === 168}">7d</button>
-        </span>
-        <span>
-          <button class="action" data-refresh-history aria-label="Refresh graph">↻</button>
-          ${entityId ? `<button class="action history-shortcut" data-more-info="${esc(entityId)}" aria-label="${esc(this._t("history"))}" title="${esc(this._t("history"))}">Hx</button>` : ""}
-          ${this.kind === "graph" ? "" :
-            `<button class="action" data-close-history aria-label="Close graph">✕</button>`}
-        </span></div>
+        </span></span></span></div>
       ${body}${this._historyStatsHtml(key)}${rangeNote}</div>`;
   }
 
@@ -4953,27 +5053,12 @@ class SeneyeBaseCard extends HTMLElement {
     // limits are unconfirmed/unchecked or the reading is
     // stale. Fixed two-line height keeps panel cards in
     // step whatever the reading name length.
-    const graphValueClass = (() => {
-      if (!graphKey || graphKey === "rgb" ||
-          graphKey === "raw" || !graphState ||
-          graphState.value === null ||
-          graphState.live === false) return "unknown";
-      const { min, max, warning } = this._rangeInfo(graphKey);
-      const value = graphState.value;
-      // Darkness (light reading 0): neutral header value,
-      // not blue below-min (v0.5.31).
-      if (["par", "lux", "kelvin", "light"]
-          .includes(graphKey) && value === 0) {
-        return "unknown";
-      }
-      if (min.confirmed && min.value !== null &&
-          value < min.value) return "below";
-      if (max.confirmed && max.value !== null &&
-          value > max.value) return "bad";
-      if (warning.confirmed && warning.value !== null &&
-          value >= warning.value) return "warn";
-      return this._judge(graphKey, value) || "unknown";
-    })();
+    const graphValueClass = graphState &&
+        graphState.live !== false
+      ? this._graphValueClass(graphKey, graphState.value)
+      : "unknown";
+    const graphTrend = graphState
+      ? this._trendArrow(graphState).trim() : "";
     const graphNow = kind === "graph" && !graphKey
       ? `<div class="graph-now graph-missing" data-graph-key=""><span class="graph-now-title">${esc(this._t("all_graph_hidden"))}</span><span class="graph-now-value unknown">—</span></div>`
       : kind === "graph" && graphKey
@@ -4982,7 +5067,7 @@ class SeneyeBaseCard extends HTMLElement {
           : graphKey === "raw"
           ? rawHeader
           : graphState && graphState.value !== null
-          ? `${esc(graphState.raw)}<small>${esc(graphState.unit)}</small>`
+          ? `${esc(graphState.raw)}<small>${esc(graphState.unit)}</small>${graphTrend ? ` <span class="graph-trend" aria-hidden="true">${esc(graphTrend)}</span>` : ""}`
           : `<span class="graph-missing">${esc(graphReason || "no data")}</span>`}</span></div>`
       : "";
     const lastReason = this._showStatus() &&
@@ -5234,6 +5319,19 @@ class SeneyeBaseCard extends HTMLElement {
       .history-head { display: flex; justify-content: space-between;
         align-items: center; gap: 10px; flex-wrap: wrap; }
       .history-head-controls { justify-content: flex-end; }
+      .history-controls { display: flex; flex: 1 1 auto;
+        justify-content: space-between; align-items: center;
+        gap: 10px; flex-wrap: wrap; }
+      .history-controls-left { display: inline-flex; gap: 8px;
+        margin-right: auto; }
+      .history-controls-right { display: inline-flex; gap: 8px;
+        align-items: center; margin-left: auto;
+        justify-content: flex-end; }
+      .graph-trend { font-size: 1.15em; font-weight: 800; }
+      .history-head-value.good { color: #66bb6a; }
+      .history-head-value.warn { color: #fb8c00; }
+      .history-head-value.bad { color: #ef5350; }
+      .history-head-value.below { color: #42a5f5; }
       /* Spectrum note/title wrap inside the card: the
          note ran off the right edge on narrow cards. */
       .spectrum-empty, .spectrum-note { opacity: .75;
@@ -5405,9 +5503,12 @@ class SeneyeBaseCard extends HTMLElement {
       .dial-band.bad { stroke: #db4437; }
       .dial-needle { fill: var(--seneye-text, #fff);
         stroke: rgba(0,0,0,.55); stroke-width: 1.5; }
-      .dial-trend { position: absolute; right: 6px; top: 50%;
-        transform: translateY(-50%); font-size: 1.05rem;
-        font-weight: 800; pointer-events: none; }
+      .dial-trend { position: absolute; font-weight: 800;
+        pointer-events: none; line-height: 1; }
+      .dial-trend.ring { right: 4px; top: 50%;
+        transform: translateY(-50%); font-size: 1.35rem; }
+      .dial-trend.gauge { left: 50%; bottom: 0;
+        transform: translateX(-50%); font-size: 1.7rem; }
       .dial-unit { font-size: .8rem; font-weight: 650;
         opacity: .78; line-height: 1; }
       .dial-centre { position: absolute; inset: 0; display: flex;
@@ -5485,12 +5586,12 @@ class SeneyeBaseCard extends HTMLElement {
       this._history = null;
       this._render();
     });
-    const refreshHistory = this.shadowRoot
-      .querySelector("[data-refresh-history]");
-    if (refreshHistory) refreshHistory.addEventListener(
-      "click", () => {
-        if (this._historyKey) this._loadHistory(this._historyKey);
-      });
+    const fitToggle = this.shadowRoot
+      .querySelector("[data-graph-fit]");
+    if (fitToggle) fitToggle.addEventListener("click", () => {
+      this._graphFit = !this._graphFitLimits();
+      this._render();
+    });
     this.shadowRoot.querySelectorAll("[data-history-hours]")
       .forEach((btn) => btn.addEventListener("click", () => {
         this._historyHours = Number(btn.dataset.historyHours);
@@ -6074,6 +6175,8 @@ class SeneyeCardEditor extends HTMLElement {
         "compact", "graph"],
       show_stats: ["full", "readings", "light",
         "compact", "graph"],
+      graph_fit_limits: ["full", "readings", "light",
+        "compact", "graph"],
       show_spectrum: ["full", "light", "graph"],
       show_status: ["full", "status", "compact"],
     };
@@ -6093,6 +6196,7 @@ class SeneyeCardEditor extends HTMLElement {
       hide_header: false, hide_top_border: false,
       hide_buttons: false, hide_chip_row: false,
       show_range_lines: true, show_stats: false,
+      graph_fit_limits: false,
       show_spectrum: true, show_status: true,
       language: "en", reading: "temperature",
     };
@@ -6515,7 +6619,12 @@ class SeneyeCardEditor extends HTMLElement {
       <label><input id="show_stats" type="checkbox"
         ${c.show_stats === true ? "checked" : ""}>
         ${esc(this._t("show_stats"))} (under the graph, for
-        the displayed 24h/7d period; RAW RGB per channel)</label>` : ""}
+        the displayed 24h/7d period; RAW RGB per channel)</label>
+      <label><input id="graph_fit_limits" type="checkbox"
+        ${c.graph_fit_limits === true ? "checked" : ""}>
+        Fit graph to limit lines (off fits the readings,
+        far limit lines labelled above/below the graph;
+        the Fit limits button on the graph switches live)</label>` : ""}
       ${showStatus ? `<label><input id="show_status" type="checkbox"
         ${c.show_status !== false ? "checked" : ""}>
         ${kind === "compact" ? "Status pill"
@@ -6614,6 +6723,8 @@ class SeneyeCardEditor extends HTMLElement {
       this._changed({ show_range_lines: e.target.checked }));
     on("show_stats", "change", (e) =>
       this._changed({ show_stats: e.target.checked }));
+    on("graph_fit_limits", "change", (e) =>
+      this._changed({ graph_fit_limits: e.target.checked }));
     on("spectrum_style", "change", (e) =>
       this._changed({ spectrum_style: e.target.value }));
     on("show_status", "change", (e) =>

@@ -208,6 +208,10 @@ Good to know:
   The axis fits the readings first; a limit far from
   the readings draws as a dashed line on the graph edge
   labelled below/above instead of squashing the graph.
+  The **Fit limits** button on the graph (or
+  `graph_fit_limits: true` in YAML / the card editor)
+  fits the axis to the limit lines instead, so how far
+  into the limits the readings sit is visible.
 - **Zero tanks / last tank removed:** a login-proven account
   with no tanks yet is accepted and keeps retrying until a
   tank appears (a wrong password still fails as a login
@@ -494,7 +498,8 @@ hand. There are six, all sharing the same look settings:
   value coloured by its warning level (blue below your
   limit min, green in range, orange in the warning zone,
   red above your limit max, neutral while limits are
-  unconfirmed). On the RGB and RAW graphs the second line
+  unconfirmed), with Seneye's trend arrow next to the
+  reading where the sensor reports one. On the RGB and RAW graphs the second line
   is coloured per channel instead: the R value red, G
   green and B blue (RAW reads B, G, R), in dark and light
   themes. History lines break across
@@ -542,10 +547,13 @@ hand. There are six, all sharing the same look settings:
   recommended ranges for Tropical, Pond and Marine (Pond has
   no recommended range set in the integration). Moving over
   or touching a history graph shows that point's value and
-  time in the card heading above the graph; leaving
+  time in the card heading above the graph, coloured by
+  that point's warning level at that time; leaving
   restores the current reading. The graph itself carries
-  only the 24h / 7d, refresh and **Hx** history
-  shortcut controls — no duplicate heading inside it.
+  only the **Hx** history shortcut on the left and the
+  **Fit limits** toggle with the 24h / 7d picker on the
+  right — no refresh button and no duplicate heading
+  inside it.
   The **Hx** button opens the entity history; the
   little "i" button is the graph-info popup.
 
@@ -599,7 +607,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.45**) so a stale cached card file
+version (**Seneye cards v0.5.46**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -641,22 +649,27 @@ cards:
   turned back into all readings.
 - **Tile size** — small, medium (default) or large.
 - **Look** — Tiles (default, unchanged), **Rings** (a coloured
-  ring per reading: green inside your confirmed user limits,
-  amber in the NH3/NH4 warning zone, red outside, with
-  Seneye's trend arrow
-  ↗ ↘ ≈ where the sensor reports one; slide life becomes a
+  ring per reading: no icon, all coloured bands showing
+  (red outside your confirmed limits, green inside, amber
+  in the NH3/NH4 warning zone) with a needle dot at the
+  reading, unit and name under the reading, and Seneye's
+  trend arrow ↗ ↘ ≈ on the right where the sensor
+  reports one; slide life becomes a
   ring on the assumed 30-day scale — red at 0/expired, yellow
   1–7 days, green 8+, the same scheme as the slide bar and
-  the dashboard countdown dial) or **Gauges** (value in the middle of a gauge arc, no icon,
-  trend arrow on the right, unit and name under the
+  the dashboard countdown dial) or **Gauges** (value in the
+  middle of a gauge arc, no icon, a larger trend arrow in
+  the bottom of the horseshoe, unit and name under the
   reading, and all coloured bands showing — red outside
   your confirmed limits, green inside, amber in the
-  warning zone — with a needle dot at the reading). Ring fill is position
-  between your limit min/max (or fraction of a single limit),
-  Light as percent of 100%, and no fill at all where no
-  limit is set up for the reading — an empty ring in your
-  accent colour, not an invented full-scale. Zero is an
-  empty ring. Also in
+  warning zone — with a needle dot at the reading). Where
+  no confirmed limit is set up there are no bands to show:
+  the arc fills by position between your limit min/max
+  (or fraction of a single limit), Light as percent of
+  100%, and not at all where no limit exists — an empty
+  ring in your accent colour, not an invented full-scale.
+  A zero Lux/PAR reading puts the needle at the true
+  start of the scale. Also in
   **Configure → Card look → Card look**. Tap a ring/gauge for
   its 24h/7d graph, same as a tile. Compact strip and graph
   cards keep their own look.
@@ -832,7 +845,7 @@ then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.45` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.46` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode and re-checks it on every setup/reload (our
 resource deleted by hand is added back; duplicates under
@@ -1282,17 +1295,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.45 release** — use
+import links below are pinned to the **v0.5.46 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.45%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.46%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.45/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.46/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp
