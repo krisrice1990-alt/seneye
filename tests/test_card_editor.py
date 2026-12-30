@@ -2172,7 +2172,7 @@ class CardEditorTests(unittest.TestCase):
         for key, value in g.items():
             if isinstance(value, bool):
                 self.assertTrue(value, key)
-        # Confirmed temp ring (v0.5.46 rings same as
+        # Confirmed temp ring (v0.5.47 rings same as
         # gauges): coloured bands + needle, no fill arc.
         self.assertTrue(g["tempDialBands"])
         # Light dial: real 50% of 100%.

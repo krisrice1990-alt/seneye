@@ -378,7 +378,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.46";
+const SENEYE_CARD_VERSION = "0.5.47";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -2684,8 +2684,10 @@ class SeneyeBaseCard extends HTMLElement {
     // Rings and gauges share one scale (v0.5.46 reporter:
     // rings same as gauges): coloured bands from confirmed
     // limits, needle dot at the reading, no icon, unit and
-    // name under the reading. Ring trend sits right; gauge
-    // trend is larger in the bottom of the horseshoe.
+    // name under the reading. Ring trend is larger,
+    // centred underneath the ring in reserved space so it
+    // never overlaps the unit/name (v0.5.47 reporter);
+    // gauge trend is larger in the bottom of the horseshoe.
     const fraction = this._gaugeFraction(key, state.value);
     const r = 34, c = 2 * Math.PI * r;
     const arc = gauge ? 0.75 : 1;
@@ -5505,8 +5507,26 @@ class SeneyeBaseCard extends HTMLElement {
         stroke: rgba(0,0,0,.55); stroke-width: 1.5; }
       .dial-trend { position: absolute; font-weight: 800;
         pointer-events: none; line-height: 1; }
-      .dial-trend.ring { right: 4px; top: 50%;
-        transform: translateY(-50%); font-size: 1.35rem; }
+      /* Rings reserve a strip under the circle for the
+         larger trend arrow (v0.5.47): every ring keeps the
+         same height/alignment whether or not its sensor
+         reports a trend, and the arrow sits centred under
+         the ring, clear of the unit/name in the middle. */
+      .tile.dial.rings { box-sizing: border-box;
+        min-height: 148px; padding-bottom: 34px; }
+      .grid.small .tile.dial.rings { min-height: 118px;
+        padding-bottom: 28px; }
+      .grid.large .tile.dial.rings { min-height: 182px;
+        padding-bottom: 38px; }
+      .tile.dial.rings .dial-centre { bottom: 28px; }
+      .grid.small .tile.dial.rings .dial-centre {
+        bottom: 22px; }
+      .grid.large .tile.dial.rings .dial-centre {
+        bottom: 32px; }
+      .dial-trend.ring { left: 50%; bottom: 2px;
+        transform: translateX(-50%); font-size: 1.9rem; }
+      .grid.small .dial-trend.ring { font-size: 1.55rem; }
+      .grid.large .dial-trend.ring { font-size: 2.1rem; }
       .dial-trend.gauge { left: 50%; bottom: 0;
         transform: translateX(-50%); font-size: 1.7rem; }
       .dial-unit { font-size: .8rem; font-weight: 650;
