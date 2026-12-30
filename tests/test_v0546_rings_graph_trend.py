@@ -1,4 +1,4 @@
-"""v0.5.47 owner fixes (issue #2, simulated).
+"""v0.5.46 owner fixes (issue #2, simulated).
 
 Rings same as gauges; graph trend next to reading, no
 refresh button, historic point coloured by its own time,
@@ -221,9 +221,9 @@ class RingsGraphTrendTests(unittest.TestCase):
         manifest = json.loads(
             (ROOT / "custom_components" / "seneye"
              / "manifest.json").read_text())
-        self.assertEqual(manifest["version"], "0.5.47")
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.47"', JS)
-        self.assertIn("Seneye cards v0.5.47", README)
+        self.assertEqual(manifest["version"], "0.5.48")
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.48"', JS)
+        self.assertIn("Seneye cards v0.5.48", README)
 
 
 if __name__ == "__main__":

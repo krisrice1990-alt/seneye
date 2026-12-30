@@ -70,11 +70,11 @@ class RingTrendTests(unittest.TestCase):
     def test_version_and_readme(self):
         manifest = json.loads(
             (COMPONENT / "manifest.json").read_text())
-        self.assertEqual(manifest["version"], "0.5.47")
-        self.assertIn('VERSION = "0.5.47"',
+        self.assertEqual(manifest["version"], "0.5.48")
+        self.assertIn('VERSION = "0.5.48"',
                       (COMPONENT / "const.py").read_text())
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.47"', JS)
-        self.assertIn("Seneye cards v0.5.47", README)
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.48"', JS)
+        self.assertIn("Seneye cards v0.5.48", README)
         self.assertIn("trend arrow ↗ ↘ ≈ centred underneath",
                       README)
 

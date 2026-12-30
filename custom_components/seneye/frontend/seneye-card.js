@@ -71,6 +71,14 @@
  *                               still judge. The generated
  *                               dashboard sets it from the
  *                               range-lines pick)
+ *   graph_style: raw|smooth    (history graph line: raw
+ *                               default = square steps,
+ *                               each reported value held
+ *                               flat until the next report;
+ *                               smooth = curved line through
+ *                               the reported points only.
+ *                               Outage gaps still break the
+ *                               line either way)
  *   graph_fit_limits: false    (graph axis fits the limit
  *                               lines instead of only the
  *                               readings; the Fit toggle on
@@ -378,7 +386,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.47";
+const SENEYE_CARD_VERSION = "0.5.48";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -1388,10 +1396,16 @@ function seneyeNormalizeConfig(config) {
   }
   for (const key of ["theme", "preset", "tile_size",
     "layout", "look", "model", "reading",
-    "spectrum_style"]) {
+    "spectrum_style", "graph_style"]) {
     if (typeof normalized[key] === "string") {
       normalized[key] = normalized[key].trim().toLowerCase();
     }
+  }
+  // Only the two graph styles exist; anything else is
+  // dropped so the graph falls back to raw square steps.
+  if ("graph_style" in normalized &&
+      !["raw", "smooth"].includes(normalized.graph_style)) {
+    delete normalized.graph_style;
   }
   if (typeof normalized.language === "string") {
     const text = normalized.language.trim().toLowerCase();
@@ -1608,9 +1622,72 @@ function seneyeStepPath(seg, px, py) {
   }
   return d;
 }
+// Smooth path for a history segment (v0.5.48, reporter
+// option): a curved line through the reported points
+// only. Monotone cubic (Fritsch-Carlson) in pixel space,
+// so the curve passes through every reported point and
+// never overshoots past a reported value — no invented
+// peaks or dips between reports. Interior step-hold
+// points are not reported points, so they are skipped;
+// a trailing hold to the window end stays as the flat
+// end point. Segment breaks (long outages) are decided
+// before this, so gaps stay gaps either way.
+function seneyeSmoothPath(seg, px, py) {
+  const pts = seg.filter((point, i) =>
+    !point[2] || i === seg.length - 1)
+    .map((point) => [px(point[0]), py(point[1])]);
+  if (pts.length < 3) {
+    return pts.map(([x, y], i) =>
+      `${i ? "L" : "M"}${x.toFixed(1)} ${y.toFixed(1)}`)
+      .join(" ");
+  }
+  const slopes = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const dx = pts[i + 1][0] - pts[i][0];
+    slopes.push(dx > 0 ? (pts[i + 1][1] - pts[i][1]) / dx : 0);
+  }
+  const tangents = pts.map((_, i) => {
+    if (i === 0) return slopes[0];
+    if (i === pts.length - 1) return slopes[slopes.length - 1];
+    // Local peak/trough or flat either side: flat tangent,
+    // so the curve cannot overshoot the reported point.
+    if (slopes[i - 1] * slopes[i] <= 0) return 0;
+    return (slopes[i - 1] + slopes[i]) / 2;
+  });
+  for (let i = 0; i < slopes.length; i++) {
+    if (slopes[i] === 0) {
+      tangents[i] = 0;
+      tangents[i + 1] = 0;
+    } else {
+      const a = tangents[i] / slopes[i];
+      const b = tangents[i + 1] / slopes[i];
+      const mag = a * a + b * b;
+      if (mag > 9) {
+        const scale = 3 / Math.sqrt(mag);
+        tangents[i] = scale * a * slopes[i];
+        tangents[i + 1] = scale * b * slopes[i];
+      }
+    }
+  }
+  let d = `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const dx = (pts[i + 1][0] - pts[i][0]) / 3;
+    d += ` C${(pts[i][0] + dx).toFixed(1)} ` +
+      `${(pts[i][1] + tangents[i] * dx).toFixed(1)} ` +
+      `${(pts[i + 1][0] - dx).toFixed(1)} ` +
+      `${(pts[i + 1][1] - tangents[i + 1] * dx).toFixed(1)} ` +
+      `${pts[i + 1][0].toFixed(1)} ${pts[i + 1][1].toFixed(1)}`;
+  }
+  return d;
+}
+function seneyeGraphPath(seg, px, py, style) {
+  return style === "smooth"
+    ? seneyeSmoothPath(seg, px, py)
+    : seneyeStepPath(seg, px, py);
+}
 function historySvg(points, min, max, accent,
     confirmed = true, windowStart = null, windowEnd = null,
-    warning = null, fitLimits = false) {
+    warning = null, fitLimits = false, graphStyle = "raw") {
   // Real timestamps on the axis (the actual 24h window, not
   // first/last point stretched to the edges), line segments
   // silent gaps and unavailable stretches up to 6h
@@ -1731,7 +1808,7 @@ function historySvg(points, min, max, accent,
     if (seg.length === 1) {
       return `<circle class="history-isolated" cx="${px(seg[0][0]).toFixed(1)}" cy="${py(seg[0][1]).toFixed(1)}" r="5" fill="url(#seneye-history-gradient)"/>`;
     }
-    const line = seneyeStepPath(seg, px, py);
+    const line = seneyeGraphPath(seg, px, py, graphStyle);
     // Shade only a segment wide enough to read as an area:
     // closing a near-vertical sliver to the baseline drew
     // as a solid vertical bar (reporter screenshot).
@@ -1783,7 +1860,7 @@ function historySvg(points, min, max, accent,
   };
   const last = numeric[numeric.length - 1];
   const timeLabel = (t) => seneyeAxisLabel(t, t0, t1);
-  return `<svg class="history-graph" data-history-svg="reading" data-t0="${t0}" data-t1="${t1}" data-y0="${y0}" data-y1="${y1}" data-left="${left}" data-pw="${pw}" data-top="${top}" data-ph="${ph}" viewBox="0 0 ${w} ${h}" role="img" aria-label="history graph">
+  return `<svg class="history-graph" data-history-svg="reading" data-graph-style="${graphStyle === "smooth" ? "smooth" : "raw"}" data-t0="${t0}" data-t1="${t1}" data-y0="${y0}" data-y1="${y1}" data-left="${left}" data-pw="${pw}" data-top="${top}" data-ph="${ph}" viewBox="0 0 ${w} ${h}" role="img" aria-label="history graph">
     <defs><linearGradient id="seneye-history-gradient" x1="0" y1="${py(y0).toFixed(1)}" x2="0" y2="${py(y1).toFixed(1)}" gradientUnits="userSpaceOnUse">${gradientStops}</linearGradient></defs>
     ${grid}
     ${rangeLine(min, "min")}${rangeLine(warning, "warning")}${rangeLine(max, "max")}
@@ -1797,7 +1874,8 @@ function historySvg(points, min, max, accent,
     <g class="history-hover" hidden><line class="history-hover-line" y1="${top}" y2="${top + ph}"/><circle class="history-hover-dot" r="6"/><text class="history-hover-text" text-anchor="middle"></text></g>
   </svg>`;
 }
-function rgbHistorySvg(series, windowStart, windowEnd) {
+function rgbHistorySvg(series, windowStart, windowEnd,
+    graphStyle = "raw") {
   // RAW RGB history: the three reported spectrum sensors
   // as three lines (red/green/blue), each with a faint
   // fill of its own colour. Spectrum points are sparse, so
@@ -1832,7 +1910,7 @@ function rgbHistorySvg(series, windowStart, windowEnd) {
         `<circle class="rgb-point" cx="${px(t).toFixed(1)}" cy="${py(v).toFixed(1)}" ` +
         `r="3.5" fill="${colour}"/>`).join("");
       if (seg.length === 1) return dots;
-      const line = seneyeStepPath(seg, px, py);
+      const line = seneyeGraphPath(seg, px, py, graphStyle);
       // No shade on a near-vertical sliver: closing it to
       // the baseline drew as a solid vertical bar.
       const wide = px(seg[seg.length - 1][0]) - px(seg[0][0]) >= 12;
@@ -1860,7 +1938,7 @@ function rgbHistorySvg(series, windowStart, windowEnd) {
   ).join("");
   const timeLabel = (t) =>
     seneyeAxisLabel(t, windowStart, windowEnd);
-  return `<svg class="history-graph" data-history-svg="rgb" data-t0="${windowStart}" data-t1="${windowEnd}" data-y0="${lo}" data-y1="${hi}" data-left="${left}" data-pw="${pw}" data-top="${top}" data-ph="${ph}" viewBox="0 0 ${w} ${h}" role="img" aria-label="RAW RGB history graph">
+  return `<svg class="history-graph" data-history-svg="rgb" data-graph-style="${graphStyle === "smooth" ? "smooth" : "raw"}" data-t0="${windowStart}" data-t1="${windowEnd}" data-y0="${lo}" data-y1="${hi}" data-left="${left}" data-pw="${pw}" data-top="${top}" data-ph="${ph}" viewBox="0 0 ${w} ${h}" role="img" aria-label="RAW RGB history graph">
     ${legend}${grid}${paths}
     <text x="${left}" y="${h - 8}" class="tick">${esc(timeLabel(windowStart))}</text>
     <text x="${left + pw / 2}" y="${h - 8}" class="tick" text-anchor="middle">${esc(timeLabel(windowStart + (windowEnd - windowStart) / 2))}</text>
@@ -3781,6 +3859,13 @@ class SeneyeBaseCard extends HTMLElement {
     return this._config?.graph_fit_limits === true;
   }
 
+  // History graph line style: raw square steps unless
+  // the card settings pick smooth (v0.5.48).
+  _graphStyle() {
+    return this._config?.graph_style === "smooth"
+      ? "smooth" : "raw";
+  }
+
   // Colour class for a graph reading value against the
   // confirmed limits: blue below min, red above max,
   // amber warning zone, green in range, neutral when
@@ -3828,7 +3913,8 @@ class SeneyeBaseCard extends HTMLElement {
     else if (this._history?.error) body = `<p>${esc(this._history.error)}</p>`;
     else if (this._history?.series) {
       body = rgbHistorySvg(this._history.series,
-        this._history.windowStart, this._history.windowEnd);
+        this._history.windowStart, this._history.windowEnd,
+        this._graphStyle());
     } else if (this._history?.points) {
       body = historySvg(this._history.points, min, max,
         this._config.accent === "theme"
@@ -3836,7 +3922,7 @@ class SeneyeBaseCard extends HTMLElement {
           : this._accent(),
         !this._rangeInfo(key).unconfirmed,
         this._history.windowStart, this._history.windowEnd,
-        warning, this._graphFitLimits());
+        warning, this._graphFitLimits(), this._graphStyle());
     } else body = `<p>${esc(this._t("loading"))}</p>`;
     const entityId = this._entities()[key];
     const rangeNote = showLines && RANGES[key] &&
@@ -6197,6 +6283,8 @@ class SeneyeCardEditor extends HTMLElement {
         "compact", "graph"],
       graph_fit_limits: ["full", "readings", "light",
         "compact", "graph"],
+      graph_style: ["full", "readings", "light",
+        "compact", "graph"],
       show_spectrum: ["full", "light", "graph"],
       show_status: ["full", "status", "compact"],
     };
@@ -6216,7 +6304,7 @@ class SeneyeCardEditor extends HTMLElement {
       hide_header: false, hide_top_border: false,
       hide_buttons: false, hide_chip_row: false,
       show_range_lines: true, show_stats: false,
-      graph_fit_limits: false,
+      graph_fit_limits: false, graph_style: "raw",
       show_spectrum: true, show_status: true,
       language: "en", reading: "temperature",
     };
@@ -6644,7 +6732,14 @@ class SeneyeCardEditor extends HTMLElement {
         ${c.graph_fit_limits === true ? "checked" : ""}>
         Fit graph to limit lines (off fits the readings,
         far limit lines labelled above/below the graph;
-        the Fit limits button on the graph switches live)</label>` : ""}
+        the Fit limits button on the graph switches live)</label>
+      <label>Graph style
+        <select id="graph_style">
+          <option value="raw" ${c.graph_style !== "smooth" ? "selected" : ""}>RAW graph (square points)</option>
+          <option value="smooth" ${c.graph_style === "smooth" ? "selected" : ""}>Smooth graph (curved points)</option>
+        </select> (RAW holds each reported value flat until
+        the next report; Smooth curves through the reported
+        points. Gaps in the readings stay gaps either way)</label>` : ""}
       ${showStatus ? `<label><input id="show_status" type="checkbox"
         ${c.show_status !== false ? "checked" : ""}>
         ${kind === "compact" ? "Status pill"
@@ -6745,6 +6840,8 @@ class SeneyeCardEditor extends HTMLElement {
       this._changed({ show_stats: e.target.checked }));
     on("graph_fit_limits", "change", (e) =>
       this._changed({ graph_fit_limits: e.target.checked }));
+    on("graph_style", "change", (e) =>
+      this._changed({ graph_style: e.target.value }));
     on("spectrum_style", "change", (e) =>
       this._changed({ spectrum_style: e.target.value }));
     on("show_status", "change", (e) =>

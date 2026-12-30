@@ -20,15 +20,15 @@ from custom_components.seneye import const, dashboard as dashboard_mod  # noqa: 
 class ThreadTaskTests(unittest.TestCase):
     def test_version_bumped(self):
         manifest = json.loads((PKG / "manifest.json").read_text())
-        self.assertEqual(manifest["version"], "0.5.47")
-        self.assertEqual(const.VERSION, "0.5.47")
+        self.assertEqual(manifest["version"], "0.5.48")
+        self.assertEqual(const.VERSION, "0.5.48")
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.47"',
+            'SENEYE_CARD_VERSION = "0.5.48"',
             (PKG / "frontend" / "seneye-card.js").read_text(),
         )
         readme = (ROOT / "README.md").read_text()
-        self.assertIn("Seneye cards v0.5.47", readme)
-        self.assertIn("seneye/v0.5.47/blueprints", readme)
+        self.assertIn("Seneye cards v0.5.48", readme)
+        self.assertIn("seneye/v0.5.48/blueprints", readme)
 
     def test_no_direct_async_create_task_outside_helper(self):
         for path in PKG.glob("*.py"):

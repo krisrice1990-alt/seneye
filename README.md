@@ -200,11 +200,17 @@ Good to know:
   Kelvin graph runs along the bottom overnight, its
   Min/Avg/Max stats describe the lit readings only, and
   0 is never coloured or warned as below your limit.
-- **History graphs draw square steps** — each reported
-  value holds flat until the next report, then jumps
-  straight to it, like Home Assistant's own graph.
+- **History graphs draw square steps by default** — each
+  reported value holds flat until the next report, then
+  jumps straight to it, like Home Assistant's own graph.
   Readings such as oxygen (reported in 0.1 steps) no
   longer slope through values Seneye never reported.
+  The card settings **Graph style** option (or
+  `graph_style: smooth` in YAML) switches to a smooth
+  curved line through the reported points instead;
+  `graph_style: raw` is the square-points default.
+  Either way the curve only joins reported points and
+  gaps in the readings stay gaps.
   The axis fits the readings first; a limit far from
   the readings draws as a dashed line on the graph edge
   labelled below/above instead of squashing the graph.
@@ -607,7 +613,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.47**) so a stale cached card file
+version (**Seneye cards v0.5.48**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -845,7 +851,7 @@ then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.47` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.48` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode and re-checks it on every setup/reload (our
 resource deleted by hand is added back; duplicates under
@@ -1295,17 +1301,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.47 release** — use
+import links below are pinned to the **v0.5.48 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.47%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.48%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.47/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.48/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp
