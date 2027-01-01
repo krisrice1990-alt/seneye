@@ -345,7 +345,7 @@ for (const days of ["23", "7", "0", "45", "-3"]) {
     "sensor.slide_days": { state: days, attributes: {} } } };
   const slideHtml = slideCard.shadowRoot.innerHTML;
   out[`slide_${days}`] = slideHtml
-    .match(/class="slide-ring (\w+)"/)?.[1] || null;
+    .match(/class="bar"[^>]*>\s*<div class="(\w+)"/)?.[1] || null;
   out[`slideAria_${days}`] = slideHtml
     .match(/aria-valuenow="([^"]+)"/)?.[1] || null;
 }
@@ -1340,7 +1340,7 @@ out.slideInfo = (() => {
     expiredDerived: expiredDerived.includes("expired by 1 day"),
     fromAttrs: fromAttrs.includes("10 days left"),
     ringNegative: ringNegative.includes("expired by 3 days") &&
-      ringNegative.includes('class="slide-ring bad"'),
+      ringNegative.includes('class="bad"') && !ringNegative.includes('slide-ring'),
   };
 })();
 
@@ -2152,8 +2152,9 @@ class CardEditorTests(unittest.TestCase):
             self.assertFalse(self.out[key]["slideRing"], key)
         for key in ("look_rings", "look_gauges"):
             self.assertGreater(self.out[key]["dials"], 0, key)
-            self.assertTrue(self.out[key]["slideRing"], key)
-            self.assertFalse(self.out[key]["slideBar"], key)
+            # v0.5.50: slide life is a linear bar in every look.
+            self.assertFalse(self.out[key]["slideRing"], key)
+            self.assertTrue(self.out[key]["slideBar"], key)
             # In-limit real readings: no red dial.
             self.assertFalse(self.out[key]["badDial"], key)
             self.assertTrue(self.out[key]["trendUp"], key)

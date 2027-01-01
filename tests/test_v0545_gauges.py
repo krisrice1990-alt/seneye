@@ -17,7 +17,7 @@ class GaugeTests(unittest.TestCase):
         dial = JS[JS.index("_dial([key, title, icon], look)"):]
         dial = dial[:dial.index("_slideClass")]
         self.assertIn('class="dial-unit"', dial)
-        # No icon on gauges or rings (v0.5.49 rings same).
+        # No icon on gauges or rings (v0.5.50 rings same).
         self.assertIn(
             '<span class="tile-title">${esc(this._title(key))}</span>',
             dial)
@@ -30,7 +30,7 @@ class GaugeTests(unittest.TestCase):
 
     def test_trend_right(self):
         # Ring trend right; gauge trend larger, bottom of
-        # the horseshoe (v0.5.49).
+        # the horseshoe (v0.5.50).
         self.assertIn('class="dial-trend ${gauge ? "gauge" : "ring"}"',
                       JS)
         self.assertIn(".dial-trend.ring { left: 50%; bottom: 2px;", JS)
@@ -51,7 +51,7 @@ class GaugeTests(unittest.TestCase):
     def test_version_and_readme(self):
         manifest = json.loads(
             (COMPONENT / "manifest.json").read_text())
-        self.assertEqual(manifest["version"], "0.5.49")
+        self.assertEqual(manifest["version"], "0.5.50")
         self.assertIn("all coloured bands showing", README)
         self.assertIn("trend arrow ↗ ↘ ≈ centred underneath", README)
         self.assertIn("bottom of the horseshoe", README)

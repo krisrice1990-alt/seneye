@@ -94,11 +94,17 @@ from .const import (
     validate_dashboard_graph_style,
     validate_dashboard_feed_entity,
     CONF_DASHBOARD_HEATER_ALARM_ENTITY,
+    CONF_DASHBOARD_HEATER_ALARM_HIGH_ENTITY,
+    CONF_DASHBOARD_HEATER_ALARM_LOW_ENTITY,
+    CONF_DASHBOARD_HEATER_HEATING_ENTITY,
     CONF_DASHBOARD_HEATER_PROBE_ENTITY,
     CONF_DASHBOARD_HEATER_SWITCH_ENTITY,
     CONF_DASHBOARD_HEATER_TARGET_ENTITY,
     CONF_DASHBOARD_HEATER_TARGET_HIGH_ENTITY,
     validate_dashboard_heater_alarm_entity,
+    validate_dashboard_heater_alarm_high_entity,
+    validate_dashboard_heater_alarm_low_entity,
+    validate_dashboard_heater_heating_entity,
     validate_dashboard_heater_entity,
     validate_dashboard_heater_probe_entity,
     validate_dashboard_heater_switch_entity,
@@ -543,6 +549,9 @@ class DashboardSettings:
     heater_target_entity: str = ""
     heater_target_high_entity: str = ""
     heater_alarm_entity: str = ""
+    heater_heating_entity: str = ""
+    heater_alarm_low_entity: str = ""
+    heater_alarm_high_entity: str = ""
     # Which tank the heater/feed/photo picks belong to
     # (Seneye device id). Empty = not picked: shown only
     # with a single tank, never stamped on every tank of
@@ -715,6 +724,27 @@ class DashboardSettings:
                 validate_dashboard_heater_alarm_entity(
                     options.get(
                         CONF_DASHBOARD_HEATER_ALARM_ENTITY
+                    )
+                )
+            ),
+            heater_heating_entity=(
+                validate_dashboard_heater_heating_entity(
+                    options.get(
+                        CONF_DASHBOARD_HEATER_HEATING_ENTITY
+                    )
+                )
+            ),
+            heater_alarm_low_entity=(
+                validate_dashboard_heater_alarm_low_entity(
+                    options.get(
+                        CONF_DASHBOARD_HEATER_ALARM_LOW_ENTITY
+                    )
+                )
+            ),
+            heater_alarm_high_entity=(
+                validate_dashboard_heater_alarm_high_entity(
+                    options.get(
+                        CONF_DASHBOARD_HEATER_ALARM_HIGH_ENTITY
                     )
                 )
             ),
@@ -2062,6 +2092,12 @@ def _custom_card(
              settings.heater_target_high_entity),
             ("heater_alarm_entity",
              settings.heater_alarm_entity),
+            ("heater_heating_entity",
+             settings.heater_heating_entity),
+            ("heater_alarm_low_entity",
+             settings.heater_alarm_low_entity),
+            ("heater_alarm_high_entity",
+             settings.heater_alarm_high_entity),
         ):
             if value:
                 card[key] = value

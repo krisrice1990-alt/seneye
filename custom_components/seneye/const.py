@@ -5,7 +5,7 @@ import asyncio
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.49"
+VERSION = "0.5.50"
 def in_event_loop(hass: object) -> bool:
     """True when called from HA's event-loop thread."""
     try:
@@ -1572,6 +1572,7 @@ HEATER_SWITCH_DOMAINS = ("switch", "input_boolean")
 HEATER_PROBE_DOMAINS = ("sensor",)
 HEATER_TARGET_DOMAINS = ("sensor", "number", "input_number")
 HEATER_ALARM_DOMAINS = ("binary_sensor",)
+HEATER_HEATING_DOMAINS = ("binary_sensor",)
 CONF_DASHBOARD_HEATER_SWITCH_ENTITY = (
     "dashboard_heater_switch_entity"
 )
@@ -1586,6 +1587,15 @@ CONF_DASHBOARD_HEATER_TARGET_HIGH_ENTITY = (
 )
 CONF_DASHBOARD_HEATER_ALARM_ENTITY = (
     "dashboard_heater_alarm_entity"
+)
+CONF_DASHBOARD_HEATER_HEATING_ENTITY = (
+    "dashboard_heater_heating_entity"
+)
+CONF_DASHBOARD_HEATER_ALARM_LOW_ENTITY = (
+    "dashboard_heater_alarm_low_entity"
+)
+CONF_DASHBOARD_HEATER_ALARM_HIGH_ENTITY = (
+    "dashboard_heater_alarm_high_entity"
 )
 
 
@@ -1643,6 +1653,27 @@ def validate_dashboard_heater_alarm_entity(
 ) -> str:
     """Return a safe heater alarm entity ID, or empty."""
     return _validate_heater_entity(value, HEATER_ALARM_DOMAINS)
+
+
+def validate_dashboard_heater_heating_entity(
+    value: object,
+) -> str:
+    """Return a safe actively-heating entity ID, or empty."""
+    return _validate_heater_entity(value, HEATER_HEATING_DOMAINS)
+
+
+def validate_dashboard_heater_alarm_low_entity(
+    value: object,
+) -> str:
+    """Return a safe heater alarm-low entity ID, or empty."""
+    return _validate_heater_entity(value, HEATER_TARGET_DOMAINS)
+
+
+def validate_dashboard_heater_alarm_high_entity(
+    value: object,
+) -> str:
+    """Return a safe heater alarm-high entity ID, or empty."""
+    return _validate_heater_entity(value, HEATER_TARGET_DOMAINS)
 
 
 # Per-tank scoping for the heater / feed / photo picks.

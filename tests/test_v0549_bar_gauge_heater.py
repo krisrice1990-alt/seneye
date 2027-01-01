@@ -1,4 +1,4 @@
-"""v0.5.49 (issue #2): dodger-blue below-limit gauge band,
+"""v0.5.50 (issue #2): dodger-blue below-limit gauge band,
 optional linear bar gauge above graph, heater range pieces
 (target-high) + single-ended climate target."""
 import json, pathlib, unittest
@@ -31,8 +31,8 @@ class V0549(unittest.TestCase):
         self.assertIn('"target_temp_low" : "target_temp_high"', JS)
     def test_version(self):
         m = json.loads((C/"manifest.json").read_text())
-        self.assertEqual(m["version"], "0.5.49")
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.49"', JS)
+        self.assertEqual(m["version"], "0.5.50")
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.50"', JS)
         self.assertIn("not been tested on a real heater", README)
 if __name__ == "__main__":
     unittest.main()

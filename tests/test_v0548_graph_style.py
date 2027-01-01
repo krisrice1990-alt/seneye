@@ -1,4 +1,4 @@
-"""v0.5.49 owner option (issue #2, simulated): card
+"""v0.5.50 owner option (issue #2, simulated): card
 settings choose RAW graph (square points, default) or
 Smooth graph (curved points). Smooth curves through the
 reported points only, gaps stay gaps, hover/fit limits
@@ -174,11 +174,11 @@ class GraphStyleTests(unittest.TestCase):
     def test_version_and_readme(self):
         manifest = json.loads(
             (COMPONENT / "manifest.json").read_text())
-        self.assertEqual(manifest["version"], "0.5.49")
-        self.assertIn('VERSION = "0.5.49"',
+        self.assertEqual(manifest["version"], "0.5.50")
+        self.assertIn('VERSION = "0.5.50"',
                       (COMPONENT / "const.py").read_text())
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.49"', JS)
-        self.assertIn("Seneye cards v0.5.49", README)
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.50"', JS)
+        self.assertIn("Seneye cards v0.5.50", README)
         self.assertIn("graph_style: smooth", README)
         self.assertIn("Graph style", README)
 

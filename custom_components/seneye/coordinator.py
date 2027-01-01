@@ -683,9 +683,15 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         except Exception as err:  # SeneyeWebError, timeout, anything
             if isinstance(err, SeneyeWebAuthError):
                 # Website login rejected even after one
-                # re-login: same credentials as the API, so
-                # ask the user instead of backing off forever.
-                self._start_reauth("website")
+                # re-login. Do NOT start reauth from the
+                # website alone (v0.5.50 reporter): it can
+                # reject transiently while the API poll with
+                # the same login keeps succeeding, and the
+                # reauth then succeeds with the same password
+                # for no reason. Spectrum backs off below;
+                # a genuinely wrong password fails the API
+                # poll too, and that path starts reauth.
+                pass
             self._spectrum_failures += 1
             backoff = min(
                 _SPECTRUM_INTERVAL

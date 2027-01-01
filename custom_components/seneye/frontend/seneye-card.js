@@ -390,7 +390,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.49";
+const SENEYE_CARD_VERSION = "0.5.50";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -446,7 +446,7 @@ const HEATER_PIECE_FIELDS = [
     "Heater probe temperature entity (optional, hand-mapped)",
     ["sensor"]],
   ["heater_target_entity",
-    "Heater target temperature entity (optional, hand-mapped)",
+    "Heater target low temperature entity (optional, hand-mapped)",
     ["sensor", "number", "input_number"]],
   ["heater_target_high_entity",
     "Heater target high temperature entity (optional, hand-mapped)",
@@ -454,6 +454,15 @@ const HEATER_PIECE_FIELDS = [
   ["heater_alarm_entity",
     "Heater alarm entity (optional, hand-mapped)",
     ["binary_sensor"]],
+  ["heater_heating_entity",
+    "Heater actively heating entity (optional, hand-mapped)",
+    ["binary_sensor"]],
+  ["heater_alarm_low_entity",
+    "Heater alarm setpoint low entity (optional, hand-mapped)",
+    ["sensor", "number", "input_number"]],
+  ["heater_alarm_high_entity",
+    "Heater alarm setpoint high entity (optional, hand-mapped)",
+    ["sensor", "number", "input_number"]],
 ];
 
 // Model metric sets (reporter-confirmed live): Reef reports
@@ -2534,11 +2543,12 @@ class SeneyeBaseCard extends HTMLElement {
     // paused — never a silent all-clear, and never the
     // out-of-limits banner itself.
     if (this._maintenanceActive()) {
-      return { alerts: [], unknown: [
+      return { alerts: [], alertKinds: [], unknown: [
         "Maintenance on — out-of-limits alerts paused " +
         "until maintenance is off"] };
     }
     const alerts = [];
+    const alertKinds = [];
     const unknown = [];
     // Unknowns are consolidated: one unconfirmed line and
     // one not-checked line naming every affected reading,
@@ -2565,10 +2575,12 @@ class SeneyeBaseCard extends HTMLElement {
       let alerted = false;
       if (min.confirmed && min.value !== null &&
           state.value < min.value) {
+        alertKinds.push("low");
         alerts.push(`${this._title(key)} ${this._t("low")}: ${state.raw} ${state.unit} (${this._t("safe_min")} ${min.value}${state.unit ? ` ${state.unit}` : ""})`);
         alerted = true;
       } else if (max.confirmed && max.value !== null &&
           state.value > max.value) {
+        alertKinds.push("high");
         alerts.push(`${this._title(key)} ${this._t("high")}: ${state.raw} ${state.unit} (${this._t("safe_max")} ${max.value}${state.unit ? ` ${state.unit}` : ""})`);
         alerted = true;
       }
@@ -2598,7 +2610,7 @@ class SeneyeBaseCard extends HTMLElement {
       unknown.push(`${unchecked.join(", ")} — user limits ` +
         "not checked, not shown as in range");
     }
-    return { alerts, unknown };
+    return { alerts, unknown, alertKinds };
   }
 
   _alerts() {
@@ -2690,7 +2702,7 @@ class SeneyeBaseCard extends HTMLElement {
 
   // Gauge coloured bands on a disclosed axis (same axis
   // padding as dashboard gauges): dodger blue below the
-  // limit min like the graphs (v0.5.49 reporter), red
+  // limit min like the graphs (v0.5.50 reporter), red
   // above max, green inside, amber in warning zone. Only
   // confirmed bounds draw bands; unconfirmed/none = track
   // only, never invented zones.
@@ -2752,7 +2764,7 @@ class SeneyeBaseCard extends HTMLElement {
     return Math.max(0, Math.min(1, f));
   }
 
-  // Linear bar gauge (show_bar_gauge, v0.5.49 reporter):
+  // Linear bar gauge (show_bar_gauge, v0.5.50 reporter):
   // same confirmed-limit bands as rings/gauges, drawn as
   // a straight bar above the history graph, below the
   // reading, needle at the current value. No bands (no
@@ -2865,31 +2877,6 @@ class SeneyeBaseCard extends HTMLElement {
       : slideDays <= 7 ? "warn" : "good";
   }
 
-  _slideRing(slideDays) {
-    const fraction = Math.max(0, Math.min(1, slideDays / 30));
-    const cls = this._slideClass(slideDays);
-    const r = 34, c = 2 * Math.PI * r;
-    const ariaMax = Math.max(30, slideDays);
-    const ariaNow = Math.max(0, slideDays);
-    const ariaText = slideDays < 0
-      ? `expired by ${Math.abs(slideDays)} ${Math.abs(slideDays) === 1 ? "day" : "days"}`
-      : `${slideDays} ${this._t(slideDays === 1 ? "day_left" : "days_left")}`;
-    return `<div class="slide-ring ${cls}" role="progressbar"
-        aria-valuenow="${ariaNow}" aria-valuemin="0"
-        aria-valuemax="${ariaMax}"
-        aria-label="${esc(this._t("slide_life"))}: ${esc(ariaText)}; ring scale assumes a 30-day slide life">
-      <svg viewBox="0 0 84 84" aria-hidden="true">
-        <circle class="dial-track" cx="42" cy="42" r="${r}"/>
-        <circle class="dial-value" cx="42" cy="42" r="${r}"
-          stroke-dasharray="${(c * fraction).toFixed(1)} ${c.toFixed(1)}"
-          transform="rotate(-90 42 42)"/>
-      </svg>
-      <span class="dial-centre">
-        <span class="tile-value">${slideDays}<small>d</small></span>
-        <span class="tile-title">${esc(this._t("slide_life"))}${slideDays <= 7 ? " ⚠️" : ""}</span>
-      </span>
-    </div>`;
-  }
 
   // Widgets that supplied the present channels. A
   // hand-configured set can mix widgets (red from PAR,
@@ -4592,6 +4579,8 @@ class SeneyeBaseCard extends HTMLElement {
     };
     const details = [];
     let probeShown = null;
+    let targetLowShown = null;
+    let targetHighShown = null;
     if (byKey.heater_probe_entity) {
       const probe = shownTemp(byKey.heater_probe_entity);
       if (probe === null) {
@@ -4627,6 +4616,8 @@ class SeneyeBaseCard extends HTMLElement {
       } else {
         const highPiece = byKey.heater_target_high_entity;
         const high = highPiece ? shownTemp(highPiece) : null;
+        targetLowShown = target.shown;
+        targetHighShown = high !== null ? high.shown : null;
         details.push(`${this._t("target")} ` +
           `${format(target.shown)}` +
           (high !== null ? `–${format(high.shown)}` : "") +
@@ -4635,10 +4626,25 @@ class SeneyeBaseCard extends HTMLElement {
     } else if (byKey.heater_target_high_entity) {
       const high = shownTemp(byKey.heater_target_high_entity);
       if (high !== null) {
+        targetHighShown = high.shown;
         details.push(`${this._t("target")} ` +
           `${format(high.shown)}` +
           (high.unit ? ` ${high.unit}` : ""));
       }
+    }
+    const heatingActive =
+      byKey.heater_heating_entity?.raw === "on";
+    const alarmLowPiece = byKey.heater_alarm_low_entity
+      ? shownTemp(byKey.heater_alarm_low_entity) : null;
+    const alarmHighPiece = byKey.heater_alarm_high_entity
+      ? shownTemp(byKey.heater_alarm_high_entity) : null;
+    if (alarmLowPiece !== null || alarmHighPiece !== null) {
+      details.push("alarm " +
+        (alarmLowPiece !== null ? format(alarmLowPiece.shown) : "—") +
+        "–" +
+        (alarmHighPiece !== null ? format(alarmHighPiece.shown) : "—") +
+        ((alarmLowPiece?.unit || alarmHighPiece?.unit)
+          ? ` ${alarmLowPiece?.unit || alarmHighPiece.unit}` : ""));
     }
     const switchRaw = byKey.heater_switch_entity?.raw;
     const alarmActive =
@@ -4647,7 +4653,10 @@ class SeneyeBaseCard extends HTMLElement {
       ? this._t("heater_alarm") : "";
     let stateLabel = "";
     let stateClass = "pieces";
-    if (switchRaw === "on" || switchRaw === "off") {
+    if (heatingActive) {
+      stateLabel = this._t("heating");
+      stateClass = "heating";
+    } else if (switchRaw === "on" || switchRaw === "off") {
       stateLabel = this._t(
         switchRaw === "on" ? "heater_on" : "heater_off");
       stateClass = switchRaw;
@@ -4671,6 +4680,41 @@ class SeneyeBaseCard extends HTMLElement {
       </button>`;
     }
     const detailText = [...details, ...problems].join(" · ");
+    // Linear thermostat gauge (v0.5.50 reporter): alarm
+    // low/high setpoints bound the axis when picked, the
+    // target range is the red heating zone (green replaced
+    // with red as asked), below target dodger blue, above
+    // target amber, outside alarm setpoints dark red/blue.
+    // Needle = probe, else Seneye temperature. No target =
+    // no gauge, never invented zones.
+    let heaterGauge = "";
+    {
+      const lo = targetLowShown, hi = targetHighShown;
+      const aLo = alarmLowPiece?.shown ?? null;
+      const aHi = alarmHighPiece?.shown ?? null;
+      const needle = probeShown?.shown ?? seneyeValue;
+      if ((lo !== null || hi !== null) && needle !== null) {
+        const tLo = lo ?? hi, tHi = hi ?? lo;
+        const span0 = Math.max(tHi - tLo, 1);
+        const axisMin = aLo !== null && aLo < tLo ? aLo
+          : tLo - span0 * 1.5;
+        const axisMax = aHi !== null && aHi > tHi ? aHi
+          : tHi + span0 * 1.5;
+        if (axisMax > axisMin) {
+          const pct = (v) => Math.max(0, Math.min(100,
+            (v - axisMin) / (axisMax - axisMin) * 100));
+          const seg = (from, to, cls) => to > from
+            ? `<span class="bar-gauge-seg ${cls}" style="left:${pct(from).toFixed(1)}%;width:${(pct(to)-pct(from)).toFixed(1)}%"></span>` : "";
+          heaterGauge = `<div class="bar-gauge heater-gauge" role="img" aria-label="${esc(title)} thermostat gauge"><span class="bar-gauge-track">` +
+            seg(axisMin, aLo ?? tLo, "low") +
+            (aLo !== null ? seg(aLo, tLo, "low") : "") +
+            seg(tLo, Math.max(tHi, tLo + span0 * 0.05), "heating-zone") +
+            seg(Math.max(tHi, tLo), aHi ?? axisMax, "warn") +
+            (aHi !== null ? seg(aHi, axisMax, "bad") : "") +
+            `<span class="bar-gauge-needle" style="left:${pct(needle).toFixed(1)}%"></span></span></div>`;
+        }
+      }
+    }
     const showAlarmSpan = alarmActive &&
       stateClass !== "alarm";
     const aria = [title, stateLabel, detailText,
@@ -4692,6 +4736,7 @@ class SeneyeBaseCard extends HTMLElement {
           ? `<span class="heater-alarm" role="alert">⚠️ ` +
             `${esc(alarmText)}</span>` : ""}
       </button>
+      ${heaterGauge}
       ${this._heaterPiecesControls(byKey)}
     </div>`;
   }
@@ -5252,10 +5297,7 @@ class SeneyeBaseCard extends HTMLElement {
       ? `<div class="slide slide-missing" data-missing="${esc(slideInfo.reason)}">
           <div class="slide-row"><span>${esc(this._t("slide_life"))}</span>
             <span>${esc(slideInfo.reason)}</span></div></div>`
-      : look !== "tiles"
-        ? `<div class="slide slide-dial">${slideDays !== null ? this._slideRing(slideDays) : ""}
-            <div class="slide-note">${esc(this._slideText(slideInfo))}<br>Ring scale assumes a 30-day slide life; Seneye reports days/expiry, not a start date.${slideInfo.note ? `<br>${esc(slideInfo.note)}` : ""}</div></div>`
-        : `<div class="slide">
+      : `<div class="slide">
             <div class="slide-row"><span>${esc(this._t("slide_life"))}</span>
               <span>${esc(this._slideText(slideInfo))}</span></div>
             ${slideDays !== null ? `<div class="bar" role="progressbar" aria-valuenow="${Math.max(0, slideDays)}"
@@ -5368,6 +5410,10 @@ class SeneyeBaseCard extends HTMLElement {
       .alert { margin-top: 14px; padding: 14px 16px; border-radius: 14px;
         background: rgba(219,68,55,.16); border: 1px solid rgba(229,115,115,.55);
         font-weight: 650; line-height: 1.55; }
+      .alert.low { background: rgba(30,144,255,.16);
+        border-color: rgba(30,144,255,.6); }
+      .alert.mixed { background: linear-gradient(90deg,
+        rgba(30,144,255,.16), rgba(219,68,55,.16)); }
       .alert.unknown { background: rgba(244,180,0,.14);
         border-color: rgba(244,180,0,.55); }
       .service-error { margin-top: 12px; padding: 12px 16px;
@@ -5568,7 +5614,9 @@ class SeneyeBaseCard extends HTMLElement {
       svg { width: 100%; max-width: 100%; height: auto; display: block; }
       svg .grid { stroke: rgba(127,127,127,.35); stroke-width: 1; }
       svg .tick { fill: #c3cad6; font-size: 13px; }
-      .slide { margin-top: 18px; }
+      .slide { margin-top: 10px; }
+      .bar-gauge-seg.heating-zone { background: #e53935; }
+      .heater-gauge { flex-basis: 100%; }
       .slide-row { display: flex; justify-content: space-between; gap: 12px;
         font-weight: 700; margin-bottom: 8px; }
       .bar { height: 14px; border-radius: 999px; overflow: hidden;
@@ -5653,7 +5701,7 @@ class SeneyeBaseCard extends HTMLElement {
         min-height: 128px; padding: 6px; }
       .grid.small .tile.dial { min-height: 96px; }
       .grid.large .tile.dial { min-height: 160px; }
-      .tile.dial svg, .slide-ring svg { width: 104px; height: 104px;
+      .tile.dial svg { width: 104px; height: 104px;
         max-width: 100%; margin: 0 auto; }
       .grid.small .tile.dial svg { width: 78px; height: 78px; }
       .grid.large .tile.dial svg { width: 132px; height: 132px; }
@@ -5662,9 +5710,9 @@ class SeneyeBaseCard extends HTMLElement {
       .dial-value { fill: none; stroke: var(--accent);
         stroke-width: 9; stroke-linecap: round;
         transition: stroke-dasharray .4s; }
-      .dial.good .dial-value, .slide-ring.good .dial-value { stroke: #43a047; }
-      .dial.warn .dial-value, .slide-ring.warn .dial-value { stroke: #fb8c00; }
-      .dial.bad .dial-value, .slide-ring.bad .dial-value { stroke: #e53935; }
+      .dial.good .dial-value { stroke: #43a047; }
+      .dial.warn .dial-value { stroke: #fb8c00; }
+      .dial.bad .dial-value { stroke: #e53935; }
       .dial.unknown .dial-value { stroke: #9e9e9e;
         stroke-dasharray: 6 6; }
       .dial-band { fill: none; stroke-width: 9; }
@@ -5716,11 +5764,6 @@ class SeneyeBaseCard extends HTMLElement {
       .grid.small .tile.dial .tile-value { font-size: 1rem; }
       .grid.large .tile.dial .tile-value { font-size: 1.55rem; }
       .tile.dial .tile-title { font-size: .74rem; }
-      .slide-dial { display: flex; justify-content: center; }
-      .slide-ring { position: relative; width: 128px; height: 128px;
-        display: flex; align-items: center; justify-content: center; }
-      .slide-ring svg { width: 118px; height: 118px; }
-      .slide-ring .tile-value { font-size: 1.4rem; font-weight: 800; }
     </style>
     <div class="card ${esc(theme)} ${esc(layout)} kind-${esc(kind)}${config.hide_top_border === true ? " no-top-border" : ""}${config.accent === "theme" ? " accent-theme" : ""}">
       ${config.hide_header === true ? ""
@@ -5738,7 +5781,7 @@ class SeneyeBaseCard extends HTMLElement {
           .some(([key, value]) => value && this._supported(key))
         ? `<div class="empty-note">No Seneye entities picked yet —
         edit this card and pick your Seneye device.</div>` : ""}
-      ${alerts.length ? `<div class="alert" role="alert">⚠️ ${esc(this._t("out_of_range"))}<br>
+      ${alerts.length ? `<div class="alert ${alertInfo.alertKinds?.every((k) => k === "low") ? "low" : alertInfo.alertKinds?.every((k) => k === "high") ? "high" : "mixed"}" role="alert">⚠️ ${esc(this._t("out_of_range"))}<br>
         ${alerts.map(esc).join("<br>")}</div>` : ""}
       ${alertUnknown.length ? `<div class="alert unknown" role="note">? User limits not checked<br>
         ${alertUnknown.map(esc).join("<br>")}</div>` : ""}
@@ -6283,7 +6326,11 @@ class SeneyeCardEditor extends HTMLElement {
       heater_switch_entity: "",
       heater_probe_entity: "",
       heater_target_entity: "",
+      heater_target_high_entity: "",
       heater_alarm_entity: "",
+      heater_heating_entity: "",
+      heater_alarm_low_entity: "",
+      heater_alarm_high_entity: "",
       feed_entity: "",
       photo: "",
     });
@@ -6362,6 +6409,9 @@ class SeneyeCardEditor extends HTMLElement {
       heater_target_entity: ["full", "readings", "compact"],
       heater_target_high_entity: ["full", "readings", "compact"],
       heater_alarm_entity: ["full", "readings", "compact"],
+      heater_heating_entity: ["full", "readings", "compact"],
+      heater_alarm_low_entity: ["full", "readings", "compact"],
+      heater_alarm_high_entity: ["full", "readings", "compact"],
       show_buttons: ["full", "status"],
       hide_buttons: ["full", "status"],
       hide_header: ["full", "readings", "light", "status",
