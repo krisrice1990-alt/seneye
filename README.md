@@ -218,6 +218,14 @@ Good to know:
   `graph_fit_limits: true` in YAML / the card editor)
   fits the axis to the limit lines instead, so how far
   into the limits the readings sit is visible.
+- **Linear bar gauge (optional):** card settings **Show
+  linear bar gauge above graph** (`show_bar_gauge: true`)
+  draws a straight bar under the reading and above the
+  history graph, with the same limit bands as the gauges —
+  dodger blue below your limit min (like the graphs),
+  green inside, amber in the warning zone, red above max —
+  and a needle at the current reading. The gauge/ring
+  below-limit band is dodger blue too.
 - **Zero tanks / last tank removed:** a login-proven account
   with no tanks yet is accepted and keeps retrying until a
   tank appears (a wrong password still fails as a login
@@ -613,7 +621,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.48**) so a stale cached card file
+version (**Seneye cards v0.5.49**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -787,7 +795,12 @@ cards:
   gets steppers; a `sensor` target is display only) and alarm
   `binary_sensor` (on shows the **Heater alarm** warning).
   Pick only the pieces you have; the climate pick wins when
-  both are set. The pieces show on the shipped cards and
+  both are set. Controllers that report a low–high target
+  range as separate entities can pick the second end as
+  **Heater target high** beside the target pick — the row
+  shows the range and the steppers move both ends together,
+  keeping its width. A climate entity reporting only one
+  end of its target range shows and steps that end. The pieces show on the shipped cards and
   strategy dashboard cards; the built-in dashboard forms
   tile only the climate pick.
 - Alert strip, status section, buttons and in-card
@@ -851,7 +864,7 @@ then hard-refresh the browser (Ctrl/Cmd+Shift+R; in the
 companion app, clear the frontend cache or force-close and
 reopen) so the old cached page is dropped. Check
 **Settings → Dashboards → ⋮ → Resources** lists
-`/seneye-card/seneye-card.js?v=0.5.48` as a JavaScript module
+`/seneye-card/seneye-card.js?v=0.5.49` as a JavaScript module
 — the integration adds that exact resource automatically in
 storage mode and re-checks it on every setup/reload (our
 resource deleted by hand is added back; duplicates under
@@ -1301,17 +1314,17 @@ Update it in the integration too, or both paths stop.
 
 The dashboard warning only helps if you are looking at it. This
 automation blueprint watches one tank and notifies you. The
-import links below are pinned to the **v0.5.48 release** — use
+import links below are pinned to the **v0.5.49 release** — use
 the blueprint from the same release as your installed
 integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.48%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.49%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.48/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.49/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp

@@ -957,6 +957,7 @@ class WiringTests(unittest.TestCase):
                 "dashboard_heater_switch_entity",
                 "dashboard_heater_probe_entity",
                 "dashboard_heater_target_entity",
+                "dashboard_heater_target_high_entity",
                 "dashboard_heater_alarm_entity",
                 "dashboard_photo_tank", "dashboard_feed_tank",
                 "dashboard_heater_tank",
@@ -2510,8 +2511,8 @@ class DashboardTests(unittest.TestCase):
             manifest["dependencies"], ["frontend", "http"]
         )
         self.assertEqual(manifest["after_dependencies"], ["lovelace"])
-        self.assertEqual(manifest["version"], "0.5.48")
-        self.assertEqual(const.VERSION, "0.5.48")
+        self.assertEqual(manifest["version"], "0.5.49")
+        self.assertEqual(const.VERSION, "0.5.49")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -2557,7 +2558,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.48",
+            "/seneye-card/seneye-card.js?v=0.5.49",
         )
 
         registered = []
@@ -2610,13 +2611,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(registered[0].url_path, "/seneye-card")
         self.assertTrue(registered[0].path.endswith("frontend"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.48"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.49"]
         )
         # Lovelace module resource created for dashboards.
         self.assertEqual(
             resources.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.48"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.49"}],
         )
         # Second call: static path once per run, no duplicate
         # resource (extra-JS stub appends; real HA dedupes).
@@ -2642,11 +2643,11 @@ class DashboardTests(unittest.TestCase):
             {"id": "c", "res_type": "module",
              "url": "/hacsfiles/other/other.js"},
             {"id": "d", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.48"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.49"},
             {"id": "e", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.48"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.49"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.48"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.49"},
             {"id": "g", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=custom"},
         ])
@@ -2669,7 +2670,7 @@ class DashboardTests(unittest.TestCase):
             {"id": "a", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=0.5.1"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.48"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.49"},
         ])
         hass2b.data["lovelace"] = _Lovelace(different)
         self.assertTrue(
@@ -2679,7 +2680,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             different.updated,
             [("a", {"res_type": "module",
-                    "url": "/seneye-card/seneye-card.js?v=0.5.48"})],
+                    "url": "/seneye-card/seneye-card.js?v=0.5.49"})],
         )
         self.assertEqual(different.deleted, [])
 

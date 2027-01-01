@@ -97,11 +97,13 @@ from .const import (
     CONF_DASHBOARD_HEATER_PROBE_ENTITY,
     CONF_DASHBOARD_HEATER_SWITCH_ENTITY,
     CONF_DASHBOARD_HEATER_TARGET_ENTITY,
+    CONF_DASHBOARD_HEATER_TARGET_HIGH_ENTITY,
     validate_dashboard_heater_alarm_entity,
     validate_dashboard_heater_entity,
     validate_dashboard_heater_probe_entity,
     validate_dashboard_heater_switch_entity,
     validate_dashboard_heater_target_entity,
+    validate_dashboard_heater_target_high_entity,
     validate_dashboard_header,
     validate_dashboard_language,
     validate_dashboard_layout,
@@ -539,6 +541,7 @@ class DashboardSettings:
     heater_switch_entity: str = ""
     heater_probe_entity: str = ""
     heater_target_entity: str = ""
+    heater_target_high_entity: str = ""
     heater_alarm_entity: str = ""
     # Which tank the heater/feed/photo picks belong to
     # (Seneye device id). Empty = not picked: shown only
@@ -698,6 +701,13 @@ class DashboardSettings:
                 validate_dashboard_heater_target_entity(
                     options.get(
                         CONF_DASHBOARD_HEATER_TARGET_ENTITY
+                    )
+                )
+            ),
+            heater_target_high_entity=(
+                validate_dashboard_heater_target_high_entity(
+                    options.get(
+                        CONF_DASHBOARD_HEATER_TARGET_HIGH_ENTITY
                     )
                 )
             ),
@@ -2048,6 +2058,8 @@ def _custom_card(
              settings.heater_probe_entity),
             ("heater_target_entity",
              settings.heater_target_entity),
+            ("heater_target_high_entity",
+             settings.heater_target_high_entity),
             ("heater_alarm_entity",
              settings.heater_alarm_entity),
         ):

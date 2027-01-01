@@ -5,7 +5,7 @@ import asyncio
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.48"
+VERSION = "0.5.49"
 def in_event_loop(hass: object) -> bool:
     """True when called from HA's event-loop thread."""
     try:
@@ -1581,6 +1581,9 @@ CONF_DASHBOARD_HEATER_PROBE_ENTITY = (
 CONF_DASHBOARD_HEATER_TARGET_ENTITY = (
     "dashboard_heater_target_entity"
 )
+CONF_DASHBOARD_HEATER_TARGET_HIGH_ENTITY = (
+    "dashboard_heater_target_high_entity"
+)
 CONF_DASHBOARD_HEATER_ALARM_ENTITY = (
     "dashboard_heater_alarm_entity"
 )
@@ -1625,6 +1628,13 @@ def validate_dashboard_heater_target_entity(
     value: object,
 ) -> str:
     """Return a safe heater target entity ID, or empty."""
+    return _validate_heater_entity(value, HEATER_TARGET_DOMAINS)
+
+
+def validate_dashboard_heater_target_high_entity(
+    value: object,
+) -> str:
+    """Return a safe heater target-high entity ID, or empty."""
     return _validate_heater_entity(value, HEATER_TARGET_DOMAINS)
 
 

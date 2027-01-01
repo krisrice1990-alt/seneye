@@ -166,13 +166,13 @@ class HeaterStateTests(unittest.TestCase):
     def test_version_pins(self):
         manifest = json.loads(
             (COMPONENT / "manifest.json").read_text())
-        self.assertEqual(manifest["version"], "0.5.48")
+        self.assertEqual(manifest["version"], "0.5.49")
         self.assertIn(
-            'VERSION = "0.5.48"',
+            'VERSION = "0.5.49"',
             (COMPONENT / "const.py").read_text())
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.48"', JS)
-        self.assertIn("Seneye cards v0.5.48", README)
+            'SENEYE_CARD_VERSION = "0.5.49"', JS)
+        self.assertIn("Seneye cards v0.5.49", README)
 
 
 if __name__ == "__main__":

@@ -84,6 +84,10 @@
  *                               readings; the Fit toggle on
  *                               the graph switches live,
  *                               default fit-to-readings)
+ *   show_bar_gauge: false      (linear bar gauge above
+ *                               the history graph, below
+ *                               the reading; same bands
+ *                               as the gauges)
  *   show_stats: false          (Min / Avg / Max under the
  *                               history graph for the
  *                               displayed 24h/7d period,
@@ -386,7 +390,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.48";
+const SENEYE_CARD_VERSION = "0.5.49";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -443,6 +447,9 @@ const HEATER_PIECE_FIELDS = [
     ["sensor"]],
   ["heater_target_entity",
     "Heater target temperature entity (optional, hand-mapped)",
+    ["sensor", "number", "input_number"]],
+  ["heater_target_high_entity",
+    "Heater target high temperature entity (optional, hand-mapped)",
     ["sensor", "number", "input_number"]],
   ["heater_alarm_entity",
     "Heater alarm entity (optional, hand-mapped)",
@@ -799,7 +806,7 @@ const I18N = {
     heater_alarm: "Heater alarm",
     hide_header: "Hide header", hide_top_border: "Hide top border", hide_buttons: "Hide buttons", parameter: "Parameter",
     heat: "Heat", heat_cool: "Heat/cool", auto: "Auto", pause: "Pause", turn_heater_off: "Turn heater off?", confirm: "Confirm", cancel: "Cancel", decrease_target: "Decrease heater target", increase_target: "Increase heater target",
-    graph_buttons_shown: "Graph buttons shown", hide_chip_row: "Hide graph buttons", all_graph_hidden: "All graph readings are hidden — tick one in the card editor.", show_stats: "Show min, average and max", accent_theme: "Use HA theme" },
+    graph_buttons_shown: "Graph buttons shown", hide_chip_row: "Hide graph buttons", all_graph_hidden: "All graph readings are hidden — tick one in the card editor.", show_stats: "Show min, average and max", show_bar_gauge: "Show linear bar gauge above graph", accent_theme: "Use HA theme" },
   es: { unknown: "desconocido", unavailable: "no disponible", light_spectrum: "RAW Spectrum", no_spectrum_data: "Aún no hay datos de espectro", temperature: "Temperatura", nh3: "Amoníaco NH3",
     nh4: "Amonio NH4", o2: "Oxígeno O2", light: "Luz",
     reef: "Arrecife", freshwater: "Agua dulce", pond: "Estanque",
@@ -1387,7 +1394,7 @@ function seneyeNormalizeConfig(config) {
   }
   for (const key of ["show_alert", "show_status",
     "show_spectrum", "show_range_lines", "show_buttons",
-    "show_stats", "graph_fit_limits",
+    "show_stats", "graph_fit_limits", "show_bar_gauge",
     "hide_header", "hide_top_border", "hide_buttons",
     "hide_chip_row"]) {
     if (key in normalized) {
@@ -2682,8 +2689,9 @@ class SeneyeBaseCard extends HTMLElement {
 
 
   // Gauge coloured bands on a disclosed axis (same axis
-  // padding as dashboard gauges): red outside confirmed
-  // limits, green inside, amber in warning zone. Only
+  // padding as dashboard gauges): dodger blue below the
+  // limit min like the graphs (v0.5.49 reporter), red
+  // above max, green inside, amber in warning zone. Only
   // confirmed bounds draw bands; unconfirmed/none = track
   // only, never invented zones.
   _gaugeBands(key) {
@@ -2706,7 +2714,7 @@ class SeneyeBaseCard extends HTMLElement {
         : min.value - span * 0.6;
       const axisMax = Math.max(max.value, min.value) + span * 0.6;
       return { axisMin, axisMax, segments: [
-        { from: axisMin, to: min.value, cls: "bad" },
+        { from: axisMin, to: min.value, cls: "low" },
         { from: min.value, to: max.value, cls: "good" },
         { from: max.value, to: axisMax, cls: "bad" },
       ] };
@@ -2727,7 +2735,7 @@ class SeneyeBaseCard extends HTMLElement {
     if (ok(min)) {
       const axisMax = Math.max(min.value * 1.6, 1);
       return { axisMin: 0, axisMax, segments: [
-        { from: 0, to: min.value, cls: "bad" },
+        { from: 0, to: min.value, cls: "low" },
         { from: min.value, to: axisMax, cls: "good" },
       ] };
     }
@@ -2742,6 +2750,26 @@ class SeneyeBaseCard extends HTMLElement {
     const f = (value - bands.axisMin) /
       (bands.axisMax - bands.axisMin);
     return Math.max(0, Math.min(1, f));
+  }
+
+  // Linear bar gauge (show_bar_gauge, v0.5.49 reporter):
+  // same confirmed-limit bands as rings/gauges, drawn as
+  // a straight bar above the history graph, below the
+  // reading, needle at the current value. No bands (no
+  // confirmed limits) = no bar, never invented zones.
+  _barGaugeHtml(key) {
+    if (this._config?.show_bar_gauge !== true) return "";
+    if (!key || key === "rgb" || key === "raw") return "";
+    const bands = this._gaugeBands(key);
+    const state = this._state(key);
+    if (!bands || !state || state.value === null) return "";
+    const span = bands.axisMax - bands.axisMin;
+    if (!(span > 0)) return "";
+    const pct = (v) => Math.max(0, Math.min(100,
+      (v - bands.axisMin) / span * 100));
+    const segs = bands.segments.map((seg) =>
+      `<span class="bar-gauge-seg ${seg.cls}" style="left:${pct(seg.from).toFixed(1)}%;width:${Math.max(0, pct(seg.to) - pct(seg.from)).toFixed(1)}%"></span>`).join("");
+    return `<div class="bar-gauge" role="img" aria-label="${esc(this._title(key))} bar gauge"><span class="bar-gauge-track">${segs}<span class="bar-gauge-needle" style="left:${pct(state.value).toFixed(1)}%"></span></span></div>`;
   }
 
   _trendArrow(state) {
@@ -3979,7 +4007,7 @@ class SeneyeBaseCard extends HTMLElement {
           <button class="action range ${hours === 24 ? "active" : ""}" data-history-hours="24" aria-pressed="${hours === 24}">24h</button>
           <button class="action range ${hours === 168 ? "active" : ""}" data-history-hours="168" aria-pressed="${hours === 168}">7d</button>
         </span></span></span></div>
-      ${body}${this._historyStatsHtml(key)}${rangeNote}</div>`;
+      ${this._barGaugeHtml(key)}${body}${this._historyStatsHtml(key)}${rangeNote}</div>`;
   }
 
   // Call a service and surface failure in the card: a
@@ -4343,6 +4371,22 @@ class SeneyeBaseCard extends HTMLElement {
       this._render();
       return;
     }
+    if ((low === null) !== (high === null)) {
+      const key = low !== null
+        ? "target_temp_low" : "target_temp_high";
+      const current = low !== null ? low : high;
+      const pendingEnd = pending?.[key] !== undefined &&
+          pending[key] !== current ? pending[key] : current;
+      const next = clamp(pendingEnd + direction * step);
+      if (next === pendingEnd) return;
+      this._heaterSetPending(
+        { entityId: live.entityId, [key]: next },
+        this._callService("climate", "set_temperature",
+          { entity_id: live.entityId, [key]: next },
+          this._t("heater")));
+      this._render();
+      return;
+    }
     const liveSingle = this._heaterNum(live.attrs.temperature);
     const single = pending?.temperature !== undefined &&
         pending.temperature !== liveSingle
@@ -4395,12 +4439,34 @@ class SeneyeBaseCard extends HTMLElement {
     if (min !== null) next = Math.max(min, next);
     if (max !== null) next = Math.min(max, next);
     if (next === value) return;
+    const delta = next - value;
     this._heaterSetPending(
       { entityId: live.entityId, value: next },
       this._callService(live.entityId.split(".")[0],
         "set_value",
         { entity_id: live.entityId, value: next },
         this._t("heater")));
+    // Range target as separate pieces: move the high end
+    // by the same delta, preserving the width.
+    const high = this._heaterPieceLive(
+      "heater_target_high_entity",
+      ["number", "input_number"]);
+    if (high) {
+      const highValue = this._heaterNum(high.state.state);
+      if (highValue !== null) {
+        let nextHigh = this._heaterRound(highValue + delta, step);
+        const hMin = this._heaterNum(high.attrs.min);
+        const hMax = this._heaterNum(high.attrs.max);
+        if (hMin !== null) nextHigh = Math.max(hMin, nextHigh);
+        if (hMax !== null) nextHigh = Math.min(hMax, nextHigh);
+        if (nextHigh !== highValue) {
+          this._callService(high.entityId.split(".")[0],
+            "set_value",
+            { entity_id: high.entityId, value: nextHigh },
+            this._t("heater"));
+        }
+      }
+    }
     this._render();
   }
 
@@ -4559,9 +4625,19 @@ class SeneyeBaseCard extends HTMLElement {
         problems.push("target " + this._t("unavailable") +
           ` (${byKey.heater_target_entity.id})`);
       } else {
+        const highPiece = byKey.heater_target_high_entity;
+        const high = highPiece ? shownTemp(highPiece) : null;
         details.push(`${this._t("target")} ` +
           `${format(target.shown)}` +
+          (high !== null ? `–${format(high.shown)}` : "") +
           (target.unit ? ` ${target.unit}` : ""));
+      }
+    } else if (byKey.heater_target_high_entity) {
+      const high = shownTemp(byKey.heater_target_high_entity);
+      if (high !== null) {
+        details.push(`${this._t("target")} ` +
+          `${format(high.shown)}` +
+          (high.unit ? ` ${high.unit}` : ""));
       }
     }
     const switchRaw = byKey.heater_switch_entity?.raw;
@@ -4839,6 +4915,12 @@ class SeneyeBaseCard extends HTMLElement {
     } else if (targetSingle !== null) {
       details.push(`${this._t("target")} ` +
         withUnit(format(convert(targetSingle))));
+    } else if (targetLow !== null || targetHigh !== null) {
+      // Single-ended range (some controllers report only
+      // one end): show the end that is reported.
+      const end = targetLow !== null ? targetLow : targetHigh;
+      details.push(`${this._t("target")} ` +
+        withUnit(format(convert(end))));
     }
     const detailText = details.join(" · ");
     // The warning span is skipped only when the state label
@@ -4849,8 +4931,8 @@ class SeneyeBaseCard extends HTMLElement {
     const aria = [title, stateLabel, detailText,
       showAlarmSpan ? alarmText : ""]
       .filter(Boolean).join(" ");
-    const hasTarget = (targetLow !== null &&
-        targetHigh !== null) || targetSingle !== null;
+    const hasTarget = targetLow !== null ||
+      targetHigh !== null || targetSingle !== null;
     return `<div class="heater-row ${esc(stateClass)}` +
         `${alarmActive ? " heater-alarm-active" : ""}"
         data-heater data-heater-state="${esc(stateClass)}">
@@ -5589,6 +5671,15 @@ class SeneyeBaseCard extends HTMLElement {
       .dial-band.good { stroke: #43a047; }
       .dial-band.warn { stroke: #f4b400; }
       .dial-band.bad { stroke: #db4437; }
+      .dial-band.low { stroke: #1e90ff; }
+      .bar-gauge { margin: 10px 2px 4px; }
+      .bar-gauge-track { position: relative; display: block; height: 12px; border-radius: 6px; background: rgba(127,127,127,.25); overflow: visible; }
+      .bar-gauge-seg { position: absolute; top: 0; height: 100%; }
+      .bar-gauge-seg.good { background: #43a047; }
+      .bar-gauge-seg.warn { background: #f4b400; }
+      .bar-gauge-seg.bad { background: #db4437; }
+      .bar-gauge-seg.low { background: #1e90ff; }
+      .bar-gauge-needle { position: absolute; top: -3px; width: 4px; height: 18px; margin-left: -2px; border-radius: 2px; background: var(--seneye-text, #fff); box-shadow: 0 0 0 1px rgba(0,0,0,.55); }
       .dial-needle { fill: var(--seneye-text, #fff);
         stroke: rgba(0,0,0,.55); stroke-width: 1.5; }
       .dial-trend { position: absolute; font-weight: 800;
@@ -6269,6 +6360,7 @@ class SeneyeCardEditor extends HTMLElement {
       heater_switch_entity: ["full", "readings", "compact"],
       heater_probe_entity: ["full", "readings", "compact"],
       heater_target_entity: ["full", "readings", "compact"],
+      heater_target_high_entity: ["full", "readings", "compact"],
       heater_alarm_entity: ["full", "readings", "compact"],
       show_buttons: ["full", "status"],
       hide_buttons: ["full", "status"],
@@ -6284,6 +6376,8 @@ class SeneyeCardEditor extends HTMLElement {
       graph_fit_limits: ["full", "readings", "light",
         "compact", "graph"],
       graph_style: ["full", "readings", "light",
+        "compact", "graph"],
+      show_bar_gauge: ["full", "readings", "light",
         "compact", "graph"],
       show_spectrum: ["full", "light", "graph"],
       show_status: ["full", "status", "compact"],
@@ -6305,6 +6399,7 @@ class SeneyeCardEditor extends HTMLElement {
       hide_buttons: false, hide_chip_row: false,
       show_range_lines: true, show_stats: false,
       graph_fit_limits: false, graph_style: "raw",
+      show_bar_gauge: false,
       show_spectrum: true, show_status: true,
       language: "en", reading: "temperature",
     };
@@ -6733,6 +6828,10 @@ class SeneyeCardEditor extends HTMLElement {
         Fit graph to limit lines (off fits the readings,
         far limit lines labelled above/below the graph;
         the Fit limits button on the graph switches live)</label>
+      <label><input id="show_bar_gauge" type="checkbox"
+        ${c.show_bar_gauge === true ? "checked" : ""}>
+        ${esc(this._t("show_bar_gauge"))} (below the
+        reading, same limit bands as the gauges)</label>
       <label>Graph style
         <select id="graph_style">
           <option value="raw" ${c.graph_style !== "smooth" ? "selected" : ""}>RAW graph (square points)</option>
@@ -6842,6 +6941,8 @@ class SeneyeCardEditor extends HTMLElement {
       this._changed({ graph_fit_limits: e.target.checked }));
     on("graph_style", "change", (e) =>
       this._changed({ graph_style: e.target.value }));
+    on("show_bar_gauge", "change", (e) =>
+      this._changed({ show_bar_gauge: e.target.checked }));
     on("spectrum_style", "change", (e) =>
       this._changed({ spectrum_style: e.target.value }));
     on("show_status", "change", (e) =>
