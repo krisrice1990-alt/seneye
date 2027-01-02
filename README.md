@@ -260,7 +260,12 @@ Good to know:
   reporting its state is checked by a recovery refresh,
   or shown unknown until the next poll proves it. The Activate slide code field is a password
   field and keeps no state of its own; the code comes back
-  from Seneye as the slide serial shown by that sensor.
+  from Seneye as the slide serial shown by that sensor. If
+  Seneye rejects a write's login form while readings poll
+  fine with the same login, the write is retried on the
+  other login forms the reads accept and no
+  re-authentication is started — the password is not the
+  problem, and asking for it again only loops.
 - **Bad option picks error** instead of silently saving a
   default. A submitted form missing a required field keeps
   your stored pick for that field instead of resetting it
@@ -621,7 +626,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.50**) so a stale cached card file
+version (**Seneye cards v0.5.51**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -794,11 +799,16 @@ cards:
   `sensor`, target low temperature (`number` / `input_number`
   gets steppers; a `sensor` target is display only), alarm
   `binary_sensor` (on shows the **Heater alarm** warning),
-  an actively-heating `binary_sensor` (on shows **Heating**
-  instead of just the switch state), and alarm setpoint
-  low/high entities (display only, shown with the linear
-  thermostat gauge — red target zone, blue below, amber
-  above — when a target is picked).
+  an actively-heating `binary_sensor` or `switch` (on shows
+  **Heating** instead of just the switch state; Heating is
+  shown only while that entity itself is on), and alarm
+  setpoint low/high entities (display only, shown with the
+  linear thermostat gauge — blue below target, green target
+  zone, red above, with the alarm/target/current
+  temperatures under it — when a target is picked). The
+  On/Off controls sit in the heater row header, and the row
+  has a transparent background with a thin orange border
+  while heating.
   Pick only the pieces you have; the climate pick wins when
   both are set. Controllers that report a low–high target
   range as separate entities can pick the second end as
@@ -1325,11 +1335,11 @@ integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.50%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.51%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.50/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.51/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp

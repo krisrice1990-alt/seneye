@@ -174,11 +174,11 @@ class GraphStyleTests(unittest.TestCase):
     def test_version_and_readme(self):
         manifest = json.loads(
             (COMPONENT / "manifest.json").read_text())
-        self.assertEqual(manifest["version"], "0.5.50")
-        self.assertIn('VERSION = "0.5.50"',
+        self.assertEqual(manifest["version"], "0.5.51")
+        self.assertIn('VERSION = "0.5.51"',
                       (COMPONENT / "const.py").read_text())
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.50"', JS)
-        self.assertIn("Seneye cards v0.5.50", README)
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.51"', JS)
+        self.assertIn("Seneye cards v0.5.51", README)
         self.assertIn("graph_style: smooth", README)
         self.assertIn("Graph style", README)
 

@@ -288,6 +288,8 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                 ),
                 "connection_method": self.client.connection_method,
                 "auth_method": self.client.auth_method,
+                "last_write_auth": getattr(
+                    self.client, "last_write_auth", None),
                 "endpoint": self.client.endpoint,
                 "last_update_success": self.last_update_success,
                 "last_attempt_time": (
@@ -993,7 +995,16 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             )
         except SeneyeWriteError as err:
             if err.status in (401, 403):
-                self._start_reauth("maintenance write")
+                # No reauth from a write rejection alone
+                # (reporter, 2027-01-01): the refresh right
+                # before this toggle just polled fine with
+                # the same login, and the client already
+                # tried every login form, so asking for the
+                # password again only loops -- reauth
+                # succeeds with the same password and the
+                # next maintenance press fails the same way.
+                # A genuinely wrong password fails the API
+                # poll, and that path starts reauth.
                 raise
             if err.status in (200, 201, 204):
                 # Accepted, but no state in the answer.
@@ -1142,7 +1153,9 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                     isinstance(err, SeneyeWriteError)
                     and err.status in (401, 403)
                 ):
-                    self._start_reauth("slide activation")
+                    # Same rule as maintenance: no reauth
+                    # from a write rejection alone while
+                    # polling works with the same login.
                     raise
                 recoverable = (
                     isinstance(err, SeneyeWriteError)

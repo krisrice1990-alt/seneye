@@ -159,7 +159,7 @@ class FakeSession:
 
     def post(
         self, url, headers=None, data=None, timeout=None,
-        allow_redirects=True,
+        allow_redirects=True, params=None,
     ):
         self.requests.append(
             {
@@ -167,6 +167,7 @@ class FakeSession:
                 "url": url,
                 "headers": headers or {},
                 "data": data,
+                "params": params,
                 "allow_redirects": allow_redirects,
             }
         )
@@ -1014,9 +1015,14 @@ class WriteTests(unittest.TestCase):
             asyncio.run(client.async_toggle_maintenance("555"))
 
     def test_write_auth_rejection(self):
-        _session, client = self.client([(401, None)])
-        with self.assertRaises(api.SeneyeWriteError):
+        # Every login form rejected: appsen, basic, query.
+        session, client = self.client(
+            [(401, None), (403, None), (401, None)])
+        with self.assertRaises(api.SeneyeWriteError) as caught:
             asyncio.run(client.async_toggle_maintenance("555"))
+        self.assertEqual(len(session.requests), 3)
+        self.assertIn("HTTP 401", str(caught.exception))
+        self.assertIn("not the problem", str(caught.exception))
 
     def test_appsen_token_scrubbed(self):
         token = base64.b64encode(b"a@b.example:hunter2").decode()

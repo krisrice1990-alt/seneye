@@ -390,7 +390,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.50";
+const SENEYE_CARD_VERSION = "0.5.51";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -456,7 +456,7 @@ const HEATER_PIECE_FIELDS = [
     ["binary_sensor"]],
   ["heater_heating_entity",
     "Heater actively heating entity (optional, hand-mapped)",
-    ["binary_sensor"]],
+    ["binary_sensor", "switch", "input_boolean"]],
   ["heater_alarm_low_entity",
     "Heater alarm setpoint low entity (optional, hand-mapped)",
     ["sensor", "number", "input_number"]],
@@ -4578,6 +4578,8 @@ class SeneyeBaseCard extends HTMLElement {
       return { shown, unit: seneyeUnit || unit };
     };
     const details = [];
+    const detailParts = [];
+    let probePart = null;
     let probeShown = null;
     let targetLowShown = null;
     let targetHighShown = null;
@@ -4600,6 +4602,8 @@ class SeneyeBaseCard extends HTMLElement {
             ` ${this._t("vs_seneye")})`;
         }
         details.push(text);
+        probePart = { text, cls: "heater-temp-current" };
+        detailParts.push(probePart);
       }
     }
     if (byKey.heater_target_entity) {
@@ -4618,18 +4622,24 @@ class SeneyeBaseCard extends HTMLElement {
         const high = highPiece ? shownTemp(highPiece) : null;
         targetLowShown = target.shown;
         targetHighShown = high !== null ? high.shown : null;
-        details.push(`${this._t("target")} ` +
+        const targetText = `${this._t("target")} ` +
           `${format(target.shown)}` +
           (high !== null ? `–${format(high.shown)}` : "") +
-          (target.unit ? ` ${target.unit}` : ""));
+          (target.unit ? ` ${target.unit}` : "");
+        details.push(targetText);
+        detailParts.push(
+          { text: targetText, cls: "heater-temp-target" });
       }
     } else if (byKey.heater_target_high_entity) {
       const high = shownTemp(byKey.heater_target_high_entity);
       if (high !== null) {
         targetHighShown = high.shown;
-        details.push(`${this._t("target")} ` +
+        const targetText = `${this._t("target")} ` +
           `${format(high.shown)}` +
-          (high.unit ? ` ${high.unit}` : ""));
+          (high.unit ? ` ${high.unit}` : "");
+        details.push(targetText);
+        detailParts.push(
+          { text: targetText, cls: "heater-temp-target" });
       }
     }
     const heatingActive =
@@ -4639,12 +4649,15 @@ class SeneyeBaseCard extends HTMLElement {
     const alarmHighPiece = byKey.heater_alarm_high_entity
       ? shownTemp(byKey.heater_alarm_high_entity) : null;
     if (alarmLowPiece !== null || alarmHighPiece !== null) {
-      details.push("alarm " +
+      const alarmRangeText = "alarm " +
         (alarmLowPiece !== null ? format(alarmLowPiece.shown) : "—") +
         "–" +
         (alarmHighPiece !== null ? format(alarmHighPiece.shown) : "—") +
         ((alarmLowPiece?.unit || alarmHighPiece?.unit)
-          ? ` ${alarmLowPiece?.unit || alarmHighPiece.unit}` : ""));
+          ? ` ${alarmLowPiece?.unit || alarmHighPiece.unit}` : "");
+      details.push(alarmRangeText);
+      detailParts.push(
+        { text: alarmRangeText, cls: "heater-temp-alarm" });
     }
     const switchRaw = byKey.heater_switch_entity?.raw;
     const alarmActive =
@@ -4680,19 +4693,46 @@ class SeneyeBaseCard extends HTMLElement {
       </button>`;
     }
     const detailText = [...details, ...problems].join(" · ");
-    // Linear thermostat gauge (v0.5.50 reporter): alarm
-    // low/high setpoints bound the axis when picked, the
-    // target range is the red heating zone (green replaced
-    // with red as asked), below target dodger blue, above
-    // target amber, outside alarm setpoints dark red/blue.
-    // Needle = probe, else Seneye temperature. No target =
+    // Colour scheme (v0.5.51 reporter): current follows its
+    // gauge zone (dodger blue below target, green in target,
+    // red above), target is green, alarm is red -- the same
+    // colours in the header text, the gauge bands and the
+    // temperatures under the gauge.
+    const lo0 = targetLowShown, hi0 = targetHighShown;
+    const needle0 = probeShown?.shown ?? seneyeValue;
+    const zoneCls = (value) => {
+      if (value === null || (lo0 === null && hi0 === null)) {
+        return "heater-temp-current";
+      }
+      const tLo = lo0 ?? hi0, tHi = hi0 ?? lo0;
+      return value < tLo ? "heater-temp-below"
+        : value > tHi ? "heater-temp-alarm"
+        : "heater-temp-target";
+    };
+    if (probePart && probeShown) {
+      probePart.cls = zoneCls(probeShown.shown);
+    }
+    const detailHtml = [
+      ...detailParts.map((part) =>
+        `<span class="${part.cls}">${esc(part.text)}</span>`),
+      ...(problems.length
+        ? [`<span>${esc(problems.join(" · "))}</span>`] : []),
+    ].join(" · ");
+    // Linear thermostat gauge: alarm low/high setpoints
+    // bound the axis when picked; below target dodger blue,
+    // the target range green, above target red (reporter
+    // reversed the v0.5.50 red/yellow). Needle = probe, else
+    // Seneye temperature. Temperatures under the gauge:
+    // alarm/target boundary labels on the scale, current
+    // under its needle on its own line so close values
+    // (27.4 target, 27.5 current) never collide. No target =
     // no gauge, never invented zones.
     let heaterGauge = "";
     {
-      const lo = targetLowShown, hi = targetHighShown;
+      const lo = lo0, hi = hi0;
       const aLo = alarmLowPiece?.shown ?? null;
       const aHi = alarmHighPiece?.shown ?? null;
-      const needle = probeShown?.shown ?? seneyeValue;
+      const needle = needle0;
       if ((lo !== null || hi !== null) && needle !== null) {
         const tLo = lo ?? hi, tHi = hi ?? lo;
         const span0 = Math.max(tHi - tLo, 1);
@@ -4705,13 +4745,49 @@ class SeneyeBaseCard extends HTMLElement {
             (v - axisMin) / (axisMax - axisMin) * 100));
           const seg = (from, to, cls) => to > from
             ? `<span class="bar-gauge-seg ${cls}" style="left:${pct(from).toFixed(1)}%;width:${(pct(to)-pct(from)).toFixed(1)}%"></span>` : "";
-          heaterGauge = `<div class="bar-gauge heater-gauge" role="img" aria-label="${esc(title)} thermostat gauge"><span class="bar-gauge-track">` +
-            seg(axisMin, aLo ?? tLo, "low") +
-            (aLo !== null ? seg(aLo, tLo, "low") : "") +
-            seg(tLo, Math.max(tHi, tLo + span0 * 0.05), "heating-zone") +
-            seg(Math.max(tHi, tLo), aHi ?? axisMax, "warn") +
-            (aHi !== null ? seg(aHi, axisMax, "bad") : "") +
-            `<span class="bar-gauge-needle" style="left:${pct(needle).toFixed(1)}%"></span></span></div>`;
+          const unit = probeShown?.unit ||
+            alarmLowPiece?.unit || alarmHighPiece?.unit ||
+            seneyeUnit || "";
+          const scaleLabel = (value, cls) => {
+            const at = pct(value);
+            const shift = at <= 2 ? "0"
+              : at >= 98 ? "-100%" : "-50%";
+            return `<span class="heater-scale-label ${cls}" ` +
+              `style="left:${at.toFixed(1)}%;` +
+              `transform:translateX(${shift})">` +
+              `${format(value)}</span>`;
+          };
+          const scale = [
+            ...(aLo !== null
+              ? [scaleLabel(aLo, "heater-temp-alarm")] : []),
+            scaleLabel(tLo, "heater-temp-target"),
+            ...(tHi !== tLo
+              ? [scaleLabel(tHi, "heater-temp-target")] : []),
+            ...(aHi !== null
+              ? [scaleLabel(aHi, "heater-temp-alarm")] : []),
+          ].join("");
+          const currentAt = pct(needle);
+          const currentShift = currentAt <= 2 ? "0"
+            : currentAt >= 98 ? "-100%" : "-50%";
+          heaterGauge =
+            `<div class="bar-gauge heater-gauge" role="img" ` +
+            `aria-label="${esc(title)} thermostat gauge">` +
+            `<span class="bar-gauge-track">` +
+            seg(axisMin, tLo, "low") +
+            seg(tLo, Math.max(tHi, tLo + span0 * 0.05),
+              "heating-zone") +
+            seg(Math.max(tHi, tLo), axisMax, "bad") +
+            `<span class="bar-gauge-needle" ` +
+            `style="left:${currentAt.toFixed(1)}%"></span>` +
+            `</span>` +
+            `<span class="heater-scale">${scale}</span>` +
+            `<span class="heater-scale heater-scale-current">` +
+            `<span class="heater-scale-label ` +
+            `${zoneCls(needle)}" ` +
+            `style="left:${currentAt.toFixed(1)}%;` +
+            `transform:translateX(${currentShift})">` +
+            `▲ ${format(needle)}` +
+            `${unit ? ` ${esc(unit)}` : ""}</span></span></div>`;
         }
       }
     }
@@ -4720,24 +4796,31 @@ class SeneyeBaseCard extends HTMLElement {
     const aria = [title, stateLabel, detailText,
       showAlarmSpan ? alarmText : ""]
       .filter(Boolean).join(" ");
+    // On/Off (and steppers) sit in the header, right of the
+    // title/state/detail; the gauge takes the full width
+    // under the header (v0.5.51 reporter). Heating is shown
+    // only when the picked actively-heating entity itself
+    // is on -- never inferred from the switch -- and
+    // data-heater-heating says which, so it can be checked.
     return `<div class="heater-row ${esc(stateClass)}` +
         `${alarmActive ? " heater-alarm-active" : ""}"
-        data-heater data-heater-state="${esc(stateClass)}">
+        data-heater data-heater-state="${esc(stateClass)}"
+        data-heater-heating="${heatingActive ? "on" : "off"}">
       <button class="heater-main" data-more-info="${esc(tapId)}"
           aria-label="${esc(aria)}">
         <span class="heater-title">${esc(title)}</span>
         ${stateLabel
           ? `<span class="heater-state">${esc(stateLabel)}</span>`
           : ""}
-        ${detailText
-          ? `<span class="heater-detail">${esc(detailText)}</span>`
+        ${detailHtml
+          ? `<span class="heater-detail">${detailHtml}</span>`
           : ""}
         ${showAlarmSpan
           ? `<span class="heater-alarm" role="alert">⚠️ ` +
             `${esc(alarmText)}</span>` : ""}
       </button>
-      ${heaterGauge}
       ${this._heaterPiecesControls(byKey)}
+      ${heaterGauge}
     </div>`;
   }
 
@@ -5432,7 +5515,7 @@ class SeneyeBaseCard extends HTMLElement {
         width: 100%; box-sizing: border-box; margin-top: 12px;
         padding: 10px 14px; border-radius: 14px; cursor: pointer;
         border: 1px solid var(--seneye-line);
-        background: rgba(127,127,127,.08); color: inherit;
+        background: transparent; color: inherit;
         font: inherit; text-align: left; line-height: 1.4; }
       .heater-row:focus-visible { outline: 3px solid var(--accent);
         outline-offset: 2px; }
@@ -5463,9 +5546,12 @@ class SeneyeBaseCard extends HTMLElement {
       .heater-title { font-weight: 800; }
       .heater-state { font-weight: 750; opacity: .88; }
       .heater-detail { font-weight: 650; opacity: .78; }
-      .heater-row.heating, .heater-row.on { border-color: rgba(251,140,0,.85);
-        background: rgba(251,140,0,.12);
-        box-shadow: inset 4px 0 0 rgba(251,140,0,.9); }
+      /* Transparent background, thin orange border all
+         round (v0.5.51 reporter) -- no orange wash, no
+         thick inset edge. */
+      .heater-row.heating, .heater-row.on {
+        border: 1px solid rgba(251,140,0,.9);
+        background: transparent; box-shadow: none; }
       .heater-row.heating .heater-state,
       .heater-row.on .heater-state { color: #fb8c00;
         opacity: 1; }
@@ -5475,9 +5561,25 @@ class SeneyeBaseCard extends HTMLElement {
       .heater-alarm { font-weight: 800; color: #e57373; }
       .card.light .heater-alarm { color: #c62828; }
       .heater-row.heater-alarm-active {
-        border-color: rgba(239,83,80,.85);
-        background: rgba(219,68,55,.14);
-        box-shadow: inset 4px 0 0 rgba(239,83,80,.9); }
+        border: 1px solid rgba(239,83,80,.9);
+        background: transparent; box-shadow: none; }
+      /* Heater colour scheme, same in header, gauge and
+         scale: below target dodger blue, target green,
+         alarm/above red. */
+      .heater-temp-below { color: #42a5f5; opacity: 1; }
+      .card.light .heater-temp-below { color: #1565c0; }
+      .heater-temp-target { color: #66bb6a; opacity: 1; }
+      .card.light .heater-temp-target { color: #2e7d32; }
+      .heater-temp-alarm { color: #ef5350; opacity: 1; }
+      .card.light .heater-temp-alarm { color: #c62828; }
+      .heater-scale { position: relative; display: block;
+        height: 1.05rem; margin-top: 2px; }
+      .heater-scale-current { height: 1.15rem; }
+      .heater-scale-label { position: absolute; top: 0;
+        font-size: .78rem; font-weight: 750;
+        white-space: nowrap; }
+      .heater-scale-current .heater-scale-label {
+        font-size: .85rem; font-weight: 800; }
       .heater-row.heater-disabled,
       .heater-row.heater-unavailable { opacity: .65;
         border-style: dashed; }
@@ -5615,7 +5717,7 @@ class SeneyeBaseCard extends HTMLElement {
       svg .grid { stroke: rgba(127,127,127,.35); stroke-width: 1; }
       svg .tick { fill: #c3cad6; font-size: 13px; }
       .slide { margin-top: 10px; }
-      .bar-gauge-seg.heating-zone { background: #e53935; }
+      .bar-gauge-seg.heating-zone { background: #43a047; }
       .heater-gauge { flex-basis: 100%; }
       .slide-row { display: flex; justify-content: space-between; gap: 12px;
         font-weight: 700; margin-bottom: 8px; }

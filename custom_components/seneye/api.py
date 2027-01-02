@@ -17,10 +17,21 @@ Write endpoints (the two controls the Seneye app has):
   the current state and answers ``{"a": active, "e": ends}``, so
   callers must only post when a change is actually wanted.
 
-Both write calls use the app's exact headers, found by inspecting
-the APK (``APICaller.initClient``): ``Authorization: appsen
-<base64(email:password)>`` and ``Accept: application/seneye``.
-That is not HTTP basic auth, whatever the read endpoints accept.
+Both write calls start with the app's exact headers, found by
+inspecting the APK (``APICaller.initClient``): ``Authorization:
+appsen <base64(email:password)>`` and ``Accept:
+application/seneye``. That is not HTTP basic auth, whatever the
+read endpoints accept. A 401/403 on that form is not proof the
+password is wrong -- reporter, 2027-01-01: readings polled fine
+with the same login while the maintenance write kept rejecting
+it and starting a reauth that succeeded with the same password.
+So a rejected write (which by definition did not land, making a
+retry safe even for the maintenance toggle) falls back through
+the same login forms the reads accept -- basic, then query
+parameters last -- and only a rejection on every form is
+reported, with its HTTP status. The coordinator never starts
+reauth from a write rejection alone when polling works; a
+genuinely wrong password fails the poll, and that starts it.
 
 Read endpoints, in the order tried:
 
@@ -1405,6 +1416,9 @@ class SeneyeClient:
         # headers/params are not captured, only answers.
         self.debug_capture_enabled = False
         self.debug_payloads: list[dict[str, Any]] = []
+        # Login form the last write POST was answered on (or
+        # last tried), for diagnostics: "appsen"/"basic"/"query".
+        self.last_write_auth: str | None = None
 
     @property
     def endpoint(self) -> str | None:
@@ -1930,44 +1944,74 @@ class SeneyeClient:
     async def _async_post_v2(
         self, path: str, body: dict[str, Any] | None
     ) -> tuple[int, Any]:
-        """One write POST exactly as the Seneye app sends it.
+        """One write POST, app login form first, fallbacks on 401/403.
 
         ``Authorization: appsen <base64(email:password)>`` and
-        ``Accept: application/seneye`` (APK ``initClient``). The
-        slide code in ``body`` is never logged or echoed in errors.
-        Returns (status, parsed json or None).
+        ``Accept: application/seneye`` (APK ``initClient``) is
+        tried first, exactly as the app sends it. Only an auth
+        rejection (401/403 -- the write did not land, so even
+        the maintenance toggle can safely be re-sent) falls
+        back to the other login forms the read endpoints
+        accept: HTTP basic, then ``user``/``pwd`` query
+        parameters last (credentials in a URL are likelier to
+        be logged, so never first). Any other status is
+        returned at once: a 400/406/429 answer is the server
+        judging the request, not the login form, and re-sending
+        it another way could double-apply a slide activation.
+        The slide code in ``body`` is never logged or echoed in
+        errors. Returns (status, parsed json or None).
         """
         token = base64.b64encode(
             f"{self._email}:{self._password}".encode()
         ).decode()
-        headers = {
-            "Accept": "application/seneye",
-            "Authorization": f"appsen {token}",
-        }
-        kwargs: dict[str, Any] = {}
-        if body is not None:
-            headers["Content-Type"] = "application/json"
-            kwargs["data"] = json.dumps(body).encode()
-        try:
-            async with self._session.post(
-                f"{API_BASE}{path}",
-                headers=headers,
-                timeout=self._timeout,
-                allow_redirects=False,
-                **kwargs,
-            ) as response:
-                status = response.status
-                try:
-                    payload = await self._async_read_json(response)
-                except SeneyeInvalidResponseError:
-                    payload = None
-                except Exception:
-                    payload = None
+        attempts: list[tuple[str, dict[str, str], dict[str, str] | None]] = [
+            ("appsen",
+             {"Accept": "application/seneye",
+              "Authorization": f"appsen {token}"}, None),
+            ("basic",
+             {"Accept": "application/json",
+              "Authorization": f"Basic {token}"}, None),
+            ("query",
+             {"Accept": "application/json"},
+             {"user": self._email, "pwd": self._password}),
+        ]
+        status = 0
+        payload: Any = None
+        for method, headers, params in attempts:
+            self.last_write_auth = method
+            kwargs: dict[str, Any] = {}
+            if params is not None:
+                kwargs["params"] = params
+            if body is not None:
+                headers = {**headers,
+                           "Content-Type": "application/json"}
+                kwargs["data"] = json.dumps(body).encode()
+            try:
+                async with self._session.post(
+                    f"{API_BASE}{path}",
+                    headers=headers,
+                    timeout=self._timeout,
+                    allow_redirects=False,
+                    **kwargs,
+                ) as response:
+                    status = response.status
+                    try:
+                        payload = await self._async_read_json(response)
+                    except SeneyeInvalidResponseError:
+                        payload = None
+                    except Exception:
+                        payload = None
+            except Exception as err:
+                raise SeneyeConnectionError(
+                    self._scrub(
+                        f"Could not reach the Seneye cloud: {err}")
+                ) from None
+            if status not in (401, 403):
                 return status, payload
-        except Exception as err:
-            raise SeneyeConnectionError(
-                self._scrub(f"Could not reach the Seneye cloud: {err}")
-            ) from None
+            _LOGGER.debug(
+                "Seneye write %s login rejected (HTTP %s); "
+                "trying the next login form", method, status)
+        return status, payload
 
     @staticmethod
     def _clean_device_id(device_id: object) -> str:
@@ -2008,8 +2052,14 @@ class SeneyeClient:
             return result
         messages = {
             400: "Slide activation code not recognised",
-            401: "Seneye rejected the account login",
-            403: "Seneye rejected the account login",
+            401: "Seneye rejected the slide activation login "
+                 "on every login form (HTTP 401); readings "
+                 "polling fine means the password itself is "
+                 "not the problem",
+            403: "Seneye rejected the slide activation login "
+                 "on every login form (HTTP 403); readings "
+                 "polling fine means the password itself is "
+                 "not the problem",
             405: "This Seneye device does not exist",
             406: (
                 "Slide code already registered; email "
@@ -2058,7 +2108,12 @@ class SeneyeClient:
             return MaintenanceState(active=active, ends=ends)
         if status in (401, 403):
             raise SeneyeWriteError(
-                "Seneye rejected the account login", status=status
+                "Seneye rejected the maintenance change on "
+                f"every login form (HTTP {status}); readings "
+                "polling fine means the password itself is "
+                "not the problem, so no re-authentication is "
+                "needed",
+                status=status,
             )
         raise SeneyeWriteError(
             f"Seneye maintenance change failed (HTTP {status})",

@@ -5,7 +5,7 @@ import asyncio
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.50"
+VERSION = "0.5.51"
 def in_event_loop(hass: object) -> bool:
     """True when called from HA's event-loop thread."""
     try:
@@ -1572,7 +1572,11 @@ HEATER_SWITCH_DOMAINS = ("switch", "input_boolean")
 HEATER_PROBE_DOMAINS = ("sensor",)
 HEATER_TARGET_DOMAINS = ("sensor", "number", "input_number")
 HEATER_ALARM_DOMAINS = ("binary_sensor",)
-HEATER_HEATING_DOMAINS = ("binary_sensor",)
+# Display only, never controlled: some controllers expose
+# actively-heating as a switch, not a binary_sensor
+# (reporter, 2027-01-01 -- the indicator must follow the
+# picked entity itself, whatever domain it is).
+HEATER_HEATING_DOMAINS = ("binary_sensor", "switch", "input_boolean")
 CONF_DASHBOARD_HEATER_SWITCH_ENTITY = (
     "dashboard_heater_switch_entity"
 )
