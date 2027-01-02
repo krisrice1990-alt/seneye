@@ -153,8 +153,8 @@ class DuplicateHeadingTests(unittest.TestCase):
         manifest = json.loads((
             ROOT / "custom_components" / "seneye"
             / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.5.59")
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.59"', JS)
+        self.assertEqual(manifest["version"], "0.5.60")
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.60"', JS)
 
 
 if __name__ == "__main__":

@@ -62,7 +62,7 @@ class _Session:
 class MaintenanceV2OnlyTests(unittest.TestCase):
     def test_version(self):
         self.assertIn(
-            '"version": "0.5.59"',
+            '"version": "0.5.60"',
             (R / "custom_components/seneye/manifest.json")
             .read_text())
 

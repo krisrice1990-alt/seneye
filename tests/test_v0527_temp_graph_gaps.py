@@ -308,12 +308,12 @@ class TempGraphGapTests(unittest.TestCase):
         manifest = _json.loads(
             (ROOT / "custom_components" / "seneye"
              / "manifest.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "0.5.59")
+        self.assertEqual(manifest["version"], "0.5.60")
         const = (ROOT / "custom_components" / "seneye"
                  / "const.py").read_text(encoding="utf-8")
-        self.assertIn('VERSION = "0.5.59"', const)
+        self.assertIn('VERSION = "0.5.60"', const)
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.59"',
+            'SENEYE_CARD_VERSION = "0.5.60"',
             CARD_JS.read_text(encoding="utf-8"))
 
 

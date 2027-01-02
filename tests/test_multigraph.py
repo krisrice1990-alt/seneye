@@ -9,8 +9,8 @@ class Multigraph(unittest.TestCase):
     def test_info_icon_and_range(self):
         self.assertIn('class="action history-shortcut"', JS)
         self.assertIn('>Hx</button>', JS)
-        self.assertIn('data-history-hours="24"', JS)
-        self.assertIn('data-history-hours="168"', JS)
+        self.assertIn('data-history-hours="${h}"', JS)
+        self.assertIn("[24, 168,", JS)
         self.assertNotIn('last_24h"))}</strong>', JS)
     def test_gradient_shading(self):
         # Smooth vertical value gradient under the curve

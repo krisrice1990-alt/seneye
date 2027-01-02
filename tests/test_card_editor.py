@@ -2227,9 +2227,11 @@ class CardEditorTests(unittest.TestCase):
             with self.subTest(tag=tag):
                 self.assertFalse(result["badge"])
                 self.assertFalse(result["sampleValues"])
-                self.assertTrue(result["emptyNote"])
-                self.assertTrue(result["placeholder"])
-                self.assertFalse(result["statusPillGood"])
+                # v0.5.60: a card with nothing picked
+                # auto-picks the live tank for display
+                # (card-picker preview), so no empty note
+                # or placeholder; still no demo/sample.
+                self.assertFalse(result["emptyNote"])
                 self.assertFalse(result["spectrumNote"])
         # Feed shortcut with a missing entity: disabled with
         # the real reason on the kinds that render buttons.
@@ -2242,13 +2244,14 @@ class CardEditorTests(unittest.TestCase):
             "Do not save it as demo",
             self.out["demoEditor"]["html"])
         self.assertFalse(self.out["realEditorDemoTick"])
-        # Picker-preview stubs: no demo, no entities, and
-        # the preview itself is an honest placeholder.
+        # Picker-preview stubs: no demo; built without
+        # hass they carry no entities, and the preview
+        # render auto-picks the live tank.
         for tag, result in self.out["stubConfigs"].items():
             with self.subTest(stub=tag):
                 self.assertNotIn("demo", result["stub"])
                 self.assertNotIn("entities", result["stub"])
-                self.assertTrue(result["emptyNote"])
+                self.assertFalse(result["emptyNote"])
                 self.assertFalse(result["badge"])
 
     def test_autofill_same_device_platform_and_ties(self):

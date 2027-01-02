@@ -246,10 +246,10 @@ class GraphPanelTests(unittest.TestCase):
             ROOT / "custom_components" / "seneye"
             / "manifest.json"
         ).read_text())
-        self.assertEqual(manifest["version"], "0.5.59")
-        self.assertEqual(const.VERSION, "0.5.59")
+        self.assertEqual(manifest["version"], "0.5.60")
+        self.assertEqual(const.VERSION, "0.5.60")
         self.assertIn("Dashboard graph style", README)
-        self.assertIn("Seneye cards v0.5.59", README)
+        self.assertIn("Seneye cards v0.5.60", README)
 
 
 class LimitLineColourTests(unittest.TestCase):

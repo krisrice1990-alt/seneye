@@ -565,6 +565,18 @@ hand. There are six, all sharing the same look settings:
   period; RAW RGB shows one line per channel, and the RAW
   Spectrum curve is current-only, so it has no period stats.
   No reported point in the period means no stats line.
+  **Hide unit on min / average / max** (`hide_stats_unit: true`)
+  drops the unit from that line, **Graph span** (`graph_span_hours:
+  6`, `12`, `24`, `72`, `168` or `336`) sets the span the graph
+  opens on — 24h, 3 days, 7 days and so on, with a picker button
+  for a custom span — and **Graph control buttons shown** ticks
+  which of the Hx / Fit limits / range buttons appear
+  (`hidden_graph_buttons: [hx, fit_limits, range_24, range_168]`
+  in YAML). Narrow cards (a 4-column sections view cast to a
+  Nest Hub) halve their top and overall padding so the graphs
+  scale instead of drowning in chrome. Adding a Seneye card
+  auto-picks the live tank, so the card-picker preview shows
+  its readings instead of "entity not picked".
   Every graph has a little "i" button: tap it for a popup
   saying whether the reading is measured, calculated by
   Seneye, or reported by Seneye, its current value, and the
@@ -631,7 +643,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.59**) so a stale cached card file
+version (**Seneye cards v0.5.60**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -1348,11 +1360,11 @@ integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.59%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.60%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.59/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.60/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp

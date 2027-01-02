@@ -13,9 +13,10 @@
  *                                views generated on open
  * Each has its own visual editor (entity pickers for every
  * entity the card reads, auto-filled from Seneye entities)
- * and a stub config for the card picker preview (no
- * entities picked yet, so the preview shows honest
- * placeholders, never sample readings).
+ * and a stub config for the card picker preview (the
+ * live Seneye tank is auto-picked into it, so the
+ * preview shows that tank's real readings, never
+ * sample readings).
  *
  * Config (the strategy dashboard fills this in for you):
  *   type: custom:seneye-card
@@ -90,11 +91,24 @@
  *                               as the gauges)
  *   show_stats: false          (Min / Avg / Max under the
  *                               history graph for the
- *                               displayed 24h/7d period,
- *                               default off; RAW RGB shows
- *                               one line per channel, the
+ *                               displayed period, default
+ *                               off; RAW RGB shows one
+ *                               line per channel, the
  *                               current-only RAW Spectrum
  *                               curve has no period stats)
+ *   hide_stats_unit: false     (drop the unit from the
+ *                               Min / Avg / Max line, for
+ *                               narrow cast dashboards)
+ *   graph_span_hours: 24       (graph opens on this span:
+ *                               6, 12, 24, 72, 168 or 336;
+ *                               the range picker gains a
+ *                               button for a custom span)
+ *   hidden_graph_buttons: []   (graph control buttons to
+ *                               hide, ticked in the editor:
+ *                               hx, fit_limits, range_6,
+ *                               range_12, range_24,
+ *                               range_72, range_168,
+ *                               range_336)
  *   Generic readings (keys Seneye reports that this card
  *   does not know) in the entity map render as plain tiles
  *   named from the key, no unit invented.
@@ -390,7 +404,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.59";
+const SENEYE_CARD_VERSION = "0.5.60";
 
 // Heater current-temperature arrow memory (reporter
 // 2027-01-02, "Arrow looks unchanged"): the track must
@@ -819,6 +833,73 @@ function seneyeDiscoverEntities(hass, existing, deviceId) {
     }
   }
   return found;
+}
+
+// The tank a brand-new card auto-picks (card-picker
+// preview, reporter 2027-01-02: "Entity is not auto-picked
+// for the card preview"): the one Seneye device, or --
+// with several -- the one actually reporting live
+// readings. An unused/disconnected tank (stale since long
+// ago, readings unavailable) never wins over the live
+// one; a tie between live tanks picks nothing rather
+// than guessing. Suggested entity ids from HA's card
+// picker anchor the pick when they belong to one tank.
+function seneyeBestDevice(hass, suggested) {
+  const devices = seneyeDevices(hass);
+  if (!devices.length) return null;
+  if (devices.length === 1) return devices[0];
+  const anchor = seneyeAnchorDeviceId(hass,
+    Object.fromEntries((suggested || [])
+      .filter((id) => typeof id === "string")
+      .map((id, i) => [i, id])));
+  if (anchor) {
+    return devices.find((d) => d.id === anchor) || null;
+  }
+  const scored = devices.map((device) => {
+    const entities = seneyeEntitiesForDevice(hass, device.id);
+    let score = 0;
+    for (const key of ["temperature", "ph", "nh3", "nh4",
+        "o2", "par", "lux", "kelvin", "light"]) {
+      const state = hass?.states?.[entities[key]];
+      if (state && state.state !== "unavailable" &&
+          state.state !== "unknown" &&
+          Number.isFinite(Number(state.state))) score += 2;
+      else if (seneyeStateReported(state)) score += 1;
+    }
+    const status = hass?.states?.[entities.status];
+    const attrs = status?.attributes || {};
+    if (attrs.disconnected === true ||
+        attrs.stale_readings === true) score -= 10;
+    if (Array.isArray(attrs.reported_readings) &&
+        attrs.reported_readings.length) score += 1;
+    return { device, score };
+  }).sort((a, b) => b.score - a.score);
+  if (scored[0].score <= 0 ||
+      scored[0].score === scored[1].score) return null;
+  return scored[0].device;
+}
+function seneyeStubConfig(kind, stubExtra, hass, entities,
+    entitiesFallback) {
+  const config = { name: "Seneye", language: "en",
+    accent: "theme", ...(stubExtra || {}) };
+  const suggested = [...(entities || []),
+    ...(entitiesFallback || [])];
+  const device = seneyeBestDevice(hass, suggested);
+  if (device) {
+    const found = seneyeEntitiesForDevice(hass, device.id);
+    const relevant = new Set(EDITOR_ENTITY_KEYS[kind] || []);
+    const picked = Object.fromEntries(
+      Object.entries(found)
+        .filter(([key]) => relevant.has(key) ||
+          key === "pur"));
+    if (Object.keys(picked).length) {
+      config.name = device.name;
+      config.device_id = device.id;
+      if (device.model) config.model = device.model;
+      config.entities = picked;
+    }
+  }
+  return config;
 }
 
 // Card labels. English is the fallback for anything missing;
@@ -1429,6 +1510,29 @@ function seneyeNormalizeHiddenReadings(raw) {
     .map((key) => SENEYE_HIDDEN_ALIASES[key] || key)
     .filter(Boolean))];
 }
+const SENEYE_GRAPH_SPANS = [6, 12, 24, 72, 168, 336];
+function seneyeGraphSpanHours(config) {
+  const hours = Number(config?.graph_span_hours);
+  return SENEYE_GRAPH_SPANS.includes(hours) ? hours : 24;
+}
+function seneyeGraphSpanLabel(hours) {
+  return hours % 24 === 0 ? `${hours / 24}d` : `${hours}h`;
+}
+const SENEYE_GRAPH_BUTTON_ALIASES = {
+  history: "hx", fit: "fit_limits",
+  "6h": "range_6", "12h": "range_12", "24h": "range_24",
+  "3d": "range_72", "7d": "range_168", "14d": "range_336",
+};
+function seneyeNormalizeHiddenGraphButtons(raw) {
+  const list = typeof raw === "string"
+    ? raw.split(",") : Array.isArray(raw) ? raw : [];
+  const valid = new Set(["hx", "fit_limits",
+    ...SENEYE_GRAPH_SPANS.map((h) => `range_${h}`)]);
+  return [...new Set(list
+    .map((key) => String(key).trim().toLowerCase())
+    .map((key) => SENEYE_GRAPH_BUTTON_ALIASES[key] || key)
+    .filter((key) => valid.has(key)))];
+}
 function seneyeNormalizeConfig(config) {
   const normalized = { ...config };
   if ("entities" in normalized) {
@@ -1448,7 +1552,7 @@ function seneyeNormalizeConfig(config) {
     "show_spectrum", "show_range_lines", "show_buttons",
     "show_stats", "graph_fit_limits", "show_bar_gauge",
     "hide_header", "hide_top_border", "hide_buttons",
-    "hide_chip_row"]) {
+    "hide_chip_row", "hide_stats_unit"]) {
     if (key in normalized) {
       normalized[key] = seneyeBool(normalized[key]);
     }
@@ -1483,6 +1587,15 @@ function seneyeNormalizeConfig(config) {
     normalized.readings = [...new Set(
       normalized.readings.map((key) =>
         String(key).trim().toLowerCase()).filter(Boolean))];
+  }
+  if ("graph_span_hours" in normalized) {
+    normalized.graph_span_hours =
+      seneyeGraphSpanHours(normalized);
+  }
+  if ("hidden_graph_buttons" in normalized) {
+    normalized.hidden_graph_buttons =
+      seneyeNormalizeHiddenGraphButtons(
+        normalized.hidden_graph_buttons);
   }
   if ("hidden_readings" in normalized) {
     normalized.hidden_readings =
@@ -2012,7 +2125,23 @@ class SeneyeBaseCard extends HTMLElement {
       throw new Error("seneye-card: config must be a map");
     }
     this._config = seneyeNormalizeConfig(config);
+    const span = seneyeGraphSpanHours(this._config);
+    if (this._configSpan !== span) {
+      this._configSpan = span;
+      this._historyHours = undefined;
+      if (this._historyKey) this._history = null;
+    }
     this._render();
+  }
+
+  _graphHours() {
+    return this._historyHours ||
+      seneyeGraphSpanHours(this._config);
+  }
+
+  _hiddenGraphButtons() {
+    return new Set(seneyeNormalizeHiddenGraphButtons(
+      this._config?.hidden_graph_buttons));
   }
 
   set hass(hass) {
@@ -2089,6 +2218,20 @@ class SeneyeBaseCard extends HTMLElement {
       Array.isArray(this._config.cleared_entities)
         ? this._config.cleared_entities : []);
     const entities = { ...configured };
+    // Nothing picked at all (card-picker preview whose
+    // stub HA built without hass, or a bare YAML card):
+    // auto-pick the live tank for display. The saved
+    // config is never mutated; a card with any pick, a
+    // device_id, or cleared pickers is left exactly as
+    // configured.
+    if (!deviceId && !cleared.size &&
+        !Object.values(configured).some(Boolean)) {
+      const device = seneyeBestDevice(this._hass);
+      if (device) {
+        Object.assign(entities,
+          seneyeEntitiesForDevice(this._hass, device.id));
+      }
+    }
     const exists = (entityId) => !!(entityId &&
       (this._hass.states?.[entityId] ||
        this._hass.entities?.[entityId]));
@@ -3542,7 +3685,7 @@ class SeneyeBaseCard extends HTMLElement {
     try {
       let points;
       const windowEnd = Date.now();
-      const windowStart = windowEnd - (this._historyHours || 24) * 3600000;
+      const windowStart = windowEnd - this._graphHours() * 3600000;
       {
         const start = new Date(windowStart).toISOString();
         // end_time must be sent: Home Assistant defaults it
@@ -3613,7 +3756,7 @@ class SeneyeBaseCard extends HTMLElement {
     try {
       const windowEnd = Date.now();
       const windowStart = windowEnd -
-        (this._historyHours || 24) * 3600000;
+        this._graphHours() * 3600000;
       const start = new Date(windowStart).toISOString();
       const end = encodeURIComponent(
         new Date(windowEnd).toISOString());
@@ -3676,7 +3819,9 @@ class SeneyeBaseCard extends HTMLElement {
           return `<p class="history-stats"><span class="history-stat history-stat-min">${dot}${label} —</span><span class="history-stat history-stat-avg"></span><span class="history-stat history-stat-max"></span></p>`;
         }
         return row(stat,
-          (v) => `${seneyeFormatGraphValue(v)}%`,
+          (v) => `${seneyeFormatGraphValue(v)}` +
+            (this._config?.hide_stats_unit === true
+              ? "" : "%"),
           `${dot}${label} `);
       }).join("");
       return `<div data-history-stats="rgb">${rows}</div>`;
@@ -3690,7 +3835,8 @@ class SeneyeBaseCard extends HTMLElement {
           ? this._state("temperature_safe_min")?.unit || ""
           : "");
       const shown = (v) => `${seneyeFormatGraphValue(v)}` +
-        (unit ? ` ${esc(unit)}` : "");
+        (unit && this._config?.hide_stats_unit !== true
+          ? ` ${esc(unit)}` : "");
       return `<div data-history-stats="${esc(key)}">${row(stat, shown)}</div>`;
     }
     return "";
@@ -4015,7 +4161,7 @@ class SeneyeBaseCard extends HTMLElement {
             `in range.</p>`;
         })()
       : "";
-    const hours = this._historyHours || 24;
+    const hours = this._graphHours();
     const headState = key !== "rgb" ? this._state(key) : null;
     const headTrend = headState
       ? this._trendArrow(headState).trim() : "";
@@ -4042,12 +4188,18 @@ class SeneyeBaseCard extends HTMLElement {
     // the entity history/more-info is labelled Hx, so it
     // is not mixed up with the graph-info i button.
     const duplicateHeading = this.kind === "graph";
+    const hiddenButtons = this._hiddenGraphButtons();
+    const rangeHours = [...new Set(
+      [24, 168, seneyeGraphSpanHours(this._config)])]
+      .sort((a, b) => a - b)
+      .filter((h) => !hiddenButtons.has(`range_${h}`));
+    const rangePicker = rangeHours.length
+      ? `<span class="range-picker" role="group" aria-label="Graph range">${rangeHours.map((h) =>
+          `<button class="action range ${hours === h ? "active" : ""}" data-history-hours="${h}" aria-pressed="${hours === h}">${seneyeGraphSpanLabel(h)}</button>`).join("")}</span>`
+      : "";
     return `<div class="history">
-      <div class="history-head${duplicateHeading ? " history-head-controls" : ""}">${duplicateHeading ? "" : `<span class="history-head-title">${esc(this._title(key))}${seneyeGraphInfoButton(key, this._t("graph_info"))} <span class="history-head-value ${headClass}" data-history-value>${headValue}</span></span>`}<span class="history-controls"><span class="history-controls-left">${entityId ? `<button class="action history-shortcut" data-more-info="${esc(entityId)}" aria-label="${esc(this._t("history"))}" title="${esc(this._t("history"))}">Hx</button>` : ""}${this.kind === "graph" ? "" :
-            `<button class="action" data-close-history aria-label="Close graph">✕</button>`}</span><span class="history-controls-right">${hasLimits && key !== "rgb" ? `<button class="action fit-toggle ${fitLimits ? "active" : ""}" data-graph-fit aria-pressed="${fitLimits}" title="Fit graph to limit lines">Fit limits</button>` : ""}<span class="range-picker" role="group" aria-label="Graph range">
-          <button class="action range ${hours === 24 ? "active" : ""}" data-history-hours="24" aria-pressed="${hours === 24}">24h</button>
-          <button class="action range ${hours === 168 ? "active" : ""}" data-history-hours="168" aria-pressed="${hours === 168}">7d</button>
-        </span></span></span></div>
+      <div class="history-head${duplicateHeading ? " history-head-controls" : ""}">${duplicateHeading ? "" : `<span class="history-head-title">${esc(this._title(key))}${seneyeGraphInfoButton(key, this._t("graph_info"))} <span class="history-head-value ${headClass}" data-history-value>${headValue}</span></span>`}<span class="history-controls"><span class="history-controls-left">${entityId && !hiddenButtons.has("hx") ? `<button class="action history-shortcut" data-more-info="${esc(entityId)}" aria-label="${esc(this._t("history"))}" title="${esc(this._t("history"))}">Hx</button>` : ""}${this.kind === "graph" ? "" :
+            `<button class="action" data-close-history aria-label="Close graph">✕</button>`}</span><span class="history-controls-right">${hasLimits && key !== "rgb" && !hiddenButtons.has("fit_limits") ? `<button class="action fit-toggle ${fitLimits ? "active" : ""}" data-graph-fit aria-pressed="${fitLimits}" title="Fit graph to limit lines">Fit limits</button>` : ""}${rangePicker}</span></span></span></div>
       ${this._barGaugeHtml(key)}${body}${this._historyStatsHtml(key)}${rangeNote}</div>`;
   }
 
@@ -5521,7 +5673,8 @@ class SeneyeBaseCard extends HTMLElement {
 
     this.shadowRoot.innerHTML = `
     <style>
-      :host { display: block; --accent: ${accent}; }
+      :host { display: block; --accent: ${accent};
+        container-type: inline-size; }
       .card {
         box-sizing: border-box; max-width: 100%;
         --seneye-card-border:
@@ -5704,7 +5857,11 @@ class SeneyeBaseCard extends HTMLElement {
       .heater-temp-label { font-weight: 800;
         color: var(--primary-text-color, #fff); opacity: 1; }
       .card.dark .heater-temp-label { color: #fff; }
-      .heater-current-arrow { font-weight: 800; }
+      /* White on dark/auto (reporter 2027-01-02: the
+         auto theme has no .dark class, so the arrow
+         inherited the blue zone colour); dark on light. */
+      .heater-current-arrow { font-weight: 800;
+        color: var(--primary-text-color, #fff); }
       .card.dark .heater-current-arrow { color: #fff; }
       .card.light .heater-current-arrow { color: #16202e; }
       .card.light .heater-temp-label { color: #16202e; }
@@ -6013,6 +6170,24 @@ class SeneyeBaseCard extends HTMLElement {
       .grid.small .tile.dial .tile-value { font-size: 1rem; }
       .grid.large .tile.dial .tile-value { font-size: 1.55rem; }
       .tile.dial .tile-title { font-size: .74rem; }
+      /* Narrow cards (4-column sections cast to a Nest
+         Hub, reporter 2027-01-02): top padding and
+         overall padding halved so the graph scales
+         instead of drowning in chrome. */
+      @container (max-width: 480px) {
+        .card { padding: 9px; }
+        .card.compact, .card.kind-compact {
+          padding: 6px 8px; }
+        .history { padding: 7px; margin-top: 8px;
+          min-height: 0; }
+        .graph-now { margin-top: 5px; min-height: 0; }
+        .chips { margin-top: 7px; gap: 4px; }
+        .chip { padding: 5px 8px; min-height: 32px; }
+        .action { padding: 5px 8px; }
+        .grid { gap: 6px; margin-top: 8px; }
+        .tile { padding: 8px 6px; }
+        .history-stats { margin: 4px 0 0; }
+      }
     </style>
     <div class="card ${esc(theme)} ${esc(layout)} kind-${esc(kind)}${config.hide_top_border === true ? " no-top-border" : ""}${config.accent === "theme" ? " accent-theme" : ""}">
       ${config.hide_header === true ? ""
@@ -6678,6 +6853,12 @@ class SeneyeCardEditor extends HTMLElement {
         "compact", "graph"],
       show_bar_gauge: ["full", "readings", "light",
         "compact", "graph"],
+      hide_stats_unit: ["full", "readings", "light",
+        "compact", "graph"],
+      graph_span_hours: ["full", "readings", "light",
+        "compact", "graph"],
+      hidden_graph_buttons: ["full", "readings", "light",
+        "compact", "graph"],
       show_spectrum: ["full", "light", "graph"],
       show_status: ["full", "status", "compact"],
     };
@@ -6698,7 +6879,8 @@ class SeneyeCardEditor extends HTMLElement {
       hide_buttons: false, hide_chip_row: false,
       show_range_lines: true, show_stats: false,
       graph_fit_limits: false, graph_style: "raw",
-      show_bar_gauge: false,
+      show_bar_gauge: false, hide_stats_unit: false,
+      graph_span_hours: 24,
       show_spectrum: true, show_status: true,
       language: "en", reading: "temperature",
     };
@@ -6710,6 +6892,17 @@ class SeneyeCardEditor extends HTMLElement {
       ...HEATER_PIECE_FIELDS.map(([key]) => key),
       "device_id"]) {
       if (!this._config[key]) delete this._config[key];
+    }
+    if (Array.isArray(this._config.hidden_graph_buttons)) {
+      this._config.hidden_graph_buttons =
+        seneyeNormalizeHiddenGraphButtons(
+          this._config.hidden_graph_buttons);
+      if (!this._config.hidden_graph_buttons.length) {
+        delete this._config.hidden_graph_buttons;
+      }
+    } else if (this._config.hidden_graph_buttons !==
+        undefined) {
+      delete this._config.hidden_graph_buttons;
     }
     if (Array.isArray(this._config.hidden_readings)) {
       this._config.hidden_readings =
@@ -7131,6 +7324,27 @@ class SeneyeCardEditor extends HTMLElement {
         ${c.show_bar_gauge === true ? "checked" : ""}>
         ${esc(this._t("show_bar_gauge"))} (below the
         reading, same limit bands as the gauges)</label>
+      <label><input id="hide_stats_unit" type="checkbox"
+        ${c.hide_stats_unit === true ? "checked" : ""}>
+        Hide unit on min / average / max (narrow cast
+        dashboards)</label>
+      ${select("graph_span_hours", "Graph span (opens on)",
+        SENEYE_GRAPH_SPANS.map((h) =>
+          [String(h), seneyeGraphSpanLabel(h)]),
+        String(seneyeGraphSpanHours(c)))}
+      <label>Graph control buttons shown</label>
+      ${[["hx", "Hx history shortcut"],
+          ["fit_limits", "Fit limits"],
+          ...[...new Set([24, 168,
+            seneyeGraphSpanHours(c)])]
+            .sort((a, b) => a - b)
+            .map((h) => [`range_${h}`,
+              seneyeGraphSpanLabel(h)])]
+        .map(([key, label]) => `
+      <label><input type="checkbox"
+        data-graph-button="${esc(key)}"
+        ${seneyeNormalizeHiddenGraphButtons(c.hidden_graph_buttons).includes(key) ? "" : "checked"}>
+        ${esc(label)}</label>`).join("")}
       <label>Graph style
         <select id="graph_style">
           <option value="raw" ${c.graph_style !== "smooth" ? "selected" : ""}>RAW graph (square points)</option>
@@ -7242,6 +7456,23 @@ class SeneyeCardEditor extends HTMLElement {
       this._changed({ graph_style: e.target.value }));
     on("show_bar_gauge", "change", (e) =>
       this._changed({ show_bar_gauge: e.target.checked }));
+    on("hide_stats_unit", "change", (e) =>
+      this._changed({ hide_stats_unit: e.target.checked }));
+    on("graph_span_hours", "change", (e) =>
+      this._changed({
+        graph_span_hours: Number(e.target.value) }));
+    this.shadowRoot.querySelectorAll("[data-graph-button]")
+      .forEach((box) => {
+        box.addEventListener("change", () => {
+          const hidden = new Set(
+            seneyeNormalizeHiddenGraphButtons(
+              this._config.hidden_graph_buttons));
+          if (box.checked) hidden.delete(box.dataset.graphButton);
+          else hidden.add(box.dataset.graphButton);
+          this._changed({
+            hidden_graph_buttons: [...hidden] });
+        });
+      });
     on("spectrum_style", "change", (e) =>
       this._changed({ spectrum_style: e.target.value }));
     on("show_status", "change", (e) =>
@@ -7383,21 +7614,23 @@ class SeneyeCardEditor extends HTMLElement {
 
 // The card set: one shared base, six kinds. Each card gets
 // its own editor element (kind-matched fields) and a stub
-// config for the card picker preview. The stub picks no
-// device, so the preview shows honest placeholders; adding
-// the card opens the editor, which fills in the tank.
+// config for the card picker preview. The stub auto-picks
+// the live tank (seneyeBestDevice), so the preview shows
+// real readings instead of "entity not picked"; with no
+// live tank it shows honest placeholders.
 function seneyeCardClass(kind, editorTag, stubExtra) {
   return class extends SeneyeBaseCard {
     kind = kind;
-    static getStubConfig() {
+    static getStubConfig(hass, entities, entitiesFallback) {
       // Brand-new hand-made cards follow the HA theme
       // accent (selected-state primary + card border)
-      // until the user
-      // picks a preset/custom accent in the editor.
-      // Existing saved cards keep their saved look: no
-      // accent key there still means the preset colour.
-      return { name: "Seneye", language: "en",
-        accent: "theme", ...(stubExtra || {}) };
+      // until the user picks a preset/custom accent in
+      // the editor. Existing saved cards keep their
+      // saved look: no accent key there still means the
+      // preset colour. The live tank is auto-picked so
+      // the card-picker preview shows its readings.
+      return seneyeStubConfig(kind, stubExtra, hass,
+        entities, entitiesFallback);
     }
     static getConfigElement() {
       return document.createElement(editorTag);

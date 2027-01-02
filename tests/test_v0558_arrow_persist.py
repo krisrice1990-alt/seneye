@@ -67,10 +67,10 @@ console.log(JSON.stringify(out));
 class ArrowPersistTests(unittest.TestCase):
     def test_version(self):
         self.assertIn(
-            '"version": "0.5.59"',
+            '"version": "0.5.60"',
             (R / "custom_components/seneye/manifest.json")
             .read_text())
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.59"', JS)
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.60"', JS)
 
     def test_no_fabricated_up(self):
         self.assertNotIn('{ value: null, arrow: "▲" }', JS)
