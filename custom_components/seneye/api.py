@@ -43,35 +43,27 @@ reauth from a write rejection alone when polling works; a
 genuinely wrong password fails the poll, and that starts it.
 
 Still 403 on every v2 form after the custom-method fix
-(reporter, 2027-01-01 23:50, v0.5.53). Probing unauthenticated
-that night: every ``/v2/sud*`` path answers the same 403 with
-an ``application/seneye`` binary body whatever the method or
-sub-path, so the v2 auth gate rejects before routing -- the
-appsen login form itself is not being accepted for that
-account, while v1 basic/query polling works. The writes
-therefore also try the v1 device path
-(``/v1/devices/{id}/maintenance`` / ``.../slide``) with the
-basic and query logins that demonstrably poll, custom method
-first and POST + ``X-HTTP-Method-Override`` after, before the
-remaining v2 forms. Every attempt (method, path template,
-login form, status; never credentials or the device id) is
-kept in ``last_write_attempts`` for diagnostics, so the next
-report shows exactly which routes Seneye rejected.
-
-That worked: reporter diagnostics 2027-01-02 show
-``MAINTENANCE /v1/devices/{id}/maintenance basic HTTP 200``
--- the write landed. It still read as failing because the
-answer carried no recognisable state and the v1 poll
-payload carries no maintenance fields at all
-(``maintenance_active`` null, status keys without
-maintenance), so the accepted toggle was reported
-unverified/unknown every time. An accepted (2xx) toggle
-is now returned unreported instead of raised as a
-failure, the answer is parsed in every known shape, its
-field-name shape is kept in ``last_write_payload_keys``
-for diagnostics, and the coordinator derives/labels the
-shown state and keeps it across polls that report no
-maintenance.
+(reporter, 2027-01-01 23:50, v0.5.53), so v0.5.55 also
+tried the v1 device path and got HTTP 200 -- but reporter
+2027-01-02 proved that write never landed server-side:
+the Seneye V2 app showed no maintenance icon after the
+integration press, while enabling it in the app shows
+"180 minutes" at once. Probing confirms why: OPTIONS on
+any /v1/devices/{id}/... path (maintenance, nonsense)
+answers Allow: GET, HEAD, OPTIONS only, and the
+authenticated v1 answer was an alerts-shaped list, not a
+maintenance state -- v1 is a catch-all read route, and
+its 200 must never be read as a landed write. Writes are
+therefore v2-only again, trying login/header variants of
+the app form (lower-cased email, JSON vs seneye Accept,
+basic/query schemes) -- each retry only after a 401/403/
+405 rejection, which means the write did not land, so
+re-sending even the toggle is safe. Every attempt
+(method, path template, login form, status; never
+credentials or the device id) is kept in
+``last_write_attempts`` for diagnostics. Maintenance
+lasts 180 minutes in the app; an accepted toggle with
+no reported end is shown ending 180 minutes later.
 
 Read endpoints, in the order tried:
 
@@ -2099,12 +2091,12 @@ class SeneyeClient:
         the app sends them. Only a rejection that means the
         write did not land -- 401/403 (login form) or 405
         (method) -- falls back, so even the maintenance
-        toggle can safely be re-sent. Fallback order: the v1
-        device path with the basic login that polls fine
-        (custom method, then POST + ``X-HTTP-Method-Override``
-        for proxies/routers that refuse unknown methods), the
-        v1 path with query login, then the remaining v2 login
-        forms and a v2 override POST last. Any other status
+        toggle can safely be re-sent. Fallback order: v2
+        login/header variants (lower-cased email, JSON vs
+        seneye Accept, basic/query schemes, override POST
+        last). The v1 device path is never tried: it is a
+        catch-all read route whose HTTP 200 never landed a
+        write (reporter 2027-01-02). Any other status
         is returned at once: a 400/406/429 answer is the
         server judging the request, and re-sending could
         double-apply a slide activation. The slide code in
@@ -2112,32 +2104,53 @@ class SeneyeClient:
         records carry the path template, never the device
         id. Returns (status, parsed json).
         """
-        token = base64.b64encode(
-            f"{self._email}:{self._password}".encode()
-        ).decode()
-        appsen = {"Accept": "application/seneye",
-                  "Authorization": f"appsen {token}"}
-        basic = {"Accept": "application/json",
-                 "Authorization": f"Basic {token}"}
+        def token_for(email: str) -> str:
+            return base64.b64encode(
+                f"{email}:{self._password}".encode()
+            ).decode()
+        token = token_for(self._email)
+        lower_token = token_for(self._email.strip().lower())
+        def auth_headers(scheme: str, tok: str, accept: str):
+            return {"Accept": accept,
+                    "Authorization": f"{scheme} {tok}"}
         query_params = {"user": self._email,
                         "pwd": self._password}
-        # (http method, auth label, headers, params, override,
-        #  path, path template for diagnostics)
         def template(path: str) -> str:
             return re.sub(r"/(sud|devices)/[^/]+",
                           r"/\1/{id}", path)
+        # v2 only: the v1 device path is a catch-all read
+        # route whose 200 never landed a write (reporter
+        # 2027-01-02, app showed no maintenance icon).
         attempts = [
-            (method, "appsen", appsen, None, None, v2_path),
-            (method, "basic", basic, None, None, v1_path),
-            ("POST", "basic", basic, None, method, v1_path),
-            (method, "query", {"Accept": "application/json"},
-             query_params, None, v1_path),
-            ("POST", "query", {"Accept": "application/json"},
-             query_params, method, v1_path),
-            (method, "basic", basic, None, None, v2_path),
+            (method, "appsen",
+             auth_headers("appsen", token,
+                          "application/seneye"),
+             None, None, v2_path),
+            (method, "appsen-lower",
+             auth_headers("appsen", lower_token,
+                          "application/seneye"),
+             None, None, v2_path),
+            (method, "appsen-json",
+             auth_headers("appsen", token,
+                          "application/json"),
+             None, None, v2_path),
+            (method, "basic-seneye",
+             auth_headers("Basic", token,
+                          "application/seneye"),
+             None, None, v2_path),
+            (method, "basic",
+             auth_headers("Basic", token,
+                          "application/json"),
+             None, None, v2_path),
+            (method, "query-seneye",
+             {"Accept": "application/seneye"},
+             query_params, None, v2_path),
             (method, "query", {"Accept": "application/json"},
              query_params, None, v2_path),
-            ("POST", "appsen", appsen, None, method, v2_path),
+            ("POST", "appsen",
+             auth_headers("appsen", token,
+                          "application/seneye"),
+             None, method, v2_path),
         ]
         self.last_write_attempts = []
         status = 0
@@ -2271,14 +2284,12 @@ class SeneyeClient:
             f"/v1/devices/{cleaned_id}/maintenance",
             None)
         if status in (200, 201, 204):
-            # Accepted: the toggle landed. The answer may
-            # carry the new state in any of the known
-            # shapes; when it carries none (reporter
-            # 2027-01-02: v1 basic HTTP 200, poll payload
-            # has no maintenance fields), that is still a
-            # landed write, not a failure -- return it
-            # unreported and let the coordinator derive
-            # and label the shown state.
+            # Accepted on the v2 route: the toggle landed.
+            # The answer may carry the new state in any of
+            # the known shapes; when it carries none, that
+            # is still a landed write, not a failure --
+            # return it unreported and let the coordinator
+            # derive and label the shown state.
             active, ends = _parse_maintenance_answer(payload)
             if active is None:
                 _LOGGER.debug(

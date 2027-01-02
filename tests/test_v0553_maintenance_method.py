@@ -63,7 +63,7 @@ def _client(answers):
 
 class CustomMethodTests(unittest.TestCase):
     def test_version(self):
-        self.assertIn('"version": "0.5.56"',
+        self.assertIn('"version": "0.5.57"',
                       (R / "custom_components/seneye/manifest.json")
                       .read_text())
 
@@ -104,7 +104,7 @@ class CustomMethodTests(unittest.TestCase):
         self.assertEqual(
             [r["method"] for r in session.requests],
             ["MAINTENANCE", "MAINTENANCE"])
-        self.assertEqual(client.last_write_auth, "basic")
+        self.assertEqual(client.last_write_auth, "appsen-lower")
 
     def test_method_override_post_is_last_resort(self):
         # v0.5.55 widened the fallback chain (v1 path forms

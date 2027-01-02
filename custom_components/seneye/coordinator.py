@@ -1053,12 +1053,18 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         def accepted_no_state(ends=None):
             if previous_active is not None:
                 self.last_maintenance_source = "flipped"
-                return MaintenanceState(
-                    active=not previous_active, ends=ends,
-                    reported=False)
-            self.last_maintenance_source = "assumed"
+                active = not previous_active
+            else:
+                self.last_maintenance_source = "assumed"
+                active = desired
+            if active and ends is None:
+                # App default: 180 minutes (reporter
+                # 2027-01-02 screenshot), so the shown state
+                # expires instead of staying on forever.
+                ends = datetime.now(timezone.utc) + timedelta(
+                    minutes=180)
             return MaintenanceState(
-                active=desired, ends=ends, reported=False)
+                active=active, ends=ends, reported=False)
 
         try:
             result = await self.client.async_toggle_maintenance(

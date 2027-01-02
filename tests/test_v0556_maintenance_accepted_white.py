@@ -1,4 +1,4 @@
-"""v0.5.56 (issue #2, 2027-01-02 00:28/00:31): diagnostics
+"""v0.5.57 (issue #2, 2027-01-02 00:28/00:31): diagnostics
 show the maintenance write landed -- MAINTENANCE
 /v1/devices/{id}/maintenance basic HTTP 200 -- but the
 answer carried no recognisable state and the poll payload
@@ -64,7 +64,7 @@ def _client(answers):
 class MaintenanceAcceptedTests(unittest.TestCase):
     def test_version(self):
         self.assertIn(
-            '"version": "0.5.56"',
+            '"version": "0.5.57"',
             (R / "custom_components/seneye/manifest.json")
             .read_text())
 
@@ -82,7 +82,8 @@ class MaintenanceAcceptedTests(unittest.TestCase):
             client.last_write_attempts,
             ["MAINTENANCE /v2/sud/{id}/maintenance appsen "
              "HTTP 403",
-             "MAINTENANCE /v1/devices/{id}/maintenance basic "
+             "MAINTENANCE /v2/sud/{id}/maintenance "
+             "appsen-lower "
              "HTTP 200"])
         self.assertEqual(
             client.last_write_payload_keys, ["ok:bool"])

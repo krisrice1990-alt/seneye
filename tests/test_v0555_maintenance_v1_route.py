@@ -67,11 +67,11 @@ def _client(answers):
 
 class V1RouteTests(unittest.TestCase):
     def test_version(self):
-        self.assertIn('"version": "0.5.56"',
+        self.assertIn('"version": "0.5.57"',
                       (R / "custom_components/seneye/manifest.json")
                       .read_text())
 
-    def test_v1_basic_route_after_v2_appsen_403(self):
+    def test_v2_variant_route_after_appsen_403(self):
         session, client = _client(
             [(403, None),
              (200, {"maintenance": {"is_active": True,
@@ -83,14 +83,14 @@ class V1RouteTests(unittest.TestCase):
         self.assertEqual(req["method"], "MAINTENANCE")
         self.assertEqual(
             req["url"],
-            "https://api.seneye.com/v1/devices/555/maintenance")
+            "https://api.seneye.com/v2/sud/555/maintenance")
         self.assertTrue(
-            req["headers"]["Authorization"].startswith("Basic "))
-        self.assertEqual(client.last_write_auth, "basic")
+            req["headers"]["Authorization"].startswith("appsen "))
+        self.assertEqual(client.last_write_auth, "appsen-lower")
         self.assertEqual(client.last_write_status, 200)
         self.assertEqual(client.last_write_attempts, [
             "MAINTENANCE /v2/sud/{id}/maintenance appsen HTTP 403",
-            "MAINTENANCE /v1/devices/{id}/maintenance basic HTTP 200",
+            "MAINTENANCE /v2/sud/{id}/maintenance appsen-lower HTTP 200",
         ])
 
     def test_attempt_order_and_no_id_or_secret_in_records(self):
@@ -101,16 +101,10 @@ class V1RouteTests(unittest.TestCase):
         self.assertEqual(
             [(r["method"], r["url"].split(".com")[1])
              for r in session.requests],
-            [("MAINTENANCE", "/v2/sud/555/maintenance"),
-             ("MAINTENANCE", "/v1/devices/555/maintenance"),
-             ("POST", "/v1/devices/555/maintenance"),
-             ("MAINTENANCE", "/v1/devices/555/maintenance"),
-             ("POST", "/v1/devices/555/maintenance"),
-             ("MAINTENANCE", "/v2/sud/555/maintenance"),
-             ("MAINTENANCE", "/v2/sud/555/maintenance"),
-             ("POST", "/v2/sud/555/maintenance")])
+            [("MAINTENANCE", "/v2/sud/555/maintenance")] * 7
+            + [("POST", "/v2/sud/555/maintenance")])
         self.assertEqual(
-            session.requests[2]["headers"]["X-HTTP-Method-Override"],
+            session.requests[7]["headers"]["X-HTTP-Method-Override"],
             "MAINTENANCE")
         joined = " ".join(client.last_write_attempts)
         self.assertNotIn("555", joined)
@@ -124,7 +118,7 @@ class V1RouteTests(unittest.TestCase):
             asyncio.run(client.async_toggle_maintenance("555"))
         self.assertEqual(len(session.requests), 2)
 
-    def test_slide_v1_route(self):
+    def test_slide_v2_variant_route(self):
         session, client = _client(
             [(403, None), (200, {"code": "newserial"})])
         result = asyncio.run(
@@ -132,7 +126,7 @@ class V1RouteTests(unittest.TestCase):
         self.assertEqual(result.slide_serial, "newserial")
         self.assertEqual(
             session.requests[1]["url"],
-            "https://api.seneye.com/v1/devices/555/slide")
+            "https://api.seneye.com/v2/sud/555/slide")
         self.assertNotIn("CODE123",
                          " ".join(client.last_write_attempts))
 

@@ -390,7 +390,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.56";
+const SENEYE_CARD_VERSION = "0.5.57";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -2784,6 +2784,23 @@ class SeneyeBaseCard extends HTMLElement {
     return `<div class="bar-gauge" role="img" aria-label="${esc(this._title(key))} bar gauge"><span class="bar-gauge-track">${segs}<span class="bar-gauge-needle" style="left:${pct(state.value).toFixed(1)}%"></span></span></div>`;
   }
 
+  // Heater gauge current-temperature arrow (reporter
+  // 2027-01-02): up when the temperature is higher than
+  // the last temperature, down when lower. Tracked per
+  // probe entity on the card element; an unchanged
+  // reading keeps the last direction, first sighting up.
+  _heaterTempArrow(value, sourceId) {
+    if (!this._heaterTempTrack) this._heaterTempTrack = {};
+    const track = this._heaterTempTrack[sourceId] ||
+      { value: null, arrow: "▲" };
+    if (track.value !== null && value !== track.value) {
+      track.arrow = value > track.value ? "▲" : "▼";
+    }
+    track.value = value;
+    this._heaterTempTrack[sourceId] = track;
+    return track.arrow;
+  }
+
   _trendArrow(state) {
     if (!state || state.trend === null ||
         state.trend === undefined) return "";
@@ -4811,6 +4828,10 @@ class SeneyeBaseCard extends HTMLElement {
               ? [scaleLabel(aHi, "heater-temp-alarm")] : []),
           ].join("");
           const currentAt = pct(needle);
+          const currentArrow = this._heaterTempArrow(
+            needle,
+            byKey.heater_probe_entity?.id ||
+              "seneye-temperature");
           const currentShift = currentAt <= 2 ? "0"
             : currentAt >= 98 ? "-100%" : "-50%";
           heaterGauge =
@@ -4830,7 +4851,8 @@ class SeneyeBaseCard extends HTMLElement {
             `${zoneCls(needle)}" ` +
             `style="left:${currentAt.toFixed(1)}%;` +
             `transform:translateX(${currentShift})">` +
-            `▲ ${format(needle)}` +
+            `<span class="heater-current-arrow">` +
+            `${currentArrow}</span> ${format(needle)}` +
             `${unit ? ` ${esc(unit)}` : ""}</span></span></div>`;
         }
       }
@@ -5643,6 +5665,9 @@ class SeneyeBaseCard extends HTMLElement {
       .heater-temp-label { font-weight: 800;
         color: var(--primary-text-color, #fff); opacity: 1; }
       .card.dark .heater-temp-label { color: #fff; }
+      .heater-current-arrow { font-weight: 800; }
+      .card.dark .heater-current-arrow { color: #fff; }
+      .card.light .heater-current-arrow { color: #16202e; }
       .card.light .heater-temp-label { color: #16202e; }
       .heater-temp-below { color: #42a5f5; opacity: 1; }
       .card.light .heater-temp-below { color: #1565c0; }

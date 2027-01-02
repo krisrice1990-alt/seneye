@@ -276,10 +276,9 @@ Good to know:
 - **Maintenance:** the **Maintenance** switch works like the app
   and seneye.me — on suppresses Seneye email/SMS alerts until
   you turn it off or Seneye's maintenance window ends. The
-  app/dashboard wording suggests about 3 hours; that duration
-  is **unproven** here (not confirmed on real hardware), so
-  trust the **Maintenance ends** sensor when Seneye reports an
-  end time, not a fixed 3 hours. That sensor only carries a
+  Seneye V2 app shows the window as 180 minutes; when Seneye
+  accepts a change without reporting an end time, the shown
+  state ends 180 minutes later. That sensor only carries a
   value while maintenance is known on with a reported end
   time still ahead: unknown — not unavailable — while
   maintenance is off, no end time is reported, the reported
@@ -632,7 +631,7 @@ card with a picked device re-resolves it from that device at
 render time, so the card keeps showing your tank (a manual
 entity pick that still exists always wins, and a cleared
 picker stays cleared). The editor footer shows the card
-version (**Seneye cards v0.5.56**) so a stale cached card file
+version (**Seneye cards v0.5.57**) so a stale cached card file
 is easy to spot. With
 several tanks nothing is filled in until you pick the
 device, so readings are never mixed up between tanks or
@@ -812,7 +811,10 @@ cards:
   setpoint low/high entities (display only, shown with the
   linear thermostat gauge — blue below target, green target
   zone, red above, with the alarm/target/current
-  temperatures under it — when a target is picked). The
+  temperatures under it — the white arrow beside the
+  current temperature points up when it is higher than
+  the last temperature and down when lower — when a
+  target is picked). The
   On/Off controls sit in the heater row header (the lit
   button follows the same effective state), the row has a
   transparent background with a thin orange border while
@@ -1345,11 +1347,11 @@ integration (change the tag in the URL to your version);
 importing from `main` gets unreleased work that may not match
 your installed integration:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.56%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fraw.githubusercontent.com%2Fkrisrice1990-alt%2Fseneye%2Fv0.5.57%2Fblueprints%2Fautomation%2Fkrisrice1990-alt%2Fseneye_safety.yaml)
 
 Or import it by hand: **Settings → Automations & scenes →
 Blueprints → Import blueprint**, paste
-`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.56/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
+`https://raw.githubusercontent.com/krisrice1990-alt/seneye/v0.5.57/blueprints/automation/krisrice1990-alt/seneye_safety.yaml`
 
 Pick the tank's temperature, pH, NH3 and O2 sensors, the
 user-limit number settings from its device page (**Temp

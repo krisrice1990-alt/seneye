@@ -70,22 +70,22 @@ class MaintenanceWriteTests(unittest.TestCase):
         self.assertTrue(session.requests[0]["headers"]
                         ["Authorization"].startswith("appsen "))
         self.assertTrue(session.requests[1]["headers"]
-                        ["Authorization"].startswith("Basic "))
-        self.assertEqual(client.last_write_auth, "basic")
+                        ["Authorization"].startswith("appsen "))
+        self.assertEqual(client.last_write_auth, "appsen-lower")
 
     def test_query_login_last(self):
-        # v0.5.55: query login comes after the v1 basic forms.
+        # v0.5.57: query login after the v2 header variants.
         session, client = _client(
-            [(403, None), (401, None), (403, None),
-             (200, {"a": False, "e": None})])
+            [(403, None)] * 5
+            + [(200, {"a": False, "e": None})])
         result = asyncio.run(client.async_toggle_maintenance("555"))
         self.assertFalse(result.active)
-        self.assertEqual(len(session.requests), 4)
+        self.assertEqual(len(session.requests), 6)
         self.assertNotIn("Authorization",
-                         session.requests[3]["headers"])
-        self.assertEqual(session.requests[3]["params"]["user"],
+                         session.requests[5]["headers"])
+        self.assertEqual(session.requests[5]["params"]["user"],
                          "a@b.example")
-        self.assertEqual(client.last_write_auth, "query")
+        self.assertEqual(client.last_write_auth, "query-seneye")
 
     def test_non_auth_status_not_retried(self):
         # A 429 judges the request, not the login form: one
@@ -114,7 +114,7 @@ class MaintenanceWriteTests(unittest.TestCase):
 
 class HeaterCardTests(unittest.TestCase):
     def test_version(self):
-        self.assertIn('"version": "0.5.56"',
+        self.assertIn('"version": "0.5.57"',
                       (R / "custom_components/seneye/manifest.json")
                       .read_text())
 
@@ -143,7 +143,7 @@ class HeaterCardTests(unittest.TestCase):
     def test_temperatures_under_gauge_colour_scheme(self):
         for text in ("heater-scale", "heater-scale-current",
                      "heater-temp-below", "heater-temp-target",
-                     "heater-temp-alarm", "▲ ${format(needle)}"):
+                     "heater-temp-alarm", "heater-current-arrow"):
             self.assertIn(text, JS)
 
     def test_heating_follows_picked_entity_only(self):
