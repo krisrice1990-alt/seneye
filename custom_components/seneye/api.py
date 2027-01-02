@@ -42,6 +42,22 @@ reported, with its HTTP status. The coordinator never starts
 reauth from a write rejection alone when polling works; a
 genuinely wrong password fails the poll, and that starts it.
 
+Still 403 on every v2 form after the custom-method fix
+(reporter, 2027-01-01 23:50, v0.5.53). Probing unauthenticated
+that night: every ``/v2/sud*`` path answers the same 403 with
+an ``application/seneye`` binary body whatever the method or
+sub-path, so the v2 auth gate rejects before routing -- the
+appsen login form itself is not being accepted for that
+account, while v1 basic/query polling works. The writes
+therefore also try the v1 device path
+(``/v1/devices/{id}/maintenance`` / ``.../slide``) with the
+basic and query logins that demonstrably poll, custom method
+first and POST + ``X-HTTP-Method-Override`` after, before the
+remaining v2 forms. Every attempt (method, path template,
+login form, status; never credentials or the device id) is
+kept in ``last_write_attempts`` for diagnostics, so the next
+report shows exactly which routes Seneye rejected.
+
 Read endpoints, in the order tried:
 
 1. ``GET https://api.seneye.com/v2/sud?IncludeState=1`` with the
@@ -1431,6 +1447,11 @@ class SeneyeClient:
         # HTTP method the last write used: "MAINTENANCE"/
         # "ACTIVATE", or "POST" for the method-override retry.
         self.last_write_method: str | None = None
+        # Every form the last write tried, oldest first, as
+        # "METHOD /path/{id}/... auth HTTPstatus" -- path
+        # template only, never the device id or credentials.
+        self.last_write_attempts: list[str] = []
+        self.last_write_status: int | None = None
 
     @property
     def endpoint(self) -> str | None:
@@ -1954,7 +1975,8 @@ class SeneyeClient:
                 )
 
     async def _async_write_v2(
-        self, method: str, path: str, body: dict[str, Any] | None
+        self, method: str, v2_path: str, v1_path: str,
+        body: dict[str, Any] | None,
     ) -> tuple[int, Any]:
         """One write, custom HTTP method, app login form first.
 
@@ -1966,38 +1988,51 @@ class SeneyeClient:
         the app sends them. Only a rejection that means the
         write did not land -- 401/403 (login form) or 405
         (method) -- falls back, so even the maintenance
-        toggle can safely be re-sent: first the other login
-        forms the reads accept (basic, then ``user``/``pwd``
-        query last), then one POST carrying
-        ``X-HTTP-Method-Override`` for proxies that refuse
-        unknown methods. Any other status is returned at
-        once: a 400/406/429 answer is the server judging the
-        request, and re-sending could double-apply a slide
-        activation. The slide code in ``body`` is never
-        logged or echoed. Returns (status, parsed json).
+        toggle can safely be re-sent. Fallback order: the v1
+        device path with the basic login that polls fine
+        (custom method, then POST + ``X-HTTP-Method-Override``
+        for proxies/routers that refuse unknown methods), the
+        v1 path with query login, then the remaining v2 login
+        forms and a v2 override POST last. Any other status
+        is returned at once: a 400/406/429 answer is the
+        server judging the request, and re-sending could
+        double-apply a slide activation. The slide code in
+        ``body`` is never logged or echoed, and attempt
+        records carry the path template, never the device
+        id. Returns (status, parsed json).
         """
         token = base64.b64encode(
             f"{self._email}:{self._password}".encode()
         ).decode()
-        auth_forms: list[tuple[str, dict[str, str],
-                               dict[str, str] | None]] = [
-            ("appsen",
-             {"Accept": "application/seneye",
-              "Authorization": f"appsen {token}"}, None),
-            ("basic",
-             {"Accept": "application/json",
-              "Authorization": f"Basic {token}"}, None),
-            ("query",
-             {"Accept": "application/json"},
-             {"user": self._email, "pwd": self._password}),
-        ]
+        appsen = {"Accept": "application/seneye",
+                  "Authorization": f"appsen {token}"}
+        basic = {"Accept": "application/json",
+                 "Authorization": f"Basic {token}"}
+        query_params = {"user": self._email,
+                        "pwd": self._password}
+        # (http method, auth label, headers, params, override,
+        #  path, path template for diagnostics)
+        def template(path: str) -> str:
+            return re.sub(r"/(sud|devices)/[^/]+",
+                          r"/\1/{id}", path)
         attempts = [
-            (method, auth, headers, params, None)
-            for auth, headers, params in auth_forms
-        ] + [("POST", "appsen", auth_forms[0][1], None, method)]
+            (method, "appsen", appsen, None, None, v2_path),
+            (method, "basic", basic, None, None, v1_path),
+            ("POST", "basic", basic, None, method, v1_path),
+            (method, "query", {"Accept": "application/json"},
+             query_params, None, v1_path),
+            ("POST", "query", {"Accept": "application/json"},
+             query_params, method, v1_path),
+            (method, "basic", basic, None, None, v2_path),
+            (method, "query", {"Accept": "application/json"},
+             query_params, None, v2_path),
+            ("POST", "appsen", appsen, None, method, v2_path),
+        ]
+        self.last_write_attempts = []
         status = 0
         payload: Any = None
-        for http_method, auth, headers, params, override in attempts:
+        for http_method, auth, headers, params, override, path \
+                in attempts:
             self.last_write_auth = auth
             self.last_write_method = http_method
             headers = dict(headers)
@@ -2024,15 +2059,23 @@ class SeneyeClient:
                     except Exception:
                         payload = None
             except Exception as err:
+                self.last_write_attempts.append(
+                    f"{http_method} {template(path)} {auth} "
+                    "connection-error")
                 raise SeneyeConnectionError(
                     self._scrub(
                         f"Could not reach the Seneye cloud: {err}")
                 ) from None
+            self.last_write_status = status
+            self.last_write_attempts.append(
+                f"{http_method} {template(path)} {auth} "
+                f"HTTP {status}")
             if status not in (401, 403, 405):
                 return status, payload
             _LOGGER.debug(
-                "Seneye write %s/%s rejected (HTTP %s); "
-                "trying the next form", http_method, auth, status)
+                "Seneye write %s %s/%s rejected (HTTP %s); "
+                "trying the next form", http_method,
+                template(path), auth, status)
         return status, payload
 
     @staticmethod
@@ -2057,9 +2100,12 @@ class SeneyeClient:
             or any(ord(char) < 32 for char in cleaned_code)
         ):
             raise SeneyeWriteError("Enter the code from the slide packet")
-        path = f"/v2/sud/{self._clean_device_id(device_id)}/slide"
+        cleaned_id = self._clean_device_id(device_id)
         status, payload = await self._async_write_v2(
-            "ACTIVATE", path, {"serial": cleaned_code}
+            "ACTIVATE",
+            f"/v2/sud/{cleaned_id}/slide",
+            f"/v1/devices/{cleaned_id}/slide",
+            {"serial": cleaned_code},
         )
         if status in (200, 201, 204):
             result = SlideActivation()
@@ -2106,19 +2152,32 @@ class SeneyeClient:
         set-to-value call. Callers check the known state first and
         only send when a change is wanted.
         """
-        path = f"/v2/sud/{self._clean_device_id(device_id)}/maintenance"
+        cleaned_id = self._clean_device_id(device_id)
         status, payload = await self._async_write_v2(
-            "MAINTENANCE", path, None)
+            "MAINTENANCE",
+            f"/v2/sud/{cleaned_id}/maintenance",
+            f"/v1/devices/{cleaned_id}/maintenance",
+            None)
         if status in (200, 201, 204):
             active: bool | None = None
             ends: datetime | None = None
             if isinstance(payload, dict):
-                active = _to_bool(
-                    _get(payload, "a", "active", "is_active", "isactive")
-                )
-                ends = _to_datetime(
-                    _get(payload, "e", "ends", "end", "expires", "until")
-                )
+                # v2 app shape {"a": active, "e": ends}; a v1
+                # answer may nest it under "maintenance" or
+                # use the poll field names instead.
+                nested = _get(payload, "maintenance")
+                sources = [payload]
+                if isinstance(nested, dict):
+                    sources.append(nested)
+                for source in sources:
+                    if active is None:
+                        active = _to_bool(_get(
+                            source, "a", "active", "is_active",
+                            "isactive", "maintenance_active"))
+                    if ends is None:
+                        ends = _to_datetime(_get(
+                            source, "e", "ends", "end", "expires",
+                            "until", "maintenance_ends"))
             if active is None:
                 raise SeneyeWriteError(
                     "Seneye answered the maintenance change without "

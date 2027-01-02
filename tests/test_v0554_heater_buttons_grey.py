@@ -1,4 +1,4 @@
-"""v0.5.54 (issue #2, 2027-01-01 23:43): "(0.0 °C vs
+"""v0.5.55 (issue #2, 2027-01-01 23:43): "(0.0 °C vs
 Seneye) still needs to be in grey text. Heater and border
 now inline with my heating state. Buttons now do not match
 the state of my switch."
@@ -145,7 +145,7 @@ class HeaterButtonsGreyTests(unittest.TestCase):
         cls.out = json.loads(proc.stdout)
 
     def test_version(self):
-        self.assertIn('"version": "0.5.54"',
+        self.assertIn('"version": "0.5.55"',
                       (ROOT / "custom_components/seneye"
                        / "manifest.json").read_text())
 

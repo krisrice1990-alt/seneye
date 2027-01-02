@@ -1,4 +1,4 @@
-"""v0.5.54 (issue #2, 2027-01-01 evening): maintenance write
+"""v0.5.55 (issue #2, 2027-01-01 evening): maintenance write
 rejected while polling fine (no reauth loop, login-form
 fallback), heater row transparent/thin orange border,
 blue-green-red gauge, On/Off in header, temperatures under
@@ -74,15 +74,16 @@ class MaintenanceWriteTests(unittest.TestCase):
         self.assertEqual(client.last_write_auth, "basic")
 
     def test_query_login_last(self):
+        # v0.5.55: query login comes after the v1 basic forms.
         session, client = _client(
-            [(403, None), (401, None),
+            [(403, None), (401, None), (403, None),
              (200, {"a": False, "e": None})])
         result = asyncio.run(client.async_toggle_maintenance("555"))
         self.assertFalse(result.active)
-        self.assertEqual(len(session.requests), 3)
+        self.assertEqual(len(session.requests), 4)
         self.assertNotIn("Authorization",
-                         session.requests[2]["headers"])
-        self.assertEqual(session.requests[2]["params"]["user"],
+                         session.requests[3]["headers"])
+        self.assertEqual(session.requests[3]["params"]["user"],
                          "a@b.example")
         self.assertEqual(client.last_write_auth, "query")
 
@@ -113,7 +114,7 @@ class MaintenanceWriteTests(unittest.TestCase):
 
 class HeaterCardTests(unittest.TestCase):
     def test_version(self):
-        self.assertIn('"version": "0.5.54"',
+        self.assertIn('"version": "0.5.55"',
                       (R / "custom_components/seneye/manifest.json")
                       .read_text())
 

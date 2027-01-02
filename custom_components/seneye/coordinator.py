@@ -292,6 +292,10 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                     self.client, "last_write_auth", None),
                 "last_write_method": getattr(
                     self.client, "last_write_method", None),
+                "last_write_status": getattr(
+                    self.client, "last_write_status", None),
+                "last_write_attempts": list(getattr(
+                    self.client, "last_write_attempts", []) or []),
                 "endpoint": self.client.endpoint,
                 "last_update_success": self.last_update_success,
                 "last_attempt_time": (

@@ -1,4 +1,4 @@
-"""v0.5.54 (issue #2, 2027-01-01 23:24): maintenance button
+"""v0.5.55 (issue #2, 2027-01-01 23:24): maintenance button
 still failing, HTTP 403 on every login form, no reauth.
 Root cause: Seneye writes use custom HTTP methods -- the
 API Allow header answers "GET, ACTIVATE, MAINTENANCE, HEAD,
@@ -63,7 +63,7 @@ def _client(answers):
 
 class CustomMethodTests(unittest.TestCase):
     def test_version(self):
-        self.assertIn('"version": "0.5.54"',
+        self.assertIn('"version": "0.5.55"',
                       (R / "custom_components/seneye/manifest.json")
                       .read_text())
 
@@ -107,12 +107,14 @@ class CustomMethodTests(unittest.TestCase):
         self.assertEqual(client.last_write_auth, "basic")
 
     def test_method_override_post_is_last_resort(self):
+        # v0.5.55 widened the fallback chain (v1 path forms
+        # before the v2 override POST); it is still last.
         session, client = _client(
-            [(403, None), (403, None), (403, None),
-             (200, {"a": True, "e": 1765501200})])
+            [(403, None)] * 7
+            + [(200, {"a": True, "e": 1765501200})])
         result = asyncio.run(client.async_toggle_maintenance("555"))
         self.assertTrue(result.active)
-        self.assertEqual(len(session.requests), 4)
+        self.assertEqual(len(session.requests), 8)
         last = session.requests[-1]
         self.assertEqual(last["method"], "POST")
         self.assertEqual(
@@ -132,12 +134,12 @@ class CustomMethodTests(unittest.TestCase):
         self.assertEqual(len(session.requests), 1)
 
     def test_all_rejected_still_no_reauth_wording(self):
-        session, client = _client([(403, None)] * 4)
+        session, client = _client([(403, None)] * 8)
         with self.assertRaises(api.SeneyeWriteError) as caught:
             asyncio.run(client.async_toggle_maintenance("555"))
         self.assertIn("HTTP 403", str(caught.exception))
         self.assertIn("no re-authentication", str(caught.exception))
-        self.assertEqual(len(session.requests), 4)
+        self.assertEqual(len(session.requests), 8)
 
     def test_diagnostics_carry_write_method(self):
         self.assertIn('"last_write_auth"', COORD)
