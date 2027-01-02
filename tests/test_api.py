@@ -988,7 +988,7 @@ class WriteTests(unittest.TestCase):
             (429, "not available"),
         ):
             answers = [(status, {"x": "SECRETCODE"})] * (
-                8 if status == 405 else 1)
+                10 if status == 405 else 1)
             _session, client = self.client(answers)
             with self.assertRaises(api.SeneyeWriteError) as caught:
                 asyncio.run(client.async_activate_slide("555", "SECRETCODE"))
@@ -1027,10 +1027,10 @@ class WriteTests(unittest.TestCase):
     def test_write_auth_rejection(self):
         # Every route/login form rejected (v0.5.55 chain).
         session, client = self.client(
-            [(401, None)] * 7 + [(403, None)])
+            [(401, None)] * 9 + [(403, None)])
         with self.assertRaises(api.SeneyeWriteError) as caught:
             asyncio.run(client.async_toggle_maintenance("555"))
-        self.assertEqual(len(session.requests), 8)
+        self.assertEqual(len(session.requests), 10)
         self.assertIn("HTTP 403", str(caught.exception))
         self.assertIn("not the problem", str(caught.exception))
 

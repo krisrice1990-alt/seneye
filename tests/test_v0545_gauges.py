@@ -51,7 +51,7 @@ class GaugeTests(unittest.TestCase):
     def test_version_and_readme(self):
         manifest = json.loads(
             (COMPONENT / "manifest.json").read_text())
-        self.assertEqual(manifest["version"], "0.5.57")
+        self.assertEqual(manifest["version"], "0.5.58")
         self.assertIn("all coloured bands showing", README)
         self.assertIn("trend arrow ↗ ↘ ≈ centred underneath", README)
         self.assertIn("bottom of the horseshoe", README)

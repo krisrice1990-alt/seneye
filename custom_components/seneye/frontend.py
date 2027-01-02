@@ -52,6 +52,7 @@ _RESOURCE_YAML_LOGGED_KEY = f"{DOMAIN}_card_resource_yaml_logged"
 _RESOURCE_RETRY_KEY = f"{DOMAIN}_card_resource_retry_scheduled"
 _RESOURCE_LOCK_KEY = f"{DOMAIN}_card_resource_lock"
 _RESOURCE_TRIES_KEY = f"{DOMAIN}_card_resource_tries"
+_EXTRA_JS_KEY = f"{DOMAIN}_card_extra_js_url"
 _MAX_RESOURCE_TRIES = 24  # ~2 minutes at 5s intervals
 
 
@@ -112,18 +113,38 @@ def _register_extra_js(hass) -> bool:
             exc_info=True,
         )
         return False
-    # HA keeps each URL only once, however many entries add it.
-    # Guard the call itself too: an extra-JS failure must never
-    # block the Lovelace resource registration below.
+    # HA keeps each URL only once, however many entries add it,
+    # keyed by the exact URL -- so after an integration reload
+    # (no HA restart) the previous version's ?v= URL would stay
+    # registered beside the new one and whichever module loads
+    # first defines the card elements, shadowing the update
+    # (reporter 2027-01-02, card change looked unchanged).
+    # Drop the URL we registered last time when it differs.
+    # Guard the calls themselves too: an extra-JS failure must
+    # never block the Lovelace resource registration below.
+    url = card_js_url()
+    data = _data(hass)
+    previous = data.get(_EXTRA_JS_KEY) if data is not None else None
     try:
-        add_extra_js_url(hass, card_js_url())
+        if previous and previous != url:
+            try:
+                from homeassistant.components.frontend import (
+                    remove_extra_js_url,
+                )
+            except Exception:
+                remove_extra_js_url = None
+            if remove_extra_js_url is not None:
+                remove_extra_js_url(hass, previous)
+        add_extra_js_url(hass, url)
     except Exception:
         _LOGGER.debug(
-            "add_extra_js_url failed; relying on the Lovelace "
-            "resource registration",
+            "add_extra_js_url failed; relying on the "
+            "Lovelace resource registration",
             exc_info=True,
         )
         return False
+    if data is not None:
+        data[_EXTRA_JS_KEY] = url
     return True
 
 

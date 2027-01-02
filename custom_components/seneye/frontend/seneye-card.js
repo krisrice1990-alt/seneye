@@ -390,7 +390,50 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.57";
+const SENEYE_CARD_VERSION = "0.5.58";
+
+// Heater current-temperature arrow memory (reporter
+// 2027-01-02, "Arrow looks unchanged"): the track must
+// survive card-element recreation (HA restart for an
+// update, dashboard reopen, a second card instance), so
+// it lives at module level and in localStorage, keyed by
+// probe entity + shown unit. First sighting is neutral
+// ("–"), never a fabricated up arrow identical to the
+// old hardcoded one; the compared value is rounded to
+// the displayed 0.1 so invisible jitter cannot flip it.
+const SENEYE_HEATER_ARROW_MEMORY = new Map();
+function seneyeHeaterTempArrow(value, sourceId, unit) {
+  const rounded = Math.round(Number(value) * 10) / 10;
+  if (!Number.isFinite(rounded)) return "–";
+  const key = `${sourceId || "seneye-temperature"}|` +
+    `${String(unit || "").trim().toLowerCase()}`;
+  const storageKey = `seneye-heater-temp-arrow:v1:${key}`;
+  let track = SENEYE_HEATER_ARROW_MEMORY.get(key) || null;
+  if (!track) {
+    try {
+      const raw = globalThis.localStorage
+        ?.getItem(storageKey);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && Number.isFinite(Number(parsed.value)) &&
+          ["▲", "▼", "–"].includes(parsed.arrow)) {
+        track = { value: Number(parsed.value),
+                  arrow: parsed.arrow };
+      }
+    } catch (err) { /* storage unavailable: memory only */ }
+  }
+  if (!track) {
+    track = { value: rounded, arrow: "–" };
+  } else if (rounded !== track.value) {
+    track = { value: rounded,
+              arrow: rounded > track.value ? "▲" : "▼" };
+  }
+  SENEYE_HEATER_ARROW_MEMORY.set(key, track);
+  try {
+    globalThis.localStorage?.setItem(
+      storageKey, JSON.stringify(track));
+  } catch (err) { /* storage unavailable: memory only */ }
+  return track.arrow;
+}
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -2786,19 +2829,13 @@ class SeneyeBaseCard extends HTMLElement {
 
   // Heater gauge current-temperature arrow (reporter
   // 2027-01-02): up when the temperature is higher than
-  // the last temperature, down when lower. Tracked per
-  // probe entity on the card element; an unchanged
-  // reading keeps the last direction, first sighting up.
-  _heaterTempArrow(value, sourceId) {
-    if (!this._heaterTempTrack) this._heaterTempTrack = {};
-    const track = this._heaterTempTrack[sourceId] ||
-      { value: null, arrow: "▲" };
-    if (track.value !== null && value !== track.value) {
-      track.arrow = value > track.value ? "▲" : "▼";
-    }
-    track.value = value;
-    this._heaterTempTrack[sourceId] = track;
-    return track.arrow;
+  // the last temperature, down when lower, neutral until
+  // a change has actually been seen. The track persists
+  // across card recreation/reload (see
+  // seneyeHeaterTempArrow), so an update + restart does
+  // not reset it to a fabricated up arrow.
+  _heaterTempArrow(value, sourceId, unit) {
+    return seneyeHeaterTempArrow(value, sourceId, unit);
   }
 
   _trendArrow(state) {
@@ -4831,7 +4868,8 @@ class SeneyeBaseCard extends HTMLElement {
           const currentArrow = this._heaterTempArrow(
             needle,
             byKey.heater_probe_entity?.id ||
-              "seneye-temperature");
+              "seneye-temperature",
+            unit);
           const currentShift = currentAt <= 2 ? "0"
             : currentAt >= 98 ? "-100%" : "-50%";
           heaterGauge =
@@ -4851,7 +4889,8 @@ class SeneyeBaseCard extends HTMLElement {
             `${zoneCls(needle)}" ` +
             `style="left:${currentAt.toFixed(1)}%;` +
             `transform:translateX(${currentShift})">` +
-            `<span class="heater-current-arrow">` +
+            `<span class="heater-current-arrow" ` +
+            `data-heater-arrow="${currentArrow === "▲" ? "up" : currentArrow === "▼" ? "down" : "neutral"}">` +
             `${currentArrow}</span> ${format(needle)}` +
             `${unit ? ` ${esc(unit)}` : ""}</span></span></div>`;
         }

@@ -2092,9 +2092,16 @@ class SeneyeClient:
         write did not land -- 401/403 (login form) or 405
         (method) -- falls back, so even the maintenance
         toggle can safely be re-sent. Fallback order: v2
-        login/header variants (lower-cased email, JSON vs
-        seneye Accept, basic/query schemes, override POST
-        last). The v1 device path is never tried: it is a
+        login/header variants (app-style User-Agent /
+        X-Requested-With headers, lower-cased email, JSON vs
+        seneye Accept, an MD5-hashed-password token,
+        basic/query schemes, override POST last). Reporter
+        2027-01-02 diagnostics: all eight v0.5.57 variants
+        answered HTTP 403 while v1 basic polling worked, so
+        the app must differ in headers or token form; the
+        two new variants are unproven until a reporter
+        account answers one of them, and diagnostics list
+        every attempt either way. The v1 device path is never tried: it is a
         catch-all read route whose HTTP 200 never landed a
         write (reporter 2027-01-02). Any other status
         is returned at once: a 400/406/429 answer is the
@@ -2110,6 +2117,11 @@ class SeneyeClient:
             ).decode()
         token = token_for(self._email)
         lower_token = token_for(self._email.strip().lower())
+        md5_token = base64.b64encode(
+            f"{self._email}:"
+            f"{hashlib.md5(self._password.encode()).hexdigest()}"
+            .encode()
+        ).decode()
         def auth_headers(scheme: str, tok: str, accept: str):
             return {"Accept": accept,
                     "Authorization": f"{scheme} {tok}"}
@@ -2126,6 +2138,15 @@ class SeneyeClient:
              auth_headers("appsen", token,
                           "application/seneye"),
              None, None, v2_path),
+            (method, "appsen-app",
+             {**auth_headers("appsen", token,
+                             "application/seneye"),
+              "User-Agent": "Dalvik/2.1.0 (Linux; U; "
+                            "Android 13; Pixel 7 "
+                            "Build/TQ3A.230805.001)",
+              "X-Requested-With": "com.seneye.live",
+              "Accept-Language": "en"},
+             None, None, v2_path),
             (method, "appsen-lower",
              auth_headers("appsen", lower_token,
                           "application/seneye"),
@@ -2133,6 +2154,10 @@ class SeneyeClient:
             (method, "appsen-json",
              auth_headers("appsen", token,
                           "application/json"),
+             None, None, v2_path),
+            (method, "appsen-md5",
+             auth_headers("appsen", md5_token,
+                          "application/seneye"),
              None, None, v2_path),
             (method, "basic-seneye",
              auth_headers("Basic", token,

@@ -1,4 +1,4 @@
-"""v0.5.57 (issue #2, 2027-01-02 01:22/01:32): the Seneye
+"""v0.5.58 (issue #2, 2027-01-02 01:22/01:32): the Seneye
 V2 app showed no maintenance icon after the integration
 press (enabling in the app shows 180 minutes at once), so
 the v1 route's HTTP 200 never landed server-side. Writes
@@ -62,12 +62,12 @@ class _Session:
 class MaintenanceV2OnlyTests(unittest.TestCase):
     def test_version(self):
         self.assertIn(
-            '"version": "0.5.57"',
+            '"version": "0.5.58"',
             (R / "custom_components/seneye/manifest.json")
             .read_text())
 
     def test_no_v1_write_route(self):
-        session = _Session([(403, None)] * 8)
+        session = _Session([(403, None)] * 10)
         client = api.SeneyeClient(
             session, "User@Example.com", "hunter2")
         with self.assertRaises(api.SeneyeWriteError):
@@ -78,13 +78,15 @@ class MaintenanceV2OnlyTests(unittest.TestCase):
         labels = [a.split()[-3]
                   for a in client.last_write_attempts]
         self.assertEqual(labels, [
-            "appsen", "appsen-lower", "appsen-json",
-            "basic-seneye", "basic", "query-seneye",
+            "appsen", "appsen-app", "appsen-lower",
+            "appsen-json", "appsen-md5", "basic-seneye",
+            "basic", "query-seneye",
             "query", "appsen"])
 
     def test_lower_email_variant_token(self):
         import base64
-        session = _Session([(403, None), (200, {"a": 1})])
+        session = _Session([(403, None), (403, None),
+                            (200, {"a": 1})])
         client = api.SeneyeClient(
             session, "User@Example.com", "hunter2")
         result = asyncio.run(
@@ -93,7 +95,7 @@ class MaintenanceV2OnlyTests(unittest.TestCase):
         expected = base64.b64encode(
             b"user@example.com:hunter2").decode()
         self.assertEqual(
-            session.requests[1]["headers"]["Authorization"],
+            session.requests[2]["headers"]["Authorization"],
             f"appsen {expected}")
         self.assertEqual(client.last_write_auth, "appsen-lower")
 
@@ -104,9 +106,9 @@ class MaintenanceV2OnlyTests(unittest.TestCase):
 
 class HeaterArrowTests(unittest.TestCase):
     def test_arrow_direction_logic(self):
-        self.assertIn("_heaterTempArrow(value, sourceId)", JS)
+        self.assertIn("_heaterTempArrow(value, sourceId, unit)", JS)
         self.assertIn(
-            'track.arrow = value > track.value ? "▲" : "▼"',
+            'arrow: rounded > track.value ? "▲" : "▼"',
             JS)
         self.assertIn("currentArrow", JS)
         self.assertNotIn("`▲ ${format(needle)}`", JS)

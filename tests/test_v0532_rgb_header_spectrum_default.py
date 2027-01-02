@@ -165,12 +165,12 @@ class SpectrumCurveDefaultTests(unittest.TestCase):
                 / "manifest.json"
             ).read_text(encoding="utf-8")
         )
-        self.assertEqual(manifest["version"], "0.5.57")
-        self.assertEqual(const.VERSION, "0.5.57")
+        self.assertEqual(manifest["version"], "0.5.58")
+        self.assertEqual(const.VERSION, "0.5.58")
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.57"', JS
+            'SENEYE_CARD_VERSION = "0.5.58"', JS
         )
-        self.assertIn("Seneye cards v0.5.57", README)
+        self.assertIn("Seneye cards v0.5.58", README)
 
 
 if __name__ == "__main__":

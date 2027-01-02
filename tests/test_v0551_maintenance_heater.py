@@ -71,19 +71,19 @@ class MaintenanceWriteTests(unittest.TestCase):
                         ["Authorization"].startswith("appsen "))
         self.assertTrue(session.requests[1]["headers"]
                         ["Authorization"].startswith("appsen "))
-        self.assertEqual(client.last_write_auth, "appsen-lower")
+        self.assertEqual(client.last_write_auth, "appsen-app")
 
     def test_query_login_last(self):
-        # v0.5.57: query login after the v2 header variants.
+        # v0.5.58: query login after the v2 header variants.
         session, client = _client(
-            [(403, None)] * 5
+            [(403, None)] * 7
             + [(200, {"a": False, "e": None})])
         result = asyncio.run(client.async_toggle_maintenance("555"))
         self.assertFalse(result.active)
-        self.assertEqual(len(session.requests), 6)
+        self.assertEqual(len(session.requests), 8)
         self.assertNotIn("Authorization",
-                         session.requests[5]["headers"])
-        self.assertEqual(session.requests[5]["params"]["user"],
+                         session.requests[7]["headers"])
+        self.assertEqual(session.requests[7]["params"]["user"],
                          "a@b.example")
         self.assertEqual(client.last_write_auth, "query-seneye")
 
@@ -114,7 +114,7 @@ class MaintenanceWriteTests(unittest.TestCase):
 
 class HeaterCardTests(unittest.TestCase):
     def test_version(self):
-        self.assertIn('"version": "0.5.57"',
+        self.assertIn('"version": "0.5.58"',
                       (R / "custom_components/seneye/manifest.json")
                       .read_text())
 

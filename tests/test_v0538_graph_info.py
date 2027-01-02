@@ -208,8 +208,8 @@ class GraphInfoTests(unittest.TestCase):
             self.assertIn(marker, JS)
 
     def test_version(self):
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.57"', JS)
-        self.assertIn('VERSION = "0.5.57"', CONST)
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.58"', JS)
+        self.assertIn('VERSION = "0.5.58"', CONST)
 
 
 if __name__ == "__main__":
