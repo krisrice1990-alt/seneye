@@ -1,4 +1,4 @@
-"""v0.5.51 (issue #2, 2027-01-01 evening): maintenance write
+"""v0.5.52 (issue #2, 2027-01-01 evening): maintenance write
 rejected while polling fine (no reauth loop, login-form
 fallback), heater row transparent/thin orange border,
 blue-green-red gauge, On/Off in header, temperatures under
@@ -112,7 +112,7 @@ class MaintenanceWriteTests(unittest.TestCase):
 
 class HeaterCardTests(unittest.TestCase):
     def test_version(self):
-        self.assertIn('"version": "0.5.51"',
+        self.assertIn('"version": "0.5.52"',
                       (R / "custom_components/seneye/manifest.json")
                       .read_text())
 
@@ -134,7 +134,7 @@ class HeaterCardTests(unittest.TestCase):
         self.assertNotIn('"warn") +\n            (aHi', JS)
 
     def test_on_off_in_header_gauge_below(self):
-        header = JS.index("${this._heaterPiecesControls(byKey)}\n"
+        header = JS.index("${this._heaterPiecesControls(byKey, effectiveRaw)}\n"
                           "      ${heaterGauge}")
         self.assertGreater(header, 0)
 

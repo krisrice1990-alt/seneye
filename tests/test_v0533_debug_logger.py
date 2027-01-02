@@ -223,14 +223,14 @@ class WiringTests(unittest.TestCase):
         self.assertIn("Wait two polls", README)
         self.assertIn("Download\n   diagnostics", README)
         manifest = json.loads(_text("manifest.json"))
-        self.assertEqual(manifest["version"], "0.5.51")
-        self.assertEqual(const.VERSION, "0.5.51")
+        self.assertEqual(manifest["version"], "0.5.52")
+        self.assertEqual(const.VERSION, "0.5.52")
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.51"',
+            'SENEYE_CARD_VERSION = "0.5.52"',
             (COMPONENT / "frontend" / "seneye-card.js")
             .read_text(encoding="utf-8"),
         )
-        self.assertIn("Seneye cards v0.5.51", README)
+        self.assertIn("Seneye cards v0.5.52", README)
 
 
 if __name__ == "__main__":

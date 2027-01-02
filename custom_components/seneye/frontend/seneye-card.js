@@ -390,7 +390,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.51";
+const SENEYE_CARD_VERSION = "0.5.52";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -810,8 +810,8 @@ const I18N = {
     wrong_slide: "Wrong slide", slide_expired: "Slide expired",
     stale_readings: "Stale readings", unavailable: "unavailable",
     heater: "Heater", heating: "Heating", idle: "Idle",
-    heater_off: "Off", heater_on: "On", paused: "Paused", probe: "probe",
-    target: "target", vs_seneye: "vs Seneye",
+    heater_off: "Off", heater_on: "On", paused: "Paused", probe: "Probe",
+    target: "Target", alarm: "Alarm", vs_seneye: "vs Seneye",
     heater_alarm: "Heater alarm",
     hide_header: "Hide header", hide_top_border: "Hide top border", hide_buttons: "Hide buttons", parameter: "Parameter",
     heat: "Heat", heat_cool: "Heat/cool", auto: "Auto", pause: "Pause", turn_heater_off: "Turn heater off?", confirm: "Confirm", cancel: "Cancel", decrease_target: "Decrease heater target", increase_target: "Increase heater target",
@@ -4201,13 +4201,18 @@ class SeneyeBaseCard extends HTMLElement {
       `${this._heaterConfirmHtml(entityId)}</span>`;
   }
 
-  _heaterPiecesControls(byKey) {
+  _heaterPiecesControls(byKey, effectiveRaw) {
     const buttons = [];
     const switchPiece = byKey.heater_switch_entity;
     if (switchPiece &&
         ["on", "off"].includes(switchPiece.raw)) {
       for (const desired of ["on", "off"]) {
-        const active = switchPiece.raw === desired;
+        // Highlight follows the effective heater state
+        // (actively-heating entity when picked), not the
+        // switch alone: a smart plug powering a controller
+        // stays on while the element is off (v0.5.52).
+        const active = (effectiveRaw || switchPiece.raw) ===
+          desired;
         buttons.push(`<button class="heater-control` +
           `${active ? " active" : ""}"
           data-heater-switch="${desired}"
@@ -4602,7 +4607,9 @@ class SeneyeBaseCard extends HTMLElement {
             ` ${this._t("vs_seneye")})`;
         }
         details.push(text);
-        probePart = { text, cls: "heater-temp-current" };
+        probePart = { label: this._t("probe"),
+          text: text.slice(this._t("probe").length + 1),
+          cls: "heater-temp-current" };
         detailParts.push(probePart);
       }
     }
@@ -4627,8 +4634,9 @@ class SeneyeBaseCard extends HTMLElement {
           (high !== null ? `–${format(high.shown)}` : "") +
           (target.unit ? ` ${target.unit}` : "");
         details.push(targetText);
-        detailParts.push(
-          { text: targetText, cls: "heater-temp-target" });
+        detailParts.push({ label: this._t("target"),
+          text: targetText.slice(this._t("target").length + 1),
+          cls: "heater-temp-target" });
       }
     } else if (byKey.heater_target_high_entity) {
       const high = shownTemp(byKey.heater_target_high_entity);
@@ -4638,8 +4646,9 @@ class SeneyeBaseCard extends HTMLElement {
           `${format(high.shown)}` +
           (high.unit ? ` ${high.unit}` : "");
         details.push(targetText);
-        detailParts.push(
-          { text: targetText, cls: "heater-temp-target" });
+        detailParts.push({ label: this._t("target"),
+          text: targetText.slice(this._t("target").length + 1),
+          cls: "heater-temp-target" });
       }
     }
     const heatingActive =
@@ -4649,30 +4658,48 @@ class SeneyeBaseCard extends HTMLElement {
     const alarmHighPiece = byKey.heater_alarm_high_entity
       ? shownTemp(byKey.heater_alarm_high_entity) : null;
     if (alarmLowPiece !== null || alarmHighPiece !== null) {
-      const alarmRangeText = "alarm " +
+      const alarmRangeText = `${this._t("alarm")} ` +
         (alarmLowPiece !== null ? format(alarmLowPiece.shown) : "—") +
         "–" +
         (alarmHighPiece !== null ? format(alarmHighPiece.shown) : "—") +
         ((alarmLowPiece?.unit || alarmHighPiece?.unit)
           ? ` ${alarmLowPiece?.unit || alarmHighPiece.unit}` : "");
       details.push(alarmRangeText);
-      detailParts.push(
-        { text: alarmRangeText, cls: "heater-temp-alarm" });
+      detailParts.push({ label: this._t("alarm"),
+        text: alarmRangeText.slice(this._t("alarm").length + 1),
+        cls: "heater-temp-alarm" });
     }
     const switchRaw = byKey.heater_switch_entity?.raw;
     const alarmActive =
       byKey.heater_alarm_entity?.raw === "on";
     const alarmText = alarmActive
       ? this._t("heater_alarm") : "";
+    // Effective on/off (v0.5.52 reporter): his switch is a
+    // smart plug powering the controller, so it stays on
+    // while the heating element is off -- the row said On
+    // (orange border, On button lit) with the probe at the
+    // top of target and nothing heating. When an
+    // actively-heating entity is picked and known, it
+    // drives the state word, border and On/Off highlight:
+    // heating = Heating, not heating = Off. Switch off
+    // still wins (no power, whatever a stale sensor says),
+    // and a missing/unavailable heating entity falls back
+    // to the switch state, never an invented Off.
+    const heatingRaw = byKey.heater_heating_entity?.raw;
+    const heatingKnown = ["on", "off"].includes(heatingRaw);
+    const effectiveRaw = switchRaw === "off" ? "off"
+      : heatingKnown ? heatingRaw
+      : switchRaw;
     let stateLabel = "";
     let stateClass = "pieces";
-    if (heatingActive) {
+    if (heatingActive && switchRaw !== "off") {
       stateLabel = this._t("heating");
       stateClass = "heating";
-    } else if (switchRaw === "on" || switchRaw === "off") {
+    } else if (effectiveRaw === "on" ||
+        effectiveRaw === "off") {
       stateLabel = this._t(
-        switchRaw === "on" ? "heater_on" : "heater_off");
-      stateClass = switchRaw;
+        effectiveRaw === "on" ? "heater_on" : "heater_off");
+      stateClass = effectiveRaw;
     } else if (alarmActive) {
       stateLabel = alarmText;
       stateClass = "alarm";
@@ -4693,7 +4720,7 @@ class SeneyeBaseCard extends HTMLElement {
       </button>`;
     }
     const detailText = [...details, ...problems].join(" · ");
-    // Colour scheme (v0.5.51 reporter): current follows its
+    // Colour scheme (v0.5.52 reporter): current follows its
     // gauge zone (dodger blue below target, green in target,
     // red above), target is green, alarm is red -- the same
     // colours in the header text, the gauge bands and the
@@ -4714,7 +4741,11 @@ class SeneyeBaseCard extends HTMLElement {
     }
     const detailHtml = [
       ...detailParts.map((part) =>
-        `<span class="${part.cls}">${esc(part.text)}</span>`),
+        `<span class="${part.cls}">` +
+        (part.label
+          ? `<span class="heater-temp-label">` +
+            `${esc(part.label)}</span> ` : "") +
+        `${esc(part.text)}</span>`),
       ...(problems.length
         ? [`<span>${esc(problems.join(" · "))}</span>`] : []),
     ].join(" · ");
@@ -4798,7 +4829,7 @@ class SeneyeBaseCard extends HTMLElement {
       .filter(Boolean).join(" ");
     // On/Off (and steppers) sit in the header, right of the
     // title/state/detail; the gauge takes the full width
-    // under the header (v0.5.51 reporter). Heating is shown
+    // under the header (v0.5.52 reporter). Heating is shown
     // only when the picked actively-heating entity itself
     // is on -- never inferred from the switch -- and
     // data-heater-heating says which, so it can be checked.
@@ -4819,7 +4850,7 @@ class SeneyeBaseCard extends HTMLElement {
           ? `<span class="heater-alarm" role="alert">⚠️ ` +
             `${esc(alarmText)}</span>` : ""}
       </button>
-      ${this._heaterPiecesControls(byKey)}
+      ${this._heaterPiecesControls(byKey, effectiveRaw)}
       ${heaterGauge}
     </div>`;
   }
@@ -5014,6 +5045,7 @@ class SeneyeBaseCard extends HTMLElement {
     const withUnit = (text) =>
       displayUnit ? `${text} ${displayUnit}` : text;
     const details = [];
+    const detailParts = [];
     const probe = numeric(attrs.current_temperature);
     if (probe !== null) {
       const probeShown = convert(probe);
@@ -5028,6 +5060,8 @@ class SeneyeBaseCard extends HTMLElement {
           `${this._t("vs_seneye")})`;
       }
       details.push(text);
+      detailParts.push({ label: this._t("probe"),
+        text: text.slice(this._t("probe").length + 1) });
     }
     const pending = this._heaterPendingFor(entityId);
     const targetLow = pending?.low !== undefined
@@ -5036,19 +5070,25 @@ class SeneyeBaseCard extends HTMLElement {
       ? pending.high : numeric(attrs.target_temp_high);
     const targetSingle = pending?.temperature !== undefined
       ? pending.temperature : numeric(attrs.temperature);
+    let targetText = "";
     if (targetLow !== null && targetHigh !== null) {
-      details.push(`${this._t("target")} ` + withUnit(
+      targetText = `${this._t("target")} ` + withUnit(
         `${format(convert(targetLow))}–` +
-        `${format(convert(targetHigh))}`));
+        `${format(convert(targetHigh))}`);
     } else if (targetSingle !== null) {
-      details.push(`${this._t("target")} ` +
-        withUnit(format(convert(targetSingle))));
+      targetText = `${this._t("target")} ` +
+        withUnit(format(convert(targetSingle)));
     } else if (targetLow !== null || targetHigh !== null) {
       // Single-ended range (some controllers report only
       // one end): show the end that is reported.
       const end = targetLow !== null ? targetLow : targetHigh;
-      details.push(`${this._t("target")} ` +
-        withUnit(format(convert(end))));
+      targetText = `${this._t("target")} ` +
+        withUnit(format(convert(end)));
+    }
+    if (targetText) {
+      details.push(targetText);
+      detailParts.push({ label: this._t("target"),
+        text: targetText.slice(this._t("target").length + 1) });
     }
     const detailText = details.join(" · ");
     // The warning span is skipped only when the state label
@@ -5069,7 +5109,11 @@ class SeneyeBaseCard extends HTMLElement {
         <span class="heater-title">${esc(title)}</span>
         <span class="heater-state">${esc(stateLabel)}</span>
         ${detailText
-          ? `<span class="heater-detail">${esc(detailText)}</span>`
+          ? `<span class="heater-detail">` +
+            detailParts.map((part) =>
+              `<span class="heater-temp-label">` +
+              `${esc(part.label)}</span> ${esc(part.text)}`
+            ).join(" · ") + `</span>`
           : ""}
         ${showAlarmSpan ? alarmSpan : ""}
       </button>
@@ -5547,7 +5591,7 @@ class SeneyeBaseCard extends HTMLElement {
       .heater-state { font-weight: 750; opacity: .88; }
       .heater-detail { font-weight: 650; opacity: .78; }
       /* Transparent background, thin orange border all
-         round (v0.5.51 reporter) -- no orange wash, no
+         round (v0.5.52 reporter) -- no orange wash, no
          thick inset edge. */
       .heater-row.heating, .heater-row.on {
         border: 1px solid rgba(251,140,0,.9);
@@ -5566,6 +5610,14 @@ class SeneyeBaseCard extends HTMLElement {
       /* Heater colour scheme, same in header, gauge and
          scale: below target dodger blue, target green,
          alarm/above red. */
+      /* Probe/Target/Alarm words capitalised and white
+         (v0.5.52 reporter); values keep their zone colour.
+         White on the dark card, dark on a light card so
+         the words never vanish. */
+      .heater-temp-label {
+        color: var(--primary-text-color, #fff); opacity: 1; }
+      .card.dark .heater-temp-label { color: #fff; }
+      .card.light .heater-temp-label { color: #16202e; }
       .heater-temp-below { color: #42a5f5; opacity: 1; }
       .card.light .heater-temp-below { color: #1565c0; }
       .heater-temp-target { color: #66bb6a; opacity: 1; }

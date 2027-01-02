@@ -99,12 +99,12 @@ class YellowStopTests(unittest.TestCase):
 
 class VersionTests(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(const.VERSION, "0.5.51")
+        self.assertEqual(const.VERSION, "0.5.52")
         self.assertIn(
-            '"version": "0.5.51"', _text("manifest.json")
+            '"version": "0.5.52"', _text("manifest.json")
         )
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.51"',
+            'SENEYE_CARD_VERSION = "0.5.52"',
             _text("frontend/seneye-card.js"),
         )
 
