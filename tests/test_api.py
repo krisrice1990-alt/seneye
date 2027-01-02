@@ -157,13 +157,16 @@ class FakeSession:
             raise payload
         return FakeResponse(status, payload)
 
-    def post(
-        self, url, headers=None, data=None, timeout=None,
+    def post(self, url, **kwargs):
+        return self.request("POST", url, **kwargs)
+
+    def request(
+        self, method, url, headers=None, data=None, timeout=None,
         allow_redirects=True, params=None,
     ):
         self.requests.append(
             {
-                "method": "POST",
+                "method": method,
                 "url": url,
                 "headers": headers or {},
                 "data": data,
@@ -405,7 +408,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(client.connection_method, "v1-basic")
 
     def test_all_auth_rejected_raises_auth_error(self):
-        session = FakeSession([(401, None), (403, None), (401, None)])
+        session = FakeSession([(401, None), (403, None), (401, None), (403, None)])
         client = api.SeneyeClient(session, "a@b.example", "hunter2")
         with self.assertRaises(api.SeneyeAuthError):
             asyncio.run(client.async_fetch_devices())
@@ -984,7 +987,9 @@ class WriteTests(unittest.TestCase):
             (406, "already registered"),
             (429, "not available"),
         ):
-            _session, client = self.client([(status, {"x": "SECRETCODE"})])
+            answers = [(status, {"x": "SECRETCODE"})] * (
+                4 if status == 405 else 1)
+            _session, client = self.client(answers)
             with self.assertRaises(api.SeneyeWriteError) as caught:
                 asyncio.run(client.async_activate_slide("555", "SECRETCODE"))
             self.assertIn(fragment, str(caught.exception))
@@ -1017,11 +1022,11 @@ class WriteTests(unittest.TestCase):
     def test_write_auth_rejection(self):
         # Every login form rejected: appsen, basic, query.
         session, client = self.client(
-            [(401, None), (403, None), (401, None)])
+            [(401, None), (403, None), (401, None), (403, None)])
         with self.assertRaises(api.SeneyeWriteError) as caught:
             asyncio.run(client.async_toggle_maintenance("555"))
-        self.assertEqual(len(session.requests), 3)
-        self.assertIn("HTTP 401", str(caught.exception))
+        self.assertEqual(len(session.requests), 4)
+        self.assertIn("HTTP 403", str(caught.exception))
         self.assertIn("not the problem", str(caught.exception))
 
     def test_appsen_token_scrubbed(self):

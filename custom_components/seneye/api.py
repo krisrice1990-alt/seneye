@@ -5,17 +5,26 @@ fallback, and credential scrubbing are unit-testable offline.
 
 Write endpoints (the two controls the Seneye app has):
 
-- ``POST /v2/sud/{device_id}/slide`` with JSON ``{"serial": code}``
+- ``ACTIVATE /v2/sud/{device_id}/slide`` with JSON ``{"serial": code}``
   activates a new slide. The app answers 400 (code not
   recognised), 405 (device does not exist), 406 (code already
   registered), or 429 (service not available).
-- ``POST /v2/sud/{device_id}/maintenance`` with no body toggles
+- ``MAINTENANCE /v2/sud/{device_id}/maintenance`` with no body toggles
   maintenance mode (alerts suppressed until turned off or
   Seneye's maintenance window ends; app/dashboard wording
   suggests about 3 hours, unproven here). There is no
   set-to-value call in the app: the server flips
   the current state and answers ``{"a": active, "e": ends}``, so
   callers must only post when a change is actually wanted.
+
+Seneye uses custom HTTP methods for writes, not POST: the
+API's own ``Allow`` header answers ``GET, ACTIVATE,
+MAINTENANCE, HEAD, OPTIONS`` (checked 2027-01-01, after a
+reporter got HTTP 403 on every login form for a POST
+maintenance toggle while readings polled fine). A POST is
+only ever re-sent as ``X-HTTP-Method-Override`` (also in the
+API's allowed-headers list) if the custom method itself is
+rejected, which by definition means the write did not land.
 
 Both write calls start with the app's exact headers, found by
 inspecting the APK (``APICaller.initClient``): ``Authorization:
@@ -1419,6 +1428,9 @@ class SeneyeClient:
         # Login form the last write POST was answered on (or
         # last tried), for diagnostics: "appsen"/"basic"/"query".
         self.last_write_auth: str | None = None
+        # HTTP method the last write used: "MAINTENANCE"/
+        # "ACTIVATE", or "POST" for the method-override retry.
+        self.last_write_method: str | None = None
 
     @property
     def endpoint(self) -> str | None:
@@ -1941,30 +1953,34 @@ class SeneyeClient:
                     self._fill_no_help_until, no_help_key
                 )
 
-    async def _async_post_v2(
-        self, path: str, body: dict[str, Any] | None
+    async def _async_write_v2(
+        self, method: str, path: str, body: dict[str, Any] | None
     ) -> tuple[int, Any]:
-        """One write POST, app login form first, fallbacks on 401/403.
+        """One write, custom HTTP method, app login form first.
 
-        ``Authorization: appsen <base64(email:password)>`` and
-        ``Accept: application/seneye`` (APK ``initClient``) is
-        tried first, exactly as the app sends it. Only an auth
-        rejection (401/403 -- the write did not land, so even
-        the maintenance toggle can safely be re-sent) falls
-        back to the other login forms the read endpoints
-        accept: HTTP basic, then ``user``/``pwd`` query
-        parameters last (credentials in a URL are likelier to
-        be logged, so never first). Any other status is
-        returned at once: a 400/406/429 answer is the server
-        judging the request, not the login form, and re-sending
-        it another way could double-apply a slide activation.
-        The slide code in ``body`` is never logged or echoed in
-        errors. Returns (status, parsed json or None).
+        Seneye's writes are custom methods (``MAINTENANCE`` /
+        ``ACTIVATE``; the API ``Allow`` header lists them, not
+        POST), with ``Authorization: appsen
+        <base64(email:password)>`` and ``Accept:
+        application/seneye`` (APK ``initClient``), exactly as
+        the app sends them. Only a rejection that means the
+        write did not land -- 401/403 (login form) or 405
+        (method) -- falls back, so even the maintenance
+        toggle can safely be re-sent: first the other login
+        forms the reads accept (basic, then ``user``/``pwd``
+        query last), then one POST carrying
+        ``X-HTTP-Method-Override`` for proxies that refuse
+        unknown methods. Any other status is returned at
+        once: a 400/406/429 answer is the server judging the
+        request, and re-sending could double-apply a slide
+        activation. The slide code in ``body`` is never
+        logged or echoed. Returns (status, parsed json).
         """
         token = base64.b64encode(
             f"{self._email}:{self._password}".encode()
         ).decode()
-        attempts: list[tuple[str, dict[str, str], dict[str, str] | None]] = [
+        auth_forms: list[tuple[str, dict[str, str],
+                               dict[str, str] | None]] = [
             ("appsen",
              {"Accept": "application/seneye",
               "Authorization": f"appsen {token}"}, None),
@@ -1975,19 +1991,27 @@ class SeneyeClient:
              {"Accept": "application/json"},
              {"user": self._email, "pwd": self._password}),
         ]
+        attempts = [
+            (method, auth, headers, params, None)
+            for auth, headers, params in auth_forms
+        ] + [("POST", "appsen", auth_forms[0][1], None, method)]
         status = 0
         payload: Any = None
-        for method, headers, params in attempts:
-            self.last_write_auth = method
+        for http_method, auth, headers, params, override in attempts:
+            self.last_write_auth = auth
+            self.last_write_method = http_method
+            headers = dict(headers)
+            if override:
+                headers["X-HTTP-Method-Override"] = override
             kwargs: dict[str, Any] = {}
             if params is not None:
                 kwargs["params"] = params
             if body is not None:
-                headers = {**headers,
-                           "Content-Type": "application/json"}
+                headers["Content-Type"] = "application/json"
                 kwargs["data"] = json.dumps(body).encode()
             try:
-                async with self._session.post(
+                async with self._session.request(
+                    http_method,
                     f"{API_BASE}{path}",
                     headers=headers,
                     timeout=self._timeout,
@@ -1997,8 +2021,6 @@ class SeneyeClient:
                     status = response.status
                     try:
                         payload = await self._async_read_json(response)
-                    except SeneyeInvalidResponseError:
-                        payload = None
                     except Exception:
                         payload = None
             except Exception as err:
@@ -2006,11 +2028,11 @@ class SeneyeClient:
                     self._scrub(
                         f"Could not reach the Seneye cloud: {err}")
                 ) from None
-            if status not in (401, 403):
+            if status not in (401, 403, 405):
                 return status, payload
             _LOGGER.debug(
-                "Seneye write %s login rejected (HTTP %s); "
-                "trying the next login form", method, status)
+                "Seneye write %s/%s rejected (HTTP %s); "
+                "trying the next form", http_method, auth, status)
         return status, payload
 
     @staticmethod
@@ -2023,7 +2045,7 @@ class SeneyeClient:
     async def async_activate_slide(
         self, device_id: str, code: str
     ) -> SlideActivation:
-        """Activate a new slide on one device (app: POST slide).
+        """Activate a new slide on one device (app: ACTIVATE slide).
 
         ``code`` is the code from the slide packet, typed by the
         user. It is sent once, never stored or logged here.
@@ -2036,8 +2058,8 @@ class SeneyeClient:
         ):
             raise SeneyeWriteError("Enter the code from the slide packet")
         path = f"/v2/sud/{self._clean_device_id(device_id)}/slide"
-        status, payload = await self._async_post_v2(
-            path, {"serial": cleaned_code}
+        status, payload = await self._async_write_v2(
+            "ACTIVATE", path, {"serial": cleaned_code}
         )
         if status in (200, 201, 204):
             result = SlideActivation()
@@ -2078,14 +2100,15 @@ class SeneyeClient:
     async def async_toggle_maintenance(
         self, device_id: str
     ) -> MaintenanceState:
-        """Toggle maintenance mode on one device (app: POST, no body).
+        """Toggle maintenance mode on one device (app: MAINTENANCE, no body).
 
         The server flips the current state; there is no
         set-to-value call. Callers check the known state first and
-        only post when a change is wanted.
+        only send when a change is wanted.
         """
         path = f"/v2/sud/{self._clean_device_id(device_id)}/maintenance"
-        status, payload = await self._async_post_v2(path, None)
+        status, payload = await self._async_write_v2(
+            "MAINTENANCE", path, None)
         if status in (200, 201, 204):
             active: bool | None = None
             ends: datetime | None = None

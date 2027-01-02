@@ -1,4 +1,4 @@
-"""v0.5.52 (issue #2, 2027-01-01 evening): maintenance write
+"""v0.5.53 (issue #2, 2027-01-01 evening): maintenance write
 rejected while polling fine (no reauth loop, login-form
 fallback), heater row transparent/thin orange border,
 blue-green-red gauge, On/Off in header, temperatures under
@@ -46,9 +46,10 @@ class _Session:
         self.answers = list(answers)
         self.requests = []
 
-    def post(self, url, headers=None, data=None, params=None, **kwargs):
+    def request(self, method, url, headers=None, data=None,
+                params=None, **kwargs):
         self.requests.append(
-            {"url": url, "headers": headers or {},
+            {"method": method, "url": url, "headers": headers or {},
              "data": data, "params": params})
         status, payload = self.answers.pop(0)
         return _Response(status, payload)
@@ -112,7 +113,7 @@ class MaintenanceWriteTests(unittest.TestCase):
 
 class HeaterCardTests(unittest.TestCase):
     def test_version(self):
-        self.assertIn('"version": "0.5.52"',
+        self.assertIn('"version": "0.5.53"',
                       (R / "custom_components/seneye/manifest.json")
                       .read_text())
 

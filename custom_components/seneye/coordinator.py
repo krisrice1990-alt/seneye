@@ -290,6 +290,8 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                 "auth_method": self.client.auth_method,
                 "last_write_auth": getattr(
                     self.client, "last_write_auth", None),
+                "last_write_method": getattr(
+                    self.client, "last_write_method", None),
                 "endpoint": self.client.endpoint,
                 "last_update_success": self.last_update_success,
                 "last_attempt_time": (

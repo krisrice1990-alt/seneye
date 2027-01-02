@@ -1,4 +1,4 @@
-"""v0.5.52 (issue #2, 2027-01-01 23:20): heater saying ON
+"""v0.5.53 (issue #2, 2027-01-01 23:20): heater saying ON
 when actually OFF, and Probe/Target/Alarm capitalised white.
 
 Root cause: the reporter's hand-mapped switch is a smart
@@ -140,7 +140,7 @@ class HeaterOnOffTests(unittest.TestCase):
         cls.out = json.loads(proc.stdout)
 
     def test_version(self):
-        self.assertIn('"version": "0.5.52"',
+        self.assertIn('"version": "0.5.53"',
                       (ROOT / "custom_components/seneye"
                        / "manifest.json").read_text())
 

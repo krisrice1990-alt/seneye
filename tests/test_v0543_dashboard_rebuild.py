@@ -158,12 +158,12 @@ class RebuildTests(unittest.TestCase):
         manifest = json.loads(
             (COMPONENT / "manifest.json").read_text()
         )
-        self.assertEqual(manifest["version"], "0.5.52")
+        self.assertEqual(manifest["version"], "0.5.53")
         self.assertIn(
-            'VERSION = "0.5.52"',
+            'VERSION = "0.5.53"',
             (COMPONENT / "const.py").read_text(),
         )
-        self.assertIn("Seneye cards v0.5.52", README)
+        self.assertIn("Seneye cards v0.5.53", README)
 
 
 if __name__ == "__main__":
