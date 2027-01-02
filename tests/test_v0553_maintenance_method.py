@@ -63,7 +63,7 @@ def _client(answers):
 
 class CustomMethodTests(unittest.TestCase):
     def test_version(self):
-        self.assertIn('"version": "0.5.58"',
+        self.assertIn('"version": "0.5.59"',
                       (R / "custom_components/seneye/manifest.json")
                       .read_text())
 
@@ -73,7 +73,7 @@ class CustomMethodTests(unittest.TestCase):
         self.assertTrue(result.active)
         self.assertEqual(len(session.requests), 1)
         req = session.requests[0]
-        self.assertEqual(req["method"], "MAINTENANCE")
+        self.assertEqual(req["method"], "DELETE")
         self.assertEqual(
             req["url"],
             "https://api.seneye.com/v2/sud/555/maintenance")
@@ -82,8 +82,8 @@ class CustomMethodTests(unittest.TestCase):
             req["headers"]["Authorization"].startswith("appsen "))
         self.assertEqual(req["headers"]["Accept"],
                          "application/seneye")
-        self.assertEqual(client.last_write_auth, "appsen")
-        self.assertEqual(client.last_write_method, "MAINTENANCE")
+        self.assertEqual(client.last_write_auth, "appsen-uwp")
+        self.assertEqual(client.last_write_method, "DELETE")
 
     def test_slide_uses_activate_method(self):
         session, client = _client([(200, {"code": "newserial"})])
@@ -91,10 +91,10 @@ class CustomMethodTests(unittest.TestCase):
             client.async_activate_slide("555", "CODE123"))
         self.assertEqual(result.slide_serial, "newserial")
         req = session.requests[0]
-        self.assertEqual(req["method"], "ACTIVATE")
+        self.assertEqual(req["method"], "POST")
         self.assertEqual(json.loads(req["data"]),
                          {"serial": "CODE123"})
-        self.assertEqual(client.last_write_method, "ACTIVATE")
+        self.assertEqual(client.last_write_method, "POST")
 
     def test_auth_fallback_keeps_custom_method(self):
         session, client = _client(
@@ -103,18 +103,18 @@ class CustomMethodTests(unittest.TestCase):
         self.assertFalse(result.active)
         self.assertEqual(
             [r["method"] for r in session.requests],
-            ["MAINTENANCE", "MAINTENANCE"])
-        self.assertEqual(client.last_write_auth, "appsen-app")
+            ["DELETE", "MAINTENANCE"])
+        self.assertEqual(client.last_write_auth, "appsen")
 
     def test_method_override_post_is_last_resort(self):
         # v0.5.55 widened the fallback chain (v1 path forms
         # before the v2 override POST); it is still last.
         session, client = _client(
-            [(403, None)] * 9
+            [(403, None)] * 10
             + [(200, {"a": True, "e": 1765501200})])
         result = asyncio.run(client.async_toggle_maintenance("555"))
         self.assertTrue(result.active)
-        self.assertEqual(len(session.requests), 10)
+        self.assertEqual(len(session.requests), 11)
         last = session.requests[-1]
         self.assertEqual(last["method"], "POST")
         self.assertEqual(
@@ -134,12 +134,12 @@ class CustomMethodTests(unittest.TestCase):
         self.assertEqual(len(session.requests), 1)
 
     def test_all_rejected_still_no_reauth_wording(self):
-        session, client = _client([(403, None)] * 10)
+        session, client = _client([(403, None)] * 11)
         with self.assertRaises(api.SeneyeWriteError) as caught:
             asyncio.run(client.async_toggle_maintenance("555"))
         self.assertIn("HTTP 403", str(caught.exception))
         self.assertIn("no re-authentication", str(caught.exception))
-        self.assertEqual(len(session.requests), 10)
+        self.assertEqual(len(session.requests), 11)
 
     def test_diagnostics_carry_write_method(self):
         self.assertIn('"last_write_auth"', COORD)

@@ -67,7 +67,7 @@ def _client(answers):
 
 class V1RouteTests(unittest.TestCase):
     def test_version(self):
-        self.assertIn('"version": "0.5.58"',
+        self.assertIn('"version": "0.5.59"',
                       (R / "custom_components/seneye/manifest.json")
                       .read_text())
 
@@ -86,31 +86,32 @@ class V1RouteTests(unittest.TestCase):
             "https://api.seneye.com/v2/sud/555/maintenance")
         self.assertTrue(
             req["headers"]["Authorization"].startswith("appsen "))
-        self.assertEqual(client.last_write_auth, "appsen-app")
+        self.assertEqual(client.last_write_auth, "appsen")
         self.assertEqual(client.last_write_status, 200)
         self.assertEqual(client.last_write_attempts, [
-            "MAINTENANCE /v2/sud/{id}/maintenance appsen HTTP 403",
-            "MAINTENANCE /v2/sud/{id}/maintenance appsen-app HTTP 200",
+            "DELETE /v2/sud/{id}/maintenance appsen-uwp HTTP 403",
+            "MAINTENANCE /v2/sud/{id}/maintenance appsen HTTP 200",
         ])
 
     def test_attempt_order_and_no_id_or_secret_in_records(self):
-        session, client = _client([(403, None)] * 10)
+        session, client = _client([(403, None)] * 11)
         with self.assertRaises(api.SeneyeWriteError) as caught:
             asyncio.run(client.async_toggle_maintenance("555"))
         self.assertIn("no re-authentication", str(caught.exception))
         self.assertEqual(
             [(r["method"], r["url"].split(".com")[1])
              for r in session.requests],
-            [("MAINTENANCE", "/v2/sud/555/maintenance")] * 9
+            [("DELETE", "/v2/sud/555/maintenance")]
+            + [("MAINTENANCE", "/v2/sud/555/maintenance")] * 9
             + [("POST", "/v2/sud/555/maintenance")])
         self.assertEqual(
-            session.requests[9]["headers"]["X-HTTP-Method-Override"],
+            session.requests[10]["headers"]["X-HTTP-Method-Override"],
             "MAINTENANCE")
         joined = " ".join(client.last_write_attempts)
         self.assertNotIn("555", joined)
         self.assertNotIn("hunter2", joined)
         self.assertNotIn("a@b.example", joined)
-        self.assertEqual(len(client.last_write_attempts), 10)
+        self.assertEqual(len(client.last_write_attempts), 11)
 
     def test_judged_status_stops_chain(self):
         session, client = _client([(403, None), (429, None)])

@@ -390,7 +390,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.58";
+const SENEYE_CARD_VERSION = "0.5.59";
 
 // Heater current-temperature arrow memory (reporter
 // 2027-01-02, "Arrow looks unchanged"): the track must

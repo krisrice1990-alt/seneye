@@ -5,7 +5,7 @@ import asyncio
 DOMAIN = "seneye"
 
 # Keep in step with manifest.json "version".
-VERSION = "0.5.58"
+VERSION = "0.5.59"
 def in_event_loop(hass: object) -> bool:
     """True when called from HA's event-loop thread."""
     try:

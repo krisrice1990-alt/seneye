@@ -2080,6 +2080,7 @@ class SeneyeClient:
     async def _async_write_v2(
         self, method: str, v2_path: str, v1_path: str,
         body: dict[str, Any] | None,
+        app_method: str | None = None,
     ) -> tuple[int, Any]:
         """One write, custom HTTP method, app login form first.
 
@@ -2096,7 +2097,7 @@ class SeneyeClient:
         X-Requested-With headers, lower-cased email, JSON vs
         seneye Accept, an MD5-hashed-password token,
         basic/query schemes, override POST last). Reporter
-        2027-01-02 diagnostics: all eight v0.5.57 variants
+        2027-01-02 diagnostics: all ten v0.5.59 variants
         answered HTTP 403 while v1 basic polling worked, so
         the app must differ in headers or token form; the
         two new variants are unproven until a reporter
@@ -2133,7 +2134,14 @@ class SeneyeClient:
         # v2 only: the v1 device path is a catch-all read
         # route whose 200 never landed a write (reporter
         # 2027-01-02, app showed no maintenance icon).
+        app_headers = {
+            **auth_headers("appsen", token,
+                           "application/seneye"),
+            "User-Agent": "Seneye - Home Assistant - "
+                          "Android - App 2.1.2"}
         attempts = [
+            (app_method or method, "appsen-uwp",
+             app_headers, None, None, v2_path),
             (method, "appsen",
              auth_headers("appsen", token,
                           "application/seneye"),
@@ -2141,9 +2149,8 @@ class SeneyeClient:
             (method, "appsen-app",
              {**auth_headers("appsen", token,
                              "application/seneye"),
-              "User-Agent": "Dalvik/2.1.0 (Linux; U; "
-                            "Android 13; Pixel 7 "
-                            "Build/TQ3A.230805.001)",
+              "User-Agent": "Seneye - Home Assistant - "
+                            "Android - App 2.1.2",
               "X-Requested-With": "com.seneye.live",
               "Accept-Language": "en"},
              None, None, v2_path),
@@ -2238,7 +2245,7 @@ class SeneyeClient:
     async def async_activate_slide(
         self, device_id: str, code: str
     ) -> SlideActivation:
-        """Activate a new slide on one device (app: ACTIVATE slide).
+        """Activate a new slide on one device (app: POST slide).
 
         ``code`` is the code from the slide packet, typed by the
         user. It is sent once, never stored or logged here.
@@ -2256,6 +2263,7 @@ class SeneyeClient:
             f"/v2/sud/{cleaned_id}/slide",
             f"/v1/devices/{cleaned_id}/slide",
             {"serial": cleaned_code},
+            app_method="POST",
         )
         if status in (200, 201, 204):
             result = SlideActivation()
@@ -2296,7 +2304,7 @@ class SeneyeClient:
     async def async_toggle_maintenance(
         self, device_id: str
     ) -> MaintenanceState:
-        """Toggle maintenance mode on one device (app: MAINTENANCE, no body).
+        """Toggle maintenance mode on one device (app: DELETE, no body).
 
         The server flips the current state; there is no
         set-to-value call. Callers check the known state first and
@@ -2307,7 +2315,7 @@ class SeneyeClient:
             "MAINTENANCE",
             f"/v2/sud/{cleaned_id}/maintenance",
             f"/v1/devices/{cleaned_id}/maintenance",
-            None)
+            None, app_method="DELETE")
         if status in (200, 201, 204):
             # Accepted on the v2 route: the toggle landed.
             # The answer may carry the new state in any of

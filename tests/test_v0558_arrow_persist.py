@@ -1,4 +1,4 @@
-"""v0.5.58 (issue #2, 2027-01-02 01:58): "Arrow looks
+"""v0.5.59 (issue #2, 2027-01-02 01:58): "Arrow looks
 unchanged" after v0.5.57. The heater arrow track lived on
 the card element and first sighting was a fabricated up
 arrow, so after the update/restart a stable temperature
@@ -67,10 +67,10 @@ console.log(JSON.stringify(out));
 class ArrowPersistTests(unittest.TestCase):
     def test_version(self):
         self.assertIn(
-            '"version": "0.5.58"',
+            '"version": "0.5.59"',
             (R / "custom_components/seneye/manifest.json")
             .read_text())
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.58"', JS)
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.59"', JS)
 
     def test_no_fabricated_up(self):
         self.assertNotIn('{ value: null, arrow: "▲" }', JS)
@@ -105,7 +105,7 @@ if __name__ == "__main__":
 
 class MaintenanceVariantTests(unittest.TestCase):
     """All eight v0.5.57 variants 403'd on the reporter's
-    account while polling worked; v0.5.58 adds app-style
+    account while polling worked; v0.5.59 adds app-style
     headers and an MD5-password token, unproven until a
     reporter account answers one."""
 
@@ -156,13 +156,13 @@ class MaintenanceVariantTests(unittest.TestCase):
     def test_appsen_app_headers_second(self):
         import asyncio
         session, client = self._client(
-            [(403, None), (200, {"a": True})])
+            [(403, None), (403, None), (200, {"a": True})])
         result = asyncio.run(
             client.async_toggle_maintenance("555"))
         self.assertTrue(result.active)
         self.assertEqual(client.last_write_auth, "appsen-app")
-        headers = session.requests[1]["headers"]
-        self.assertIn("Dalvik", headers["User-Agent"])
+        headers = session.requests[2]["headers"]
+        self.assertIn("App 2.1.2", headers["User-Agent"])
         self.assertEqual(headers["X-Requested-With"],
                          "com.seneye.live")
 
@@ -171,7 +171,7 @@ class MaintenanceVariantTests(unittest.TestCase):
         import base64
         import hashlib
         session, client = self._client(
-            [(403, None)] * 4 + [(200, {"a": True})])
+            [(403, None)] * 5 + [(200, {"a": True})])
         result = asyncio.run(
             client.async_toggle_maintenance("555"))
         self.assertTrue(result.active)
@@ -181,5 +181,5 @@ class MaintenanceVariantTests(unittest.TestCase):
             hashlib.md5(b"hunter2").hexdigest().encode()
         ).decode()
         self.assertEqual(
-            session.requests[4]["headers"]["Authorization"],
+            session.requests[5]["headers"]["Authorization"],
             f"appsen {expected}")

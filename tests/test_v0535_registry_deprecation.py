@@ -120,18 +120,18 @@ class RegistryDeprecationTests(unittest.TestCase):
         self.assertIn("device_registry_entries(", coord)
 
     def test_version_pins(self):
-        self.assertEqual(const.VERSION, "0.5.58")
+        self.assertEqual(const.VERSION, "0.5.59")
         self.assertIn(
-            '"version": "0.5.58"',
+            '"version": "0.5.59"',
             (SRC / "manifest.json").read_text(),
         )
         self.assertIn(
-            'SENEYE_CARD_VERSION = "0.5.58"',
+            'SENEYE_CARD_VERSION = "0.5.59"',
             (SRC / "frontend" / "seneye-card.js").read_text(),
         )
         readme = (ROOT / "README.md").read_text()
-        self.assertIn("Seneye cards v0.5.58", readme)
-        self.assertIn("seneye/v0.5.58/blueprints", readme)
+        self.assertIn("Seneye cards v0.5.59", readme)
+        self.assertIn("seneye/v0.5.59/blueprints", readme)
 
 
 if __name__ == "__main__":
