@@ -1,4 +1,4 @@
-"""v0.5.53 (issue #2, 2027-01-01 23:24): maintenance button
+"""v0.5.54 (issue #2, 2027-01-01 23:24): maintenance button
 still failing, HTTP 403 on every login form, no reauth.
 Root cause: Seneye writes use custom HTTP methods -- the
 API Allow header answers "GET, ACTIVATE, MAINTENANCE, HEAD,
@@ -63,7 +63,7 @@ def _client(answers):
 
 class CustomMethodTests(unittest.TestCase):
     def test_version(self):
-        self.assertIn('"version": "0.5.53"',
+        self.assertIn('"version": "0.5.54"',
                       (R / "custom_components/seneye/manifest.json")
                       .read_text())
 

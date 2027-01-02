@@ -385,7 +385,7 @@ class HeaterCardTests(unittest.TestCase):
         self.assertIn("heater-row", html)
         self.assertIn("Heater", html)
         self.assertIn("Heating", html)
-        self.assertIn("heater-temp-label\">Probe</span> 26.0 °C (+0.4 °C vs Seneye)", html)
+        self.assertIn("heater-temp-label\">Probe</span> 26.0 °C <span class=\"heater-temp-vs\">(+0.4 °C vs Seneye)</span>", html)
         self.assertIn("heater-temp-label\">Target</span> 24.0–26.0 °C", html)
         self.assertIn('data-more-info="climate.heater"', html)
 
@@ -398,7 +398,7 @@ class HeaterCardTests(unittest.TestCase):
     def test_single_target_fahrenheit_converted(self):
         # 77 °F probe = 25.0 °C, 78.8 °F target = 26.0 °C.
         html = self.out["singleTarget"]
-        self.assertIn("heater-temp-label\">Probe</span> 25.0 °C (-0.6 °C vs Seneye)", html)
+        self.assertIn("heater-temp-label\">Probe</span> 25.0 °C <span class=\"heater-temp-vs\">(-0.6 °C vs Seneye)</span>", html)
         self.assertIn("heater-temp-label\">Target</span> 26.0 °C", html)
 
     def test_unavailable_and_missing_degrade(self):
@@ -431,7 +431,7 @@ class HeaterCardTests(unittest.TestCase):
         self.assertIn(">On<", html)
         self.assertNotIn("Heating", html)
         self.assertNotIn("Idle", html)
-        self.assertIn("heater-temp-label\">Probe</span> 26.0 °C (+0.4 °C vs Seneye)", html)
+        self.assertIn("heater-temp-label\">Probe</span> 26.0 °C <span class=\"heater-temp-vs\">(+0.4 °C vs Seneye)</span>", html)
         self.assertIn("heater-temp-label\">Target</span> 25.5 °C", html)
         self.assertNotIn("Heater alarm", html)
         self.assertIn('data-more-info="switch.heater"', html)

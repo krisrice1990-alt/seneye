@@ -31,8 +31,8 @@ class V0549(unittest.TestCase):
         self.assertIn('"target_temp_low" : "target_temp_high"', JS)
     def test_version(self):
         m = json.loads((C/"manifest.json").read_text())
-        self.assertEqual(m["version"], "0.5.53")
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.53"', JS)
+        self.assertEqual(m["version"], "0.5.54")
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.54"', JS)
         self.assertIn("not been tested on a real heater", README)
 if __name__ == "__main__":
     unittest.main()

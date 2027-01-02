@@ -221,9 +221,9 @@ class RingsGraphTrendTests(unittest.TestCase):
         manifest = json.loads(
             (ROOT / "custom_components" / "seneye"
              / "manifest.json").read_text())
-        self.assertEqual(manifest["version"], "0.5.53")
-        self.assertIn('SENEYE_CARD_VERSION = "0.5.53"', JS)
-        self.assertIn("Seneye cards v0.5.53", README)
+        self.assertEqual(manifest["version"], "0.5.54")
+        self.assertIn('SENEYE_CARD_VERSION = "0.5.54"', JS)
+        self.assertIn("Seneye cards v0.5.54", README)
 
 
 if __name__ == "__main__":

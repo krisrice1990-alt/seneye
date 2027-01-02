@@ -390,7 +390,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.53";
+const SENEYE_CARD_VERSION = "0.5.54";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -4201,18 +4201,20 @@ class SeneyeBaseCard extends HTMLElement {
       `${this._heaterConfirmHtml(entityId)}</span>`;
   }
 
-  _heaterPiecesControls(byKey, effectiveRaw) {
+  _heaterPiecesControls(byKey) {
     const buttons = [];
     const switchPiece = byKey.heater_switch_entity;
     if (switchPiece &&
         ["on", "off"].includes(switchPiece.raw)) {
       for (const desired of ["on", "off"]) {
-        // Highlight follows the effective heater state
-        // (actively-heating entity when picked), not the
-        // switch alone: a smart plug powering a controller
-        // stays on while the element is off (v0.5.52).
-        const active = (effectiveRaw || switchPiece.raw) ===
-          desired;
+        // Highlight matches the switch itself (v0.5.54
+        // reporter: "Buttons now do not match the state
+        // of my switch" -- his plug stays on while the
+        // element is off, and the Off button was lit).
+        // The state word and border still follow the
+        // actively-heating entity; the buttons control
+        // the switch, so they show the switch.
+        const active = switchPiece.raw === desired;
         buttons.push(`<button class="heater-control` +
           `${active ? " active" : ""}"
           data-heater-switch="${desired}"
@@ -4597,19 +4599,25 @@ class SeneyeBaseCard extends HTMLElement {
         probeShown = probe;
         let text = `${this._t("probe")} ${format(probe.shown)}` +
           (probe.unit ? ` ${probe.unit}` : "");
+        let suffix = "";
         if (seneyeValue !== null) {
           const diff = Math.round(
             (probe.shown - seneyeValue) * 10) / 10;
           const signed = diff > 0 ? `+${format(diff)}`
             : format(diff);
-          text += ` (${signed}` +
+          suffix = `(${signed}` +
             (probe.unit ? ` ${probe.unit}` : "") +
             ` ${this._t("vs_seneye")})`;
+          text += ` ${suffix}`;
         }
         details.push(text);
+        // The "(0.0 °C vs Seneye)" difference is grey text
+        // (v0.5.54 reporter), not the probe's zone colour.
         probePart = { label: this._t("probe"),
-          text: text.slice(this._t("probe").length + 1),
-          cls: "heater-temp-current" };
+          text: text.slice(this._t("probe").length + 1,
+            suffix ? text.length - suffix.length - 1
+              : undefined),
+          suffix, cls: "heater-temp-current" };
         detailParts.push(probePart);
       }
     }
@@ -4677,11 +4685,12 @@ class SeneyeBaseCard extends HTMLElement {
     // Effective on/off (v0.5.52 reporter): his switch is a
     // smart plug powering the controller, so it stays on
     // while the heating element is off -- the row said On
-    // (orange border, On button lit) with the probe at the
-    // top of target and nothing heating. When an
-    // actively-heating entity is picked and known, it
-    // drives the state word, border and On/Off highlight:
-    // heating = Heating, not heating = Off. Switch off
+    // with the probe at the top of target and nothing
+    // heating. When an actively-heating entity is picked
+    // and known, it drives the state word and border:
+    // heating = Heating, not heating = Off. The On/Off
+    // buttons still match the switch they control
+    // (v0.5.54 reporter). Switch off
     // still wins (no power, whatever a stale sensor says),
     // and a missing/unavailable heating entity falls back
     // to the switch state, never an invented Off.
@@ -4745,7 +4754,11 @@ class SeneyeBaseCard extends HTMLElement {
         (part.label
           ? `<span class="heater-temp-label">` +
             `${esc(part.label)}</span> ` : "") +
-        `${esc(part.text)}</span>`),
+        `${esc(part.text)}` +
+        (part.suffix
+          ? ` <span class="heater-temp-vs">` +
+            `${esc(part.suffix)}</span>` : "") +
+        `</span>`),
       ...(problems.length
         ? [`<span>${esc(problems.join(" · "))}</span>`] : []),
     ].join(" · ");
@@ -4850,7 +4863,7 @@ class SeneyeBaseCard extends HTMLElement {
           ? `<span class="heater-alarm" role="alert">⚠️ ` +
             `${esc(alarmText)}</span>` : ""}
       </button>
-      ${this._heaterPiecesControls(byKey, effectiveRaw)}
+      ${this._heaterPiecesControls(byKey)}
       ${heaterGauge}
     </div>`;
   }
@@ -5051,17 +5064,23 @@ class SeneyeBaseCard extends HTMLElement {
       const probeShown = convert(probe);
       let text = `${this._t("probe")} ` +
         withUnit(format(probeShown));
+      let suffix = "";
       if (seneyeValue !== null) {
         const diff = Math.round(
           (probeShown - seneyeValue) * 10) / 10;
         const signed = diff > 0 ? `+${format(diff)}`
           : format(diff);
-        text += ` (${withUnit(signed)} ` +
+        suffix = `(${withUnit(signed)} ` +
           `${this._t("vs_seneye")})`;
+        text += ` ${suffix}`;
       }
       details.push(text);
+      // Grey difference text, as in the pieces row.
       detailParts.push({ label: this._t("probe"),
-        text: text.slice(this._t("probe").length + 1) });
+        text: text.slice(this._t("probe").length + 1,
+          suffix ? text.length - suffix.length - 1
+            : undefined),
+        suffix });
     }
     const pending = this._heaterPendingFor(entityId);
     const targetLow = pending?.low !== undefined
@@ -5112,7 +5131,10 @@ class SeneyeBaseCard extends HTMLElement {
           ? `<span class="heater-detail">` +
             detailParts.map((part) =>
               `<span class="heater-temp-label">` +
-              `${esc(part.label)}</span> ${esc(part.text)}`
+              `${esc(part.label)}</span> ${esc(part.text)}` +
+              (part.suffix
+                ? ` <span class="heater-temp-vs">` +
+                  `${esc(part.suffix)}</span>` : "")
             ).join(" · ") + `</span>`
           : ""}
         ${showAlarmSpan ? alarmSpan : ""}
@@ -5624,6 +5646,11 @@ class SeneyeBaseCard extends HTMLElement {
       .card.light .heater-temp-target { color: #2e7d32; }
       .heater-temp-alarm { color: #ef5350; opacity: 1; }
       .card.light .heater-temp-alarm { color: #c62828; }
+      /* "(0.0 °C vs Seneye)" difference in grey text
+         (v0.5.54 reporter), whatever the zone. */
+      .heater-temp-vs {
+        color: var(--secondary-text-color, #9e9e9e);
+        opacity: 1; }
       .heater-scale { position: relative; display: block;
         height: 1.05rem; margin-top: 2px; }
       .heater-scale-current { height: 1.15rem; }
