@@ -186,6 +186,20 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         # One write at a time: maintenance is a server-side toggle,
         # so two overlapping posts would flip it twice.
         self._write_lock = asyncio.Lock()
+        # Last maintenance state established by a landed
+        # toggle, per device: (active, ends, source) where
+        # source is "reported" (toggle answer carried it),
+        # "flipped" (accepted toggle flipped the known
+        # state) or "assumed" (accepted toggle from an
+        # unreported state, shown as requested). Polls
+        # whose payload carries no maintenance fields
+        # (reporter's v1 account, 2027-01-02) keep this
+        # instead of wiping the switch back to unknown;
+        # a poll that does report maintenance is truth
+        # and replaces it.
+        self._maintenance_local: dict[
+            str, tuple[bool, Any, str]] = {}
+        self.last_maintenance_source: str | None = None
         # Tweaked graph range line values, (device_id, line_key)
         # -> canonical value. See ranges.py; empty = preset
         # values. The number entities' restore-state fills
@@ -296,6 +310,11 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                     self.client, "last_write_status", None),
                 "last_write_attempts": list(getattr(
                     self.client, "last_write_attempts", []) or []),
+                "last_write_payload_keys": list(getattr(
+                    self.client, "last_write_payload_keys", [])
+                    or []),
+                "last_maintenance_source": getattr(
+                    self, "last_maintenance_source", None),
                 "endpoint": self.client.endpoint,
                 "last_update_success": self.last_update_success,
                 "last_attempt_time": (
@@ -444,6 +463,27 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
             len(devices),
             self._base_interval_minutes,
         )
+        # Maintenance: a poll reporting it is truth; a
+        # poll carrying no maintenance fields keeps the
+        # state a landed toggle established (see
+        # _maintenance_local) instead of unknown.
+        for device in devices:
+            local = getattr(
+                self, "_maintenance_local", {}).get(
+                    device.device_id)
+            if device.maintenance_active is not None:
+                self._maintenance_local.pop(
+                    device.device_id, None)
+            elif local is not None:
+                active, ends, _source = local
+                if ends is not None and ends <= datetime.now(
+                        timezone.utc):
+                    # Reported window has ended.
+                    self._maintenance_local.pop(
+                        device.device_id, None)
+                else:
+                    device.maintenance_active = active
+                    device.maintenance_ends = ends
         result = {device.device_id: device for device in devices}
         self._record_debug({
             "type": "poll",
@@ -919,6 +959,17 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         object; writing to the stale one would lose the
         update and show the old state.
         """
+        if result.active is not None:
+            source = (
+                "reported" if getattr(result, "reported", True)
+                else getattr(
+                    self, "last_maintenance_source", None)
+                or "assumed")
+            self.last_maintenance_source = source
+            if not hasattr(self, "_maintenance_local"):
+                self._maintenance_local = {}
+            self._maintenance_local[device_id] = (
+                result.active, result.ends, source)
         device = (self.data or {}).get(device_id)
         if device is not None:
             device.maintenance_active = result.active
@@ -963,6 +1014,8 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                     + "; the change could not be confirmed: "
                     + str(err)
                 ) from None
+        getattr(self, "_maintenance_local", {}).pop(
+            device_id, None)
         current = (self.data or {}).get(device_id)
         if current is not None:
             current.maintenance_active = None
@@ -982,20 +1035,44 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
         *,
         previous_active: bool | None = None,
     ) -> MaintenanceState:
-        """One toggle POST, with may-have-landed recovery.
+        """One toggle, with may-have-landed recovery.
 
         An HTTP rejection means Seneye answered and did not
         accept the change (the previous known state, when
-        given, is still reported). An accepted answer with
-        no state, or a connection error after the POST was
-        sent, may have landed: recover by refresh instead
+        given, is still reported). An accepted (2xx) answer
+        with no state DID land -- reporter diagnostics
+        2027-01-02, v1 basic HTTP 200, poll payload with
+        no maintenance fields -- so the shown state is
+        derived, not failed: flipped from the known state
+        when there is one, else the requested state, and
+        labelled flipped/assumed in diagnostics. A
+        connection error after the toggle was sent may or
+        may not have landed: recover by refresh instead
         of keeping the old known state.
         """
+        def accepted_no_state(ends=None):
+            if previous_active is not None:
+                self.last_maintenance_source = "flipped"
+                return MaintenanceState(
+                    active=not previous_active, ends=ends,
+                    reported=False)
+            self.last_maintenance_source = "assumed"
+            return MaintenanceState(
+                active=desired, ends=ends, reported=False)
+
         try:
-            return await self.client.async_toggle_maintenance(
+            result = await self.client.async_toggle_maintenance(
                 device_id
             )
+            if result.active is None:
+                return accepted_no_state(result.ends)
+            self.last_maintenance_source = "reported"
+            return result
         except SeneyeConnectionError as err:
+            # The locally kept state is stale now; a
+            # recovery poll must not reapply it as truth.
+            getattr(self, "_maintenance_local", {}).pop(
+                device_id, None)
             return await self._async_recover_maintenance(
                 device_id, desired, err
             )
@@ -1013,10 +1090,9 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                 # poll, and that path starts reauth.
                 raise
             if err.status in (200, 201, 204):
-                # Accepted, but no state in the answer.
-                return await self._async_recover_maintenance(
-                    device_id, desired, err
-                )
+                # Accepted, but no state in the answer:
+                # landed, derive as above.
+                return accepted_no_state()
             if previous_active is not None:
                 raise SeneyeWriteError(
                     "Seneye maintenance is now "
@@ -1072,7 +1148,8 @@ class SeneyeCoordinator(DataUpdateCoordinator[dict[str, SeneyeDevice]]):
                     active=desired, ends=device.maintenance_ends
                 )
             result = await self._async_toggle_maintenance_once(
-                device_id, desired
+                device_id, desired,
+                previous_active=device.maintenance_active,
             )
             if unknown and result.active != desired:
                 # State was unknown and the toggle flipped it

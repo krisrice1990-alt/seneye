@@ -1015,9 +1015,14 @@ class WriteTests(unittest.TestCase):
         self.assertIsNotNone(result.ends)
 
     def test_toggle_maintenance_missing_state_is_error(self):
+        # Reporter 2027-01-02: HTTP 200, no state in the
+        # answer, none in the poll either. Accepted and
+        # unreported, never raised as a failure.
         _session, client = self.client([(200, {})])
-        with self.assertRaises(api.SeneyeWriteError):
-            asyncio.run(client.async_toggle_maintenance("555"))
+        result = asyncio.run(
+            client.async_toggle_maintenance("555"))
+        self.assertIsNone(result.active)
+        self.assertFalse(result.reported)
 
     def test_write_auth_rejection(self):
         # Every route/login form rejected (v0.5.55 chain).

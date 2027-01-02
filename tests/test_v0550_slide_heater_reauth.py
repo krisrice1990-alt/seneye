@@ -3,7 +3,7 @@ R=pathlib.Path(__file__).resolve().parents[1]
 JS=(R/"custom_components/seneye/frontend/seneye-card.js").read_text()
 class V0550(unittest.TestCase):
  def test_version(self):
-  self.assertIn('"version": "0.5.55"',(R/"custom_components/seneye/manifest.json").read_text())
+  self.assertIn('"version": "0.5.56"',(R/"custom_components/seneye/manifest.json").read_text())
  def test_slide_linear_all_looks(self):
   self.assertNotIn("slide-dial",JS); self.assertIn("bar scale assumes",JS)
  def test_heater_pieces(self):

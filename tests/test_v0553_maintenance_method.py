@@ -63,7 +63,7 @@ def _client(answers):
 
 class CustomMethodTests(unittest.TestCase):
     def test_version(self):
-        self.assertIn('"version": "0.5.55"',
+        self.assertIn('"version": "0.5.56"',
                       (R / "custom_components/seneye/manifest.json")
                       .read_text())
 

@@ -1654,34 +1654,95 @@ class WriteWiringTests(unittest.TestCase):
             self.assertIs(device.maintenance_active, cached)
 
     def test_maintenance_accepted_no_state_recovers_by_poll(self):
-        # Re-audit2 1 (simulated): toggle accepted (HTTP 200)
-        # but the answer carries no state. It may have landed,
-        # so recovery-refresh and report the polled truth.
+        # Reporter 2027-01-02: toggle accepted (HTTP 200,
+        # v1 basic) but the answer carries no state and
+        # the poll payload has no maintenance fields, so
+        # recovery-by-poll could never confirm and the
+        # button read as failing forever. An accepted
+        # toggle landed: from a known state it flipped.
         coordinator, _entry, device, calls = self.make(
             False, refresh_ok=True
         )
         refresh_calls = self._maintenance_refresh_steps(
             coordinator, device,
-            [(True, False), (True, True), (True, True)],
+            [(True, False), (True, None)],
         )
 
         async def toggle(device_id):
             calls.append(("toggle", device_id))
-            raise api.SeneyeWriteError(
-                "Seneye answered the maintenance change without "
-                "the new state; check the next poll",
-                status=200,
-            )
+            return api.MaintenanceState(
+                active=None, ends=None, reported=False)
 
         coordinator.client.async_toggle_maintenance = toggle
         result = asyncio.run(
             coordinator.async_set_maintenance("555", True)
         )
         self.assertTrue(result.active)
+        self.assertFalse(result.reported)
         self.assertTrue(device.maintenance_active)
+        self.assertEqual(
+            coordinator.last_maintenance_source, "flipped")
         self.assertEqual(calls, [("toggle", "555")])
-        # Pre-refresh + recovery refresh (+ verify poll).
-        self.assertGreaterEqual(len(refresh_calls), 2)
+        self.assertGreaterEqual(len(refresh_calls), 1)
+
+    def test_maintenance_accepted_no_state_unknown_assumed(self):
+        # Reporter 2027-01-02: state unknown (poll carries
+        # no maintenance), accepted toggle answers no
+        # state. Shown as requested, labelled assumed --
+        # not a failure, and no correcting second toggle.
+        coordinator, _entry, device, calls = self.make(
+            None, refresh_ok=True
+        )
+        self._maintenance_refresh_steps(
+            coordinator, device, [(True, None), (True, None)])
+
+        async def toggle(device_id):
+            calls.append(("toggle", device_id))
+            return api.MaintenanceState(
+                active=None, ends=None, reported=False)
+
+        coordinator.client.async_toggle_maintenance = toggle
+        result = asyncio.run(
+            coordinator.async_set_maintenance("555", True))
+        self.assertTrue(result.active)
+        self.assertTrue(device.maintenance_active)
+        self.assertEqual(
+            coordinator.last_maintenance_source, "assumed")
+        self.assertEqual(calls, [("toggle", "555")])
+
+    def test_maintenance_local_state_survives_poll(self):
+        # A poll with no maintenance fields keeps the
+        # landed toggle's state; a poll reporting it is
+        # truth and replaces the local state.
+        coordinator, _entry, device, _calls = self.make(
+            None, refresh_ok=True)
+        coordinator._maintenance_local["555"] = (
+            True, None, "assumed")
+        coordinator.client.connection_method = "v1-basic"
+        coordinator.client.auth_method = "basic"
+        coordinator.client.endpoint = "v1"
+        polled = api.SeneyeDevice(
+            device_id="555", description="Reef Tank",
+            type_code="3", maintenance_active=None)
+
+        async def fetch():
+            return [polled]
+
+        coordinator.client.async_fetch_devices = fetch
+        result = asyncio.run(coordinator._async_update_data())
+        self.assertTrue(result["555"].maintenance_active)
+
+        polled2 = api.SeneyeDevice(
+            device_id="555", description="Reef Tank",
+            type_code="3", maintenance_active=False)
+
+        async def fetch2():
+            return [polled2]
+
+        coordinator.client.async_fetch_devices = fetch2
+        result = asyncio.run(coordinator._async_update_data())
+        self.assertFalse(result["555"].maintenance_active)
+        self.assertNotIn("555", coordinator._maintenance_local)
 
     def test_maintenance_connection_error_unverified_unknown(self):
         # Re-audit2 1 (simulated): connection error after the
@@ -2514,8 +2575,8 @@ class DashboardTests(unittest.TestCase):
             manifest["dependencies"], ["frontend", "http"]
         )
         self.assertEqual(manifest["after_dependencies"], ["lovelace"])
-        self.assertEqual(manifest["version"], "0.5.55")
-        self.assertEqual(const.VERSION, "0.5.55")
+        self.assertEqual(manifest["version"], "0.5.56")
+        self.assertEqual(const.VERSION, "0.5.56")
         # hassfest manifest key order: domain, name, then sorted.
         keys = list(manifest)
         self.assertEqual(keys[:2], ["domain", "name"])
@@ -2561,7 +2622,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn('customElements.get("home-assistant")', js)
         self.assertEqual(
             frontend_mod.card_js_url(),
-            "/seneye-card/seneye-card.js?v=0.5.55",
+            "/seneye-card/seneye-card.js?v=0.5.56",
         )
 
         registered = []
@@ -2614,13 +2675,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(registered[0].url_path, "/seneye-card")
         self.assertTrue(registered[0].path.endswith("frontend"))
         self.assertEqual(
-            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.55"]
+            hass.extra_js, ["/seneye-card/seneye-card.js?v=0.5.56"]
         )
         # Lovelace module resource created for dashboards.
         self.assertEqual(
             resources.created,
             [{"res_type": "module",
-              "url": "/seneye-card/seneye-card.js?v=0.5.55"}],
+              "url": "/seneye-card/seneye-card.js?v=0.5.56"}],
         )
         # Second call: static path once per run, no duplicate
         # resource (extra-JS stub appends; real HA dedupes).
@@ -2646,11 +2707,11 @@ class DashboardTests(unittest.TestCase):
             {"id": "c", "res_type": "module",
              "url": "/hacsfiles/other/other.js"},
             {"id": "d", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.55"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.56"},
             {"id": "e", "res_type": "module",
-             "url": "/seneye-card/seneye-card.js?v=0.5.55"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.56"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.55"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.56"},
             {"id": "g", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=custom"},
         ])
@@ -2673,7 +2734,7 @@ class DashboardTests(unittest.TestCase):
             {"id": "a", "res_type": "module",
              "url": "/seneye-card/seneye-card.js?v=0.5.1"},
             {"id": "f", "res_type": "css",
-             "url": "/seneye-card/seneye-card.js?v=0.5.55"},
+             "url": "/seneye-card/seneye-card.js?v=0.5.56"},
         ])
         hass2b.data["lovelace"] = _Lovelace(different)
         self.assertTrue(
@@ -2683,7 +2744,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(
             different.updated,
             [("a", {"res_type": "module",
-                    "url": "/seneye-card/seneye-card.js?v=0.5.55"})],
+                    "url": "/seneye-card/seneye-card.js?v=0.5.56"})],
         )
         self.assertEqual(different.deleted, [])
 

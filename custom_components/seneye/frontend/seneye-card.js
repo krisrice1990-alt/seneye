@@ -390,7 +390,7 @@ const EDITOR_ENTITY_KEYS = {
 // Keep in step with const.py VERSION / manifest.json. Shown
 // in the editor footer so a stale cached card file (old
 // editor, no entity pickers) is identifiable at a glance.
-const SENEYE_CARD_VERSION = "0.5.55";
+const SENEYE_CARD_VERSION = "0.5.56";
 // Generic readings: entity-map keys this card does not know
 // are readings Seneye reported under a new key. They render
 // as plain tiles named from the key; no unit or limit is
@@ -5611,7 +5611,11 @@ class SeneyeBaseCard extends HTMLElement {
         background: rgba(219,68,55,.2); }
       .heater-title { font-weight: 800; }
       .heater-state { font-weight: 750; opacity: .88; }
-      .heater-detail { font-weight: 650; opacity: .78; }
+      /* No container opacity: it dimmed the white
+         Probe/Target/Alarm words to grey against the
+         full-strength Heater title (reporter
+         2027-01-02). Values carry their own colours. */
+      .heater-detail { font-weight: 650; opacity: 1; }
       /* Transparent background, thin orange border all
          round (v0.5.52 reporter) -- no orange wash, no
          thick inset edge. */
@@ -5636,7 +5640,7 @@ class SeneyeBaseCard extends HTMLElement {
          (v0.5.52 reporter); values keep their zone colour.
          White on the dark card, dark on a light card so
          the words never vanish. */
-      .heater-temp-label {
+      .heater-temp-label { font-weight: 800;
         color: var(--primary-text-color, #fff); opacity: 1; }
       .card.dark .heater-temp-label { color: #fff; }
       .card.light .heater-temp-label { color: #16202e; }

@@ -145,7 +145,7 @@ class HeaterButtonsGreyTests(unittest.TestCase):
         cls.out = json.loads(proc.stdout)
 
     def test_version(self):
-        self.assertIn('"version": "0.5.55"',
+        self.assertIn('"version": "0.5.56"',
                       (ROOT / "custom_components/seneye"
                        / "manifest.json").read_text())
 

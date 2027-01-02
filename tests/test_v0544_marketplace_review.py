@@ -249,8 +249,8 @@ class VersionTests(unittest.TestCase):
     def test_version_pins(self):
         manifest = json.loads(
             (COMPONENT / "manifest.json").read_text())
-        self.assertEqual(manifest["version"], "0.5.55")
-        self.assertIn("Seneye cards v0.5.55", README)
+        self.assertEqual(manifest["version"], "0.5.56")
+        self.assertIn("Seneye cards v0.5.56", README)
 
 
 if __name__ == "__main__":

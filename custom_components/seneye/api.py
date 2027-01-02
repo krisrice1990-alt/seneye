@@ -58,6 +58,21 @@ login form, status; never credentials or the device id) is
 kept in ``last_write_attempts`` for diagnostics, so the next
 report shows exactly which routes Seneye rejected.
 
+That worked: reporter diagnostics 2027-01-02 show
+``MAINTENANCE /v1/devices/{id}/maintenance basic HTTP 200``
+-- the write landed. It still read as failing because the
+answer carried no recognisable state and the v1 poll
+payload carries no maintenance fields at all
+(``maintenance_active`` null, status keys without
+maintenance), so the accepted toggle was reported
+unverified/unknown every time. An accepted (2xx) toggle
+is now returned unreported instead of raised as a
+failure, the answer is parsed in every known shape, its
+field-name shape is kept in ``last_write_payload_keys``
+for diagnostics, and the coordinator derives/labels the
+shown state and keeps it across polls that report no
+maintenance.
+
 Read endpoints, in the order tried:
 
 1. ``GET https://api.seneye.com/v2/sud?IncludeState=1`` with the
@@ -305,10 +320,24 @@ class SlideActivation:
 
 @dataclass
 class MaintenanceState:
-    """Result of toggling maintenance, as the app reports it."""
+    """Result of toggling maintenance.
 
-    active: bool
+    ``active`` is None when Seneye accepted the toggle
+    (HTTP 2xx) but its answer carried no recognisable
+    state -- reporter diagnostics 2027-01-02: the v1
+    basic route answered HTTP 200 while the poll payload
+    carries no maintenance fields at all, so treating
+    that as a failure left the button "failing" forever
+    even though the write landed. ``reported`` is False
+    for that accepted-but-unreported answer; the
+    coordinator derives the shown state (flip from the
+    known state, else the requested state) and labels
+    it in diagnostics, never as poll-proven.
+    """
+
+    active: bool | None
     ends: datetime | None = None
+    reported: bool = True
 
 
 def normalize_email(email: str) -> str:
@@ -844,6 +873,84 @@ def _first_parsed(parser, *values):
         if parsed is not None:
             return parsed
     return None
+
+
+def _write_payload_shape(payload: Any) -> list[str]:
+    """Field-name shape of a write answer, for diagnostics.
+
+    Names and value types only, never values: the next
+    diagnostics download then shows exactly what Seneye
+    answered a maintenance/slide write with, without
+    leaking a slide code, device id or tank name.
+    """
+    def describe(value: Any, prefix: str) -> list[str]:
+        if isinstance(value, dict):
+            out = []
+            for key in sorted(str(k) for k in value)[:24]:
+                item = value.get(key)
+                kind = type(item).__name__
+                out.append(f"{prefix}{key}:{kind}")
+                if isinstance(item, dict) and not prefix:
+                    out.extend(describe(item, f"{key}."))
+            return out
+        if isinstance(value, (list, tuple)):
+            out = [f"{prefix}list[{len(value)}]"]
+            if value:
+                out.extend(describe(value[0], prefix))
+            return out
+        return [f"{prefix}{type(value).__name__}"]
+
+    return describe(payload, "")[:48]
+
+
+def _parse_maintenance_answer(
+    payload: Any,
+) -> tuple[bool | None, datetime | None]:
+    """Maintenance state from a toggle answer, any known shape.
+
+    The app shape is ``{"a": active, "e": ends}``; the v1
+    route that answered HTTP 200 for the reporter
+    (2027-01-02) may nest it, wrap it, or answer a bare
+    flag, so all of those are read. Unrecognised stays
+    None -- never a guessed off.
+    """
+    active = _to_bool(payload)
+    ends: datetime | None = None
+    sources: list[dict[str, Any]] = []
+
+    def collect(value: Any) -> None:
+        if isinstance(value, dict):
+            sources.append(value)
+            for name in ("maintenance", "status", "state",
+                          "data", "result", "device", "sud"):
+                nested = _get(value, name)
+                if isinstance(nested, (dict, list, tuple)):
+                    collect(nested)
+        elif isinstance(value, (list, tuple)):
+            for item in value[:4]:
+                collect(item)
+
+    collect(payload)
+    for source in sources:
+        if active is None:
+            active = _first_parsed(
+                _to_bool,
+                _get(source, "maintenance"),
+                _get(source, "a", "active", "is_active",
+                     "isactive", "maintenance_active",
+                     "maintenanceactive", "is_maintenance",
+                     "in_maintenance", "enabled", "on",
+                     "value", "state", "status"),
+            )
+        if ends is None:
+            ends = _to_datetime(_get(
+                source, "e", "ends", "end", "expires",
+                "until", "maintenance_ends",
+                "maintenance_until", "end_time", "ends_at",
+                "expiry"))
+        if active is not None and ends is not None:
+            break
+    return active, ends
 
 
 def _parse_device(raw: Any) -> SeneyeDevice:
@@ -1452,6 +1559,10 @@ class SeneyeClient:
         # template only, never the device id or credentials.
         self.last_write_attempts: list[str] = []
         self.last_write_status: int | None = None
+        # Field-name shape of the last write answer (names
+        # and types only, never values), so diagnostics
+        # show what Seneye actually answered with.
+        self.last_write_payload_keys: list[str] = []
 
     @property
     def endpoint(self) -> str | None:
@@ -2067,6 +2178,7 @@ class SeneyeClient:
                         f"Could not reach the Seneye cloud: {err}")
                 ) from None
             self.last_write_status = status
+            self.last_write_payload_keys = _write_payload_shape(payload)
             self.last_write_attempts.append(
                 f"{http_method} {template(path)} {auth} "
                 f"HTTP {status}")
@@ -2159,31 +2271,23 @@ class SeneyeClient:
             f"/v1/devices/{cleaned_id}/maintenance",
             None)
         if status in (200, 201, 204):
-            active: bool | None = None
-            ends: datetime | None = None
-            if isinstance(payload, dict):
-                # v2 app shape {"a": active, "e": ends}; a v1
-                # answer may nest it under "maintenance" or
-                # use the poll field names instead.
-                nested = _get(payload, "maintenance")
-                sources = [payload]
-                if isinstance(nested, dict):
-                    sources.append(nested)
-                for source in sources:
-                    if active is None:
-                        active = _to_bool(_get(
-                            source, "a", "active", "is_active",
-                            "isactive", "maintenance_active"))
-                    if ends is None:
-                        ends = _to_datetime(_get(
-                            source, "e", "ends", "end", "expires",
-                            "until", "maintenance_ends"))
+            # Accepted: the toggle landed. The answer may
+            # carry the new state in any of the known
+            # shapes; when it carries none (reporter
+            # 2027-01-02: v1 basic HTTP 200, poll payload
+            # has no maintenance fields), that is still a
+            # landed write, not a failure -- return it
+            # unreported and let the coordinator derive
+            # and label the shown state.
+            active, ends = _parse_maintenance_answer(payload)
             if active is None:
-                raise SeneyeWriteError(
-                    "Seneye answered the maintenance change without "
-                    "the new state; check the next poll",
-                    status=status,
-                )
+                _LOGGER.debug(
+                    "Seneye maintenance toggle accepted "
+                    "(HTTP %s) without a reported state; "
+                    "answer shape %s", status,
+                    self.last_write_payload_keys)
+                return MaintenanceState(
+                    active=None, ends=ends, reported=False)
             _LOGGER.debug(
                 "Seneye maintenance now %s", "on" if active else "off"
             )
